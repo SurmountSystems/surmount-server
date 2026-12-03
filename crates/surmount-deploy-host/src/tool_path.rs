@@ -2,10 +2,10 @@
 //!
 //! `nix run` replaces PATH before the recipe starts, so `Command::new("nix")`
 //! returns "No such file or directory (os error 2)". The lookup uses the
-//! parent PATH, not a PATH set on the child. The vendor Determinate Nix
-//! binary is an absolute path. `/run/current-system/sw/bin` is where git,
-//! nice, and ionice live. It is not the builder when Determinate Nix is
-//! present.
+//! parent PATH, not a PATH set on the child. Inner `nix` is the upstream
+//! 2.36.0 tarball pin (`SURMOUNT_NIX` / vendor `hash-nix-2.36.0`).
+//! Determinate Nix is not the builder. `/run/current-system/sw/bin` is
+//! where git, nice, and ionice live.
 
 use std::env;
 use std::fs;
@@ -24,12 +24,14 @@ pub(crate) fn resolve_tool(name: &str) -> PathBuf {
         return PathBuf::from(name);
     }
     if name == "nix" {
-        if let Some(nix) = determinate_nix_executable() {
+        if let Some(nix) = crate::pinned_nix::pinned_nix_executable() {
             return nix;
         }
     }
     if let Some(found) = which_on_path(name) {
-        return found;
+        if name != "nix" || !crate::nix_236_pin::is_determinate_nix_path(&found) {
+            return found;
+        }
     }
     let system = Path::new(SYSTEM_BIN).join(name);
     if is_exec_file(&system) {
@@ -40,7 +42,7 @@ pub(crate) fn resolve_tool(name: &str) -> PathBuf {
 
 pub(crate) fn child_path() -> std::ffi::OsString {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(nix) = determinate_nix_executable() {
+    if let Some(nix) = crate::pinned_nix::pinned_nix_executable() {
         if let Some(dir) = nix.parent() {
             dirs.push(dir.to_path_buf());
         }
@@ -48,6 +50,9 @@ pub(crate) fn child_path() -> std::ffi::OsString {
     if let Some(path) = env::var_os("PATH") {
         for dir in env::split_paths(&path) {
             if dir.as_os_str().is_empty() {
+                continue;
+            }
+            if crate::nix_236_pin::is_determinate_nix_path(&dir) {
                 continue;
             }
             if !dirs.iter().any(|have| have == &dir) {
@@ -62,26 +67,22 @@ pub(crate) fn child_path() -> std::ffi::OsString {
     env::join_paths(&dirs).unwrap_or_else(|_| std::ffi::OsString::from(SYSTEM_BIN))
 }
 
-/// PATH and the sentry library path for the remote build script.
-/// Empty when this checkout has no Determinate Nix binary. The library
-/// file is read on the target. This string does not contain its bytes.
+/// PATH for the remote build script. Empty when this checkout has no
+/// pinned 2.36.0 Nix binary. The 2.36.0 tarball records its loader on
+/// the binary, so this string does not set a sentry library path.
 pub(crate) fn remote_tool_path_prefix() -> String {
-    let Some(nix) = determinate_nix_executable() else {
+    let Some(nix) = crate::pinned_nix::pinned_nix_executable() else {
         return String::new();
     };
     let Some(bin_dir) = nix.parent() else {
         return String::new();
     };
-    let ld = discover_repo_root().join(LD_LIBRARY_PATH_FILE);
-    remote_tool_setup(bin_dir, &ld)
+    remote_tool_setup(bin_dir)
 }
 
-pub(crate) fn remote_tool_setup(nix_bin_dir: &Path, ld_file: &Path) -> String {
+pub(crate) fn remote_tool_setup(nix_bin_dir: &Path) -> String {
     let bin_q = shell_quote(&nix_bin_dir.to_string_lossy());
-    let ld_q = shell_quote(&ld_file.to_string_lossy());
-    format!(
-        "export PATH={bin_q}:{SYSTEM_BIN}${{PATH:+:$PATH}}\nif [ -f {ld_q} ]; then LD_LIBRARY_PATH=$(tr -d '\\n' < {ld_q}); export LD_LIBRARY_PATH; fi\n"
-    )
+    format!("export PATH={bin_q}:{SYSTEM_BIN}${{PATH:+:$PATH}}\n")
 }
 
 pub(crate) fn apply_nix_library_path(cmd: &mut Command, program: &Path) {
@@ -116,15 +117,6 @@ fn ld_library_path_from_repo() -> Option<std::ffi::OsString> {
     } else {
         Some(std::ffi::OsString::from(value))
     }
-}
-
-pub(crate) fn determinate_nix_executable() -> Option<PathBuf> {
-    let store = discover_repo_root()
-        .join("vendor")
-        .join("nix-store")
-        .join("nix")
-        .join("store");
-    determinate_nix_in_store(&store)
 }
 
 pub(crate) fn determinate_nix_in_store(store: &Path) -> Option<PathBuf> {
@@ -186,6 +178,9 @@ fn which_on_path(name: &str) -> Option<PathBuf> {
         }
         let cand = dir.join(name);
         if is_exec_file(&cand) {
+            if name == "nix" && crate::nix_236_pin::is_determinate_nix_path(&cand) {
+                continue;
+            }
             return Some(cand);
         }
     }
@@ -249,19 +244,15 @@ mod tests {
     }
 
     #[test]
-    fn remote_setup_puts_determinate_bin_before_system_bin() {
-        let text = remote_tool_setup(
-            Path::new(
-                "/mnt/hdd/projects/server/vendor/nix-store/nix/store/8aks5953ia2xq173x9mbplnahbzlmxdn-determinate-nix-3.24.2/bin",
-            ),
-            Path::new("/mnt/hdd/projects/server/mail-vps-no-go-ld-library-path.txt"),
-        );
-        let det = text
-            .find("determinate-nix-3.24.2/bin")
-            .expect("determinate bin");
+    fn remote_setup_puts_pinned_bin_before_system_bin() {
+        let text = remote_tool_setup(Path::new(
+            "/nix/store/4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0/bin",
+        ));
+        let pin = text.find("nix-2.36.0/bin").expect("pinned bin");
         let system = text.find(SYSTEM_BIN).expect("system bin");
-        assert!(det < system, "{text}");
-        assert!(text.contains("tr -d '\\n'"), "{text}");
+        assert!(pin < system, "{text}");
+        assert!(!text.contains("LD_LIBRARY_PATH"), "{text}");
+        assert!(!text.contains("determinate-nix"), "{text}");
         assert!(!text.contains("nix build"), "{text}");
         assert!(!text.contains("echo "), "{text}");
         assert!(!text.contains("python"), "{text}");

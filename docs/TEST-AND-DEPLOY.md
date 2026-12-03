@@ -54,13 +54,17 @@ and tests run on surmount-1.
 `just check-remote` and `nix build` on horizon are the laptop Nix client. That client copies the closure back and uses horizon's network. Do not run them for this mail-host check. SSH to surmount-1 and run the build there. The SSH channel carries the log, not the store. Dependencies are fetched by surmount-1 onto `/mnt/hdd`.
 
 `nix run .#update-flakes` walks every `flake.nix`. A branch input
-keeps its URL. `nixpkgs` stays `nixos-26.05`. `advisory-db` and
+keeps its URL. `nixpkgs` stays `release-26.11`. `advisory-db` and
 `surmount-site` stay branch URLs. Their locks move when the command
 runs `nix flake lock --update-input`. A commit pin is a `github:` URL
-whose last path segment is a 40-hex commit. The command writes the
-newer rev into that file, then locks. Commit pins here are
-`nixpkgs-rust`, `crane`, `sops-nix`, `nixfmt-rs`, and `splora`.
-This flake does not take grok-oss or tau inputs.
+whose last path segment is a 40-hex commit. The command leaves that
+URL and does not run `--update-input` for it, so nixpkgs-rust stays
+on rustc 1.100.1 at
+`90fcc98f209dfeaaa598e945beb07f767fb5a383` instead of floating onto
+a default-branch rev whose rustc.version is 1.99.1. Commit pins here
+include `nixpkgs-rust`, `crane`, `sops-nix`, `nixfmt-rs`, `splora`,
+`deploy-rs`, and `determinate-nix`. This flake does not take grok-oss
+or tau inputs.
 
 `nix run .#update-software` updates the hand pins under `nix/packages`,
 then runs cargo update against the menhera cooldown index (not

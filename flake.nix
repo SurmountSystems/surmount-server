@@ -43,51 +43,52 @@
 
     # rustc/cargo for crane packages, Arti, Stalwart, wasm-bindgen, and
     # the mail-host rustc overlay. Not the mail-host channel
-    # nixos-26.05. Not nixos-unstable. Not a compiler newer than 1.100.0.
-    # Measured 2026-11-21: nixpkgs master HEAD
-    # 607eef272a161b47359fc99840abc3fdc5b2f7f9 still has
-    # pkgs/development/compilers/rust/1_99.nix and HTTP 404 for 1_100.nix
-    # and 1_101.nix.
-    # The current rust 1.100 pin is 981724d1e07192596b94a2dcd4bd3c30139cc508
-    # (nixpkgs pull 586088 head, 2026-11-21). 1_100.nix there sets
-    # rustcVersion = "1.100.0" and bootstrapVersion = "1.100.0".
-    # all-packages.nix sets rust = rust_1_100. Prior lock
-    # 342414c3be9098a87dd50b560e96842a1c79cb9f was rustc 1.99.1.
+    # release-26.11. Not nixos-unstable.
+    # Proven: nix eval --raw --option builders ''
+    # github:NixOS/nixpkgs/90fcc98f209dfeaaa598e945beb07f767fb5a383#rustc.version
+    # prints 1.100.1. 1_100.nix there sets rustcVersion = "1.100.1" and
+    # bootstrapVersion = "1.100.1".
+    # Live eval of f0a05442b535f5273e2b2252700f7f776a0bccd7 prints 1.99.1.
+    # Do not float this input onto that rev. just update-flakes leaves
+    # this commit pin (see crates/surmount-deploy-host leave_commit_pin).
+    # Prior lock 981724d1e07192596b94a2dcd4bd3c30139cc508 was rustc 1.100.0.
     # Do not add a second nixpkgs input. The mail-host channel is
-    # release-26.11. Crane has no nixpkgs input: mkLib keeps host pkgs and
-    # overrideToolchain supplies this rustc.
-    nixpkgs-rust.url = "github:NixOS/nixpkgs/981724d1e07192596b94a2dcd4bd3c30139cc508";
+    # release-26.11. Crane has no nixpkgs input: nix/crane-rust.nix
+    # overlays the host pkgs with this rustc so crane-utils does not
+    # take release-26.11 rustc 1.99.1. overrideToolchain supplies the
+    # joined toolchain for crate builds.
+    nixpkgs-rust.url = "github:NixOS/nixpkgs/90fcc98f209dfeaaa598e945beb07f767fb5a383";
 
     # Pin input URLs to flake.lock revs for reproducible originals; bump via
     # intentional `nix flake update` (or lock edit), not floating HEAD.
     # Crane release v0.24.0 is 692f7e9 (2026-08-21), older than master.
-    # Master tip 95e62def851e9d650f0eab63cb4f59a3306e20bd, read 2026-11-16
-    # (commit date 2026-11-04). Subject: Make  both `name`/`version` take
-    # precedence if in `[workspace.metadata.crane]` (#1099). GitHub checks
-    # "run tests" and "run tests 26.05" succeeded. Not a broken HEAD.
-    # Prior pin bd63bf1d0a0f6dcacd7549c714a671ee63b0db6a.
-    crane.url = "github:ipetkov/crane/95e62def851e9d650f0eab63cb4f59a3306e20bd";
+    # Master tip 5b11710bb76ad7a97764dc630775a89d34d8c019, read 2026-11-30
+    # (commit date 2026-11-18). Subject: feat: populate meta.description
+    # from Cargo.toml (#1091). Still HEAD of ipetkov/crane master. Not a
+    # broken HEAD. Prior pin bd63bf1d0a0f6dcacd7549c714a671ee63b0db6a.
+    crane.url = "github:ipetkov/crane/5b11710bb76ad7a97764dc630775a89d34d8c019";
     # crane follows its own nixpkgs; we pass pkgs from our nixpkgs in outputs.
 
     # sops-nix has no versioned GitHub release. Tip
-    # 7c637afdccdf9bcf35c4a2d67b58a77c1fd843a4, read 2026-11-16 (commit
-    # date 2026-11-14). Subject: update vendorHash, after the
-    # go.opentelemetry.io/otel/sdk bump. GitHub check "tests" succeeded.
-    # Not a broken HEAD. Prior pin
-    # 44931708c62937c2b1bf7953902989fa5bb9ee1b.
+    # d5abe5e53200ad48254e8e6bd95e6cef94e66577, read 2026-11-30 (commit
+    # date 2026-11-23). Subject: build(deps): bump
+    # cachix/install-nix-action from 31 to 32. GitHub check "tests"
+    # succeeded. Not a broken HEAD. Prior pin
+    # 7c637afdccdf9bcf35c4a2d67b58a77c1fd843a4.
     sops-nix = {
-      url = "github:Mic92/sops-nix/7c637afdccdf9bcf35c4a2d67b58a77c1fd843a4";
+      url = "github:Mic92/sops-nix/d5abe5e53200ad48254e8e6bd95e6cef94e66577";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     # Rust nixfmt (Mic92/nixfmt-rs), not Haskell pkgs.nixfmt.
-    # Default-branch HEAD 346cbaf52347495cc97ac316ef4e37108bab5dd8,
-    # read 2026-11-05 (commit date 2026-10-14). Do not float main.
-    # Their published byte match is Haskell nixfmt 1.2.0, not this
-    # channel's pkgs.nixfmt 1.5.0. Do not set inputs.nixpkgs.follows:
-    # their flake pins its own nixpkgs, so this repo's gcc.arch overlay
-    # cannot reach the formatter build.
-    nixfmt-rs.url = "github:Mic92/nixfmt-rs/346cbaf52347495cc97ac316ef4e37108bab5dd8";
+    # Default-branch HEAD 9c1823105263445e0e9efbf3ae6492a114ec4733,
+    # read 2026-11-30 (commit date 2026-11-28). Do not float main.
+    # GitHub checks build, buildbot/nix-eval, and buildbot/nix-build
+    # succeeded. Their published byte match is Haskell nixfmt 1.2.0,
+    # not this channel's pkgs.nixfmt 1.5.0. Do not set
+    # inputs.nixpkgs.follows: their flake pins its own nixpkgs, so this
+    # repo's gcc.arch overlay cannot reach the formatter build.
+    nixfmt-rs.url = "github:Mic92/nixfmt-rs/9c1823105263445e0e9efbf3ae6492a114ec4733";
 
     # Public static site for apex/www. Fetch the git tree (HTML/CSS/JS).
     # Operator bumps: just publish (nix flake update surmount-site).
@@ -107,23 +108,26 @@
     # NixOS module is nixosModules.splora. REST is one indexer instance plus
     # JSON-RPC and a cookie; a local bitcoind datadir is not required.
     # Status observes this rev via nix/splora-pin-status.nix (do not float).
-    splora.url = "github:SurmountSystems/splora/1a50824e06dec0680ea7e414255970e8618ddf13";
+    splora.url = "github:SurmountSystems/splora/79e0cae72e6e3d709465929c04866575f0acdd6e";
 
-    # deploy-rs 1.0.0, peeled commit 26e0f241 (2026-10-19).
-    # Do not set inputs.nixpkgs.follows. This input keeps its own nixpkgs.
+    # deploy-rs master tip dcc5dde3edaccd5accc6d1e99f1cccd8718fffc3
+    # (2026-10-19), merge of #410 Limit number of parallel CI jobs,
+    # after v1.0.0 peeled commit 26e0f241. Do not set
+    # inputs.nixpkgs.follows. This input keeps its own nixpkgs.
     # Do not import deploy-rs.lib.${system}.deployChecks (Python check-jsonschema).
-    deploy-rs.url = "github:serokell/deploy-rs/26e0f241b1b7c6b1717fc7babc4852192886bbc0";
+    deploy-rs.url = "github:serokell/deploy-rs/dcc5dde3edaccd5accc6d1e99f1cccd8718fffc3";
 
-    # Determinate Nix 3.24.2. Tag v3.24.2 is commit
-    # f43bee4f45c2d42e7d1f4e37908ec5c7bb0fdba1.
-    # Release note title is 2026-11-03. Merge commit date is 2026-11-04.
-    # .version-determinate in that commit is 3.24.2, which is newer than
-    # 3.11.1. Parallel evaluation has been available since 3.11.1.
+    # Determinate Nix 3.24.3. Tag v3.24.3 is commit
+    # fac60014a05a074d3f798a1bafdae97430cc5aa1.
+    # Merge commit date is 2026-11-18. .version-determinate in that
+    # commit is 3.24.3, which is newer than 3.11.1. Bundled Nix .version
+    # is 2.35.6, older than 2.36, so the mail-host Nix 2.36 tarball
+    # stays. Parallel evaluation has been available since 3.11.1.
     # https://docs.determinate.systems/determinate-nix/parallel-eval
     # (accessed: 2026-11-25). Do not float this input. Do not follow
     # nixpkgs: that flake pins its own nixpkgs. This pin does not build
     # packages from the input into the mail-host closure.
-    determinate-nix.url = "github:DeterminateSystems/nix-src/f43bee4f45c2d42e7d1f4e37908ec5c7bb0fdba1";
+    determinate-nix.url = "github:DeterminateSystems/nix-src/fac60014a05a074d3f798a1bafdae97430cc5aa1";
   };
 
   outputs =
@@ -180,6 +184,11 @@
       # host references ghc, haskellPackages, haskell.compiler, hadrian,
       # ShellCheck, python, python3, or pythonPackages. The firewall-tool
       # check was the remaining Haskell edge. mkPkgs does not import it.
+      # glibc244Overlay and surmountPins are mail-host only
+      # (nix/mail-host-overlays.nix). mkPkgs does not apply them.
+      # pins overrides llvmPackages_21; that rebuilds rustc and LLVM
+      # so cache.nixos.org 404s. checks.x86_64-linux.cargo-audit
+      # keeps channel rustc and LLVM and can hit cache.nixos.org.
       surmountOverlayParts = import ./nix/overlays.nix;
       surmountPins = surmountOverlayParts.pins;
       surmountTzdata = surmountOverlayParts.tzdata;
@@ -191,6 +200,7 @@
       # After the header overlay. Replaces pkgs.glibc with the released
       # 2.44 already packaged by Splora's locked nixpkgs. The mail-host
       # channel is release-26.11. Splora's own rev is not moved.
+      # Mail-host package set only. mkPkgs does not apply this overlay.
       glibc244Overlay = import ./nix/glibc-2.44-overlay.nix sploraInput.inputs.nixpkgs;
 
       # rustPlatform whose rustc meets Arti MSRV; C deps still come from host pkgs.
@@ -252,21 +262,21 @@
         import nixpkgs {
           inherit system;
           overlays = [
-            surmountPins
             (surmountOverlay system)
-            glibc244Overlay
           ];
         };
 
       # Shared crane args for management-ui checks (test/clippy/fmt).
-      # Toolchain from nix/rust-toolchain.nix (nixpkgs-rust rustc 1.100.0).
+      # Toolchain from nix/rust-toolchain.nix (nixpkgs-rust rustc 1.100.1).
+      # crane-utils uses rustPlatform from mkLib pkgs, not overrideToolchain.
       mkManagementUiCrane =
         system:
         let
           pkgs = mkPkgsBare system;
           pkgsRust = mkPkgsRust system;
+          pkgsCrane = import ./nix/crane-rust.nix { inherit pkgs pkgsRust; };
           rustToolchain = import ./nix/rust-toolchain.nix { pkgs = pkgsRust; };
-          craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
+          craneLib = (crane.mkLib pkgsCrane).overrideToolchain rustToolchain;
           src = lib.cleanSourceWith {
             src = craneLib.path ./.;
             filter =
@@ -392,14 +402,17 @@
             (
               { ... }:
               {
-                nixpkgs.overlays = [
-                  surmountPins
-                  surmountTzdata
-                  (surmountOverlay "x86_64-linux")
-                  surmountNoHaskell
-                  glibcHeaderGenOverlay
-                  glibc244Overlay
-                ];
+                nixpkgs.overlays = import ./nix/mail-host-overlays.nix {
+                  inherit
+                    surmountPins
+                    surmountTzdata
+                    surmountOverlay
+                    surmountNoHaskell
+                    glibcHeaderGenOverlay
+                    glibc244Overlay
+                    ;
+                  system = "x86_64-linux";
+                };
               }
             )
           ]
@@ -418,14 +431,21 @@
         let
           pkgs = mkPkgsBare system;
           pkgsRust = mkPkgsRust system;
+          pkgsCrane = import ./nix/crane-rust.nix { inherit pkgs pkgsRust; };
           rustToolchain = import ./nix/rust-toolchain.nix { pkgs = pkgsRust; };
-          craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
+          craneLib = (crane.mkLib pkgsCrane).overrideToolchain rustToolchain;
           e2ePkgs = pkgs.callPackage ./nix/packages/surmount-e2e.nix {
             inherit craneLib pkgsRust;
           };
           # Not a rec set. Sibling attrs cannot see sploraToolchain.
           sploraToolchain = import ./nix/splora-toolchain.nix {
             inherit lib sploraInput pkgsRust system;
+          };
+          # Inner nix for surmount-deploy-host. Calls the already-working
+          # 2.36.0 tarball pin. mkPkgs does not apply glibc244Overlay
+          # or surmountPins. This import does not apply them either.
+          deployHostNix = import ./nix/packages/deploy-host-nix.nix {
+            inherit nixpkgs system;
           };
         in
         {
@@ -493,6 +513,7 @@
           surmount-diskstation = pkgs.callPackage ./nix/packages/surmount-diskstation.nix {
             inherit craneLib pkgsRust;
           };
+          deploy-host-nix = deployHostNix;
           surmount-deploy-host = pkgs.callPackage ./nix/packages/surmount-deploy-host.nix {
             inherit craneLib pkgsRust;
           };
@@ -535,7 +556,7 @@
           # Trunk client from frontend/web. cargoHash is the fetchCargoVendor
           # vendor-staging hash in nix/packages/splora-web.nix. This Nix src
           # omits the laptop Menhera config. The build phase is offline.
-          # rustPlatform is nixpkgs-rust rustc 1.100.0 (mkArtiRustPlatform).
+          # rustPlatform is nixpkgs-rust rustc 1.100.1 (mkArtiRustPlatform).
           # Do not leave callPackage to inject mail-host rustPlatform
           # (nixos-26.05 rustc 1.95.0) into wasm-bindgen or the web vendor.
           # Separate nixpkgs (nix/splora-web-nixpkgs.nix), not every
@@ -1271,7 +1292,7 @@
         {
           default = pkgs.mkShell {
             packages = [
-              # Match crane toolchain (nix/rust-toolchain.nix, nixpkgs-rust 1.100.0).
+              # Match crane toolchain (nix/rust-toolchain.nix, nixpkgs-rust 1.100.1).
               (import ./nix/rust-toolchain.nix { pkgs = mkPkgsRust system; })
               pkgs.rust-analyzer
               pkgs.pkg-config

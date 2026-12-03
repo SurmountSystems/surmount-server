@@ -14,9 +14,9 @@
 # Packaging mode: pinned upstream *release binary* FODs (default).
 #   Cargo source builds (rustPlatform) are preferred when cargo vendor works,
 #   but the live store at /var/lib/stalwart-mail was created before 1.0.
-#   Stalwart 1.x refuses that store. This pin stays the 0.16.26 release
-#   binary until the operator accepts a store migration. Do not bump to 1.x
-#   and do not rewrite the store.
+#   Stalwart 1.x refuses that store. This pin stays the newest 0.16.x
+#   release binary (0.16.27) until the operator accepts a store
+#   migration. Do not bump to 1.x and do not rewrite the store.
 #
 # Bump procedure:
 #   1. Set version = "X.Y.Z" to match GitHub tag vX.Y.Z on stalwartlabs/stalwart.
@@ -41,22 +41,24 @@
 }:
 
 let
-  # Checked 2026-10-17: GitHub tag v0.16.26 (released 2026-10-11).
-  # Restored 2026-11-22 because 1.1.0 cannot open the pre-1.0 store.
-  # v0.16.25 and v0.16.26 say an upgrade from 0.16.x replaces the binary.
-  # Those notes do not change the settings schema. UPGRADING/v0_16.md is
-  # the 0.15-and-below migration, which this pin already passed.
-  version = "0.16.26";
+  # Checked 2026-11-30: GitHub tag v0.16.27 (released 2026-10-18).
+  # Newest 0.16.x; no v0.16.28 tag. Latest 1.x is v1.2.2.
+  # v1.0.0 notes: existing v0.16.x deployments cannot be upgraded in place.
+  # v0.16.27 says an upgrade from 0.16.x replaces the binary. Added and
+  # Changed are empty, so the settings schema does not change.
+  # UPGRADING/v0_16.md is the 0.15-and-below migration, which this pin
+  # already passed. Do not bump to 1.x.
+  version = "0.16.27";
 
   # Release asset hashes (gnu libc). musl variants exist upstream if needed.
   sources = {
     x86_64-linux = fetchurl {
       url = "https://github.com/stalwartlabs/stalwart/releases/download/v${version}/stalwart-x86_64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-7VCV//2Lat342EJMBqV0lIFycW4F9S85Td/vP8K9IhE=";
+      hash = "sha256-PUVIBT5xMM3GKIE04orsxQBPIlScxSodvaDKSP8LMBo=";
     };
     aarch64-linux = fetchurl {
       url = "https://github.com/stalwartlabs/stalwart/releases/download/v${version}/stalwart-aarch64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-uqWBIx97SlO/7pAPfhhrXPRgWHRVimKYPjiI0McPp8k=";
+      hash = "sha256-IVMByESeO/jv1MOc1VfcZdw37Fvtq0fxXCLvJGMRANc=";
     };
   };
 

@@ -97,19 +97,7 @@ pub fn menhera_cargo_update_args() -> Vec<String> {
 }
 
 pub fn cargo_audit_nix_args(system: &str) -> Vec<String> {
-    vec![
-        "build".to_string(),
-        "--option".to_string(),
-        "max-jobs".to_string(),
-        "0".to_string(),
-        "--option".to_string(),
-        "warn-dirty".to_string(),
-        "false".to_string(),
-        "--print-build-logs".to_string(),
-        "--print-out-paths".to_string(),
-        "--no-link".to_string(),
-        format!(".#checks.{system}.cargo-audit"),
-    ]
+    crate::audit_remote_nix::cargo_audit_nix_args(system)
 }
 
 fn run_update_flakes() -> Result<(), ToolError> {
@@ -135,34 +123,16 @@ fn update_one_flake(flake: &Path) -> Result<(), ToolError> {
             flake.display()
         )));
     }
-    let mut text = text;
-    for input in &inputs {
-        if let Some(old_rev) = &input.commit_pin {
-            let (owner, repo) = github_owner_repo(&input.url).ok_or_else(|| {
-                ToolError::fail(format!(
-                    "update-flakes: commit pin {} is not a github: URL ({})",
-                    input.name, input.url
-                ))
-            })?;
-            let tip = github_head(&owner, &repo)?;
-            if tip != *old_rev {
-                if !text.contains(old_rev) {
-                    return Err(ToolError::fail(format!(
-                        "update-flakes: rev {old_rev} for {} not found in {}",
-                        input.name,
-                        flake.display()
-                    )));
-                }
-                text = text.replace(old_rev, &tip);
-                eprintln!("update-flakes: {} {} -> {}", input.name, old_rev, tip);
-            } else {
-                eprintln!("update-flakes: {} already at {tip}", input.name);
-            }
-        }
-    }
-    fs::write(flake, &text)?;
     let dir = flake.parent().unwrap_or_else(|| Path::new("."));
     for input in &inputs {
+        if crate::update_flakes_leave_commit_pin::leave_commit_pin(input.commit_pin.as_deref()) {
+            eprintln!(
+                "update-flakes: {} stays at commit pin {}",
+                input.name,
+                input.commit_pin.as_deref().unwrap_or("")
+            );
+            continue;
+        }
         eprintln!(
             "update-flakes: nix flake lock --update-input {}",
             input.name
@@ -342,18 +312,6 @@ pub fn is_git_commit(s: &str) -> bool {
     s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-fn github_owner_repo(url: &str) -> Option<(String, String)> {
-    let rest = url.strip_prefix("github:")?;
-    let mut parts = rest.split('/');
-    let owner = parts.next()?.to_string();
-    let repo = parts.next()?.split(['?', '#']).next().unwrap_or("");
-    let repo = repo.trim_end_matches(".git").to_string();
-    if owner.is_empty() || repo.is_empty() {
-        return None;
-    }
-    Some((owner, repo))
-}
-
 fn inputs_block(text: &str) -> Option<String> {
     let start = text.find("inputs = {")?;
     let bytes = &text.as_bytes()[start..];
@@ -435,26 +393,6 @@ fn walk_flakes(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) -> Result<(), T
         }
     }
     Ok(())
-}
-
-fn github_head(owner: &str, repo: &str) -> Result<String, ToolError> {
-    let url = format!("https://github.com/{owner}/{repo}.git");
-    let out = Command::new("git")
-        .args(["ls-remote", &url, "HEAD"])
-        .output()?;
-    if !out.status.success() {
-        return Err(ToolError::fail(format!(
-            "update-flakes: git ls-remote {url} failed"
-        )));
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let sha = text.split_whitespace().next().unwrap_or("");
-    if !is_git_commit(sha) {
-        return Err(ToolError::fail(format!(
-            "update-flakes: git ls-remote {url} did not return a commit"
-        )));
-    }
-    Ok(sha.to_string())
 }
 
 fn github_latest_version(owner: &str, repo: &str) -> Result<String, ToolError> {
@@ -1431,28 +1369,42 @@ fn remote_nix_build(root: &Path, installable: &str, label: &str) -> Result<(), T
             exit_code: 2,
         });
     }
-    eprintln!("==> just {label}: nix build {installable} (max-jobs 0)");
+    let on_surmount_1 = label == "audit-remote";
+    let nix_args = if on_surmount_1 {
+        crate::audit_remote_nix::nix_build_args(installable)
+    } else {
+        vec![
+            "build".to_string(),
+            "--option".to_string(),
+            "max-jobs".to_string(),
+            "0".to_string(),
+            "--option".to_string(),
+            "warn-dirty".to_string(),
+            "false".to_string(),
+            "--print-build-logs".to_string(),
+            "--print-out-paths".to_string(),
+            "--no-link".to_string(),
+            installable.to_string(),
+        ]
+    };
+    let jobs_note = if on_surmount_1 {
+        "max-jobs 32"
+    } else {
+        "max-jobs 0"
+    };
+    eprintln!("==> just {label}: nix build {installable} ({jobs_note})");
     eprintln!("==> just {label}: eval can take a few minutes; then remote logs or a store path");
     let max = 3u32;
     for attempt in 1..=max {
-        let out = Command::new("nix")
-            .args([
-                "build",
-                "--option",
-                "max-jobs",
-                "0",
-                "--option",
-                "warn-dirty",
-                "false",
-                "--print-build-logs",
-                "--print-out-paths",
-                "--no-link",
-                installable,
-            ])
-            .current_dir(root)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        let mut cmd = if on_surmount_1 {
+            crate::audit_remote_nix::nix_build_command(root, &nix_args)
+        } else {
+            let mut cmd = Command::new("nix");
+            cmd.args(&nix_args);
+            cmd.current_dir(root);
+            cmd
+        };
+        let out = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         let mut child = out;
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
@@ -1617,6 +1569,33 @@ mod tests {
     }
 
     #[test]
+    fn update_flakes_leaves_nixpkgs_rust_commit_pin() {
+        let text = r#"
+        inputs = {
+          nixpkgs.url = "github:NixOS/nixpkgs/release-26.11";
+          nixpkgs-rust.url = "github:NixOS/nixpkgs/90fcc98f209dfeaaa598e945beb07f767fb5a383";
+          advisory-db = {
+            url = "github:rustsec/advisory-db";
+            flake = false;
+          };
+        };
+        "#;
+        let inputs = parse_flake_inputs(text);
+        let rust = inputs.iter().find(|i| i.name == "nixpkgs-rust").unwrap();
+        assert!(crate::update_flakes_leave_commit_pin::leave_commit_pin(
+            rust.commit_pin.as_deref()
+        ));
+        let nixpkgs = inputs.iter().find(|i| i.name == "nixpkgs").unwrap();
+        assert!(!crate::update_flakes_leave_commit_pin::leave_commit_pin(
+            nixpkgs.commit_pin.as_deref()
+        ));
+        let adv = inputs.iter().find(|i| i.name == "advisory-db").unwrap();
+        assert!(!crate::update_flakes_leave_commit_pin::leave_commit_pin(
+            adv.commit_pin.as_deref()
+        ));
+    }
+
+    #[test]
     fn menhera_args_do_not_point_at_crates_io_index() {
         let args = menhera_cargo_update_args().join(" ");
         assert!(args.contains("index.crates.menhera.org/10d/"));
@@ -1628,11 +1607,15 @@ mod tests {
     #[test]
     fn audit_args_add_no_ignore() {
         let args = cargo_audit_nix_args("x86_64-linux");
+        let joined = args.join(" ");
         assert!(
             args.iter()
                 .any(|a| a == ".#checks.x86_64-linux.cargo-audit")
         );
         assert!(!args.iter().any(|a| a == "--ignore"));
+        assert!(joined.contains("--option max-jobs 32"));
+        assert!(joined.contains("--option cores 32"));
+        assert!(!joined.contains("--option max-jobs 0"));
     }
 
     #[test]

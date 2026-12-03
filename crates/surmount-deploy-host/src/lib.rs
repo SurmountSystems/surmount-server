@@ -3,13 +3,16 @@
 //! Never logs secret values. Never embeds real host IPs or keys.
 
 mod args;
+mod audit_remote_nix;
 mod error;
 mod keys;
 mod local_on_target;
 mod machine_host_local;
+mod nix_236_pin;
 mod nix_conf;
 mod nixos_rebuild_bin;
 mod paths;
+mod pinned_nix;
 mod recipe_batch_01;
 mod recipe_batch_02;
 mod recipe_batch_03;
@@ -19,6 +22,7 @@ mod run;
 mod smoke;
 mod smoke_unit_wait;
 mod tool_path;
+mod update_flakes_leave_commit_pin;
 mod update_maintenance;
 mod update_pin_refresh;
 mod vendor_recipe;

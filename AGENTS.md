@@ -763,6 +763,18 @@ Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
+## This update pass (operator direction, this session)
+
+1. Menhera is off for this pass (operator direction, this session). Cargo may use the crates.io index. That index is adversarial. just audit-remote follows a lock update. No cargo-audit ignore. A test-only crate counts. A warning counts. Menhera comes back only when the operator says so.
+
+2. Running old software is the greater risk. A pin is re-checked against current upstream. Breakage from an update is fixed. An update that would destroy the live Stalwart store is quoted and stopped. The store is not deleted, replaced, or reimported.
+
+3. No deploy dry-run until every implementation in the update pass has finished. The dry-run still shows real deploy failures. It is not stubbed. It does not pass --no-write-lock-file. A failing build still exits non-zero. A green dry-run is not a deploy.
+
+4. The Nix binary this host builds with is 2.36. The channel is current release-26.11. Rust is 1.100.1. Channel Nix 2.35 does not replace the 2.36 pin. The 1.100.0 ceiling does not stay.
+
+Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
 ## Source-only transfer, fetch on the extra disk (operator 2026-11-16)
 
 When testing, transfer only source from horizon to surmount-1. Vendor and fetch dependencies only on the extra disk, checkout `/mnt/hdd/projects/server`. Do not upload `vendor/`, `target/`, the cargo registry, or a Nix store from horizon. The builder's network fetches dependencies onto that disk. Horizon `cargo update` writes the lock only. Builds, audits, and tests run on surmount-1.

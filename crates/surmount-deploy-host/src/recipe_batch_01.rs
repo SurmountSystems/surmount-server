@@ -235,14 +235,25 @@ fn run_remote_nix_build(args: &[String]) -> Result<(), ToolError> {
         });
     }
     let root = discover_repo_root();
-    eprintln!("==> just {label}: nix build {installable} (max-jobs 0)");
+    let on_surmount_1 = *label == "audit-remote";
+    let nix_args = if on_surmount_1 {
+        crate::audit_remote_nix::nix_build_args(installable)
+    } else {
+        force_remote_client_nix_args(installable)
+    };
+    let jobs_note = if on_surmount_1 {
+        "max-jobs 32"
+    } else {
+        "max-jobs 0"
+    };
+    eprintln!("==> just {label}: nix build {installable} ({jobs_note})");
     eprintln!("==> just {label}: eval can take a few minutes; then remote logs or a store path");
     eprintln!(
         "==> just {label}: ssh-ng keepalives via NIX_SSHOPTS; connection drops retry; derivation failures do not"
     );
     let max = 3u32;
     for attempt in 1..=max {
-        let (code, log, stdout) = nix_build_captured(&root, installable)?;
+        let (code, log, stdout) = nix_build_captured(&root, &nix_args, on_surmount_1)?;
         if code == 0 {
             eprintln!("==> just {label}: ok");
             let _ = std::io::stdout().write_all(&stdout);
@@ -274,25 +285,36 @@ fn run_remote_nix_build(args: &[String]) -> Result<(), ToolError> {
     })
 }
 
-fn nix_build_captured(root: &Path, installable: &str) -> Result<(i32, String, Vec<u8>), ToolError> {
-    let mut child = Command::new("nix")
-        .args([
-            "build",
-            "--option",
-            "max-jobs",
-            "0",
-            "--option",
-            "warn-dirty",
-            "false",
-            "--print-build-logs",
-            "--print-out-paths",
-            "--no-link",
-            installable,
-        ])
-        .current_dir(root)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+fn force_remote_client_nix_args(installable: &str) -> Vec<String> {
+    vec![
+        "build".to_string(),
+        "--option".to_string(),
+        "max-jobs".to_string(),
+        "0".to_string(),
+        "--option".to_string(),
+        "warn-dirty".to_string(),
+        "false".to_string(),
+        "--print-build-logs".to_string(),
+        "--print-out-paths".to_string(),
+        "--no-link".to_string(),
+        installable.to_string(),
+    ]
+}
+
+fn nix_build_captured(
+    root: &Path,
+    nix_args: &[String],
+    on_surmount_1: bool,
+) -> Result<(i32, String, Vec<u8>), ToolError> {
+    let mut cmd = if on_surmount_1 {
+        crate::audit_remote_nix::nix_build_command(root, nix_args)
+    } else {
+        let mut cmd = Command::new("nix");
+        cmd.args(nix_args);
+        cmd.current_dir(root);
+        cmd
+    };
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut stderr = child
         .stderr
         .take()

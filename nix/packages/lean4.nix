@@ -1,11 +1,14 @@
 # Pinned Lean toolchain for the nixbuilder login profile.
 # nixos-26.05 pkgs.lean4 is 4.29.1. Operator directed Lean 4.35 on
-# 2026-11-04. This file is the official v4.35.0 linux x86_64 release,
+# 2026-11-04. This file is the official v4.36.0 linux x86_64 release,
 # not a floating nixpkgs unstable fetch and not an elan toolchain.
 #
-# Asset: lean-4.35.0-linux.tar.zst
-# https://github.com/leanprover/lean4/releases/tag/v4.35.0
-# (published 2026-10-12T18:13:12Z, commit eb6cafb).
+# Asset: lean-4.36.0-linux.tar.zst
+# https://github.com/leanprover/lean4/releases/tag/v4.36.0
+# GitHub Latest as of 2026-12-01. github-actions released it
+# 2026-11-16 15:45 UTC, commit 611c117. v4.37.0-rc1 is a pre-release.
+# nix hash file --type sha256 --sri of that download:
+# sha256-K3qx7YuS0uar+vQTRII7UQBk28nAJgysc+tJarLepus=
 #
 # Binaries keep their $ORIGIN runpaths into lib/ and lib/lean.
 # Only bin/ interpreters are retargeted, because the release uses
@@ -21,7 +24,7 @@
 }:
 
 let
-  version = "4.35.0";
+  version = "4.36.0";
 in
 stdenv.mkDerivation {
   pname = "lean4";
@@ -33,7 +36,7 @@ stdenv.mkDerivation {
     else
       fetchurl {
         url = "https://github.com/leanprover/lean4/releases/download/v${version}/lean-${version}-linux.tar.zst";
-        hash = "sha256-colZekRUMkbJInuMrlAXZ+CVzhf21Ei5X8So3Jcmj20=";
+        hash = "sha256-K3qx7YuS0uar+vQTRII7UQBk28nAJgysc+tJarLepus=";
       };
 
   nativeBuildInputs = [
@@ -74,7 +77,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Lean 4.35.0 official linux x86_64 release (not nixpkgs lean4)";
+    description = "Lean 4.36.0 official linux x86_64 release (not nixpkgs lean4)";
     homepage = "https://github.com/leanprover/lean4";
     changelog = "https://github.com/leanprover/lean4/releases/tag/v${version}";
     license = lib.licenses.asl20;

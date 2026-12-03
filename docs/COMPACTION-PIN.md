@@ -4,7 +4,9 @@
 Read this first, then follow links into child docs. Do not invent product
 scope from memory alone.
 
-**Last updated:** 2026-11-23 (readable commands only. Do not base64,
+**Last updated:** 2026-11-30 (update pass this session: menhera off,
+current pins, dry-run after implement. Dual-pin `AGENTS.md`). Prior
+2026-11-23 (readable commands only. Do not base64,
 hex, or otherwise encode a command, script, or argument. Process lists,
 logs, and terminals show the readable command. A remote shell that
 mangles quotes is not a reason to encode. If it cannot be sent as
@@ -201,6 +203,7 @@ Ladder detail: [fix-and-fixos.md](fix-and-fixos.md).
 | **No ADR jargon** | Plain American English: open choices, proposed, scaffold default, research finding. |
 | **ASCII docs** | No em dashes in docs we own. |
 | **No assumed acceptance** | Scaffold and research are not operator lock-in. |
+| **This update pass (operator direction, this session)** | Operator direction this session. 1. Menhera is off for this pass (operator direction, this session). Cargo may use the crates.io index. That index is adversarial. `just audit-remote` follows a lock update. No cargo-audit ignore. A test-only crate counts. A warning counts. Menhera comes back only when the operator says so. 2. Running old software is the greater risk. A pin is re-checked against current upstream. Breakage from an update is fixed. An update that would destroy the live Stalwart store is quoted and stopped. The store is not deleted, replaced, or reimported. 3. No deploy dry-run until every implementation in the update pass has finished. The dry-run still shows real deploy failures. It is not stubbed. It does not pass `--no-write-lock-file`. A failing build still exits non-zero. A green dry-run is not a deploy. 4. The Nix binary this host builds with is 2.36. The channel is current release-26.11. Rust is 1.100.1. Channel Nix 2.35 does not replace the 2.36 pin. The 1.100.0 ceiling does not stay. See the heading *This update pass (operator direction, this session)*. Dual-pin `AGENTS.md`. |
 
 ---
 
@@ -305,6 +308,18 @@ Operator 2026-11-17: always evaluate assumptions before you report them. Before 
 Builds still use the vendored store `/mnt/hdd/projects/server/vendor/nix-store`. Do not run nix on horizon.
 
 The main session is L1. L1 spawns an L2. The L2 spawns an L3 for the reads, the remote checks, and the edits. L1 does not do that work. Carry out the operator's instruction. Do not debate it in chat.
+
+---
+
+## This update pass (operator direction, this session)
+
+1. Menhera is off for this pass (operator direction, this session). Cargo may use the crates.io index. That index is adversarial. just audit-remote follows a lock update. No cargo-audit ignore. A test-only crate counts. A warning counts. Menhera comes back only when the operator says so.
+2. Running old software is the greater risk. A pin is re-checked against current upstream. Breakage from an update is fixed. An update that would destroy the live Stalwart store is quoted and stopped. The store is not deleted, replaced, or reimported.
+3. No deploy dry-run until every implementation in the update pass has finished. The dry-run still shows real deploy failures. It is not stubbed. It does not pass --no-write-lock-file. A failing build still exits non-zero. A green dry-run is not a deploy.
+4. The Nix binary this host builds with is 2.36. The channel is current release-26.11. Rust is 1.100.1. Channel Nix 2.35 does not replace the 2.36 pin. The 1.100.0 ceiling does not stay.
+
+Dual-pin [../AGENTS.md](../AGENTS.md) section *This update pass
+(operator direction, this session)*.
 
 ---
 

@@ -17,20 +17,20 @@
 }:
 
 let
-  # Checked 2026-11-03: GitHub releases/latest is v1.0.14
-  # (published 2026-10-25T18:15:42Z, not a prerelease).
+  # Checked 2026-11-30: GitHub releases/latest is v2.0.1
+  # (published 2026-11-29T19:12Z, not a prerelease).
   # Directory names inside the gnu tarballs are unchanged.
-  version = "1.0.14";
+  version = "2.0.1";
 
   sources = {
     x86_64-linux = {
       url = "https://github.com/stalwartlabs/cli/releases/download/v${version}/stalwart-cli-x86_64-unknown-linux-gnu.tar.xz";
-      hash = "sha256-eFhLI4QisCAae9Ij7ZWzwaf7hzWtP6jIhNgYpm/RvGU=";
+      hash = "sha256-4qTqru7doiMz+5ccw/mKQXQ6oZRvv+/S8jxON/zMgd4=";
       dir = "stalwart-cli-x86_64-unknown-linux-gnu";
     };
     aarch64-linux = {
       url = "https://github.com/stalwartlabs/cli/releases/download/v${version}/stalwart-cli-aarch64-unknown-linux-gnu.tar.xz";
-      hash = "sha256-ow8MGg+4p+6LxC/Q5pmALkxRJXpT29aBxNkd22dZeSs=";
+      hash = "sha256-LWLHdS1qDt5tZNWzAs1+JFuVy2qU88kxJfeRlS3QoqM=";
       dir = "stalwart-cli-aarch64-unknown-linux-gnu";
     };
   };

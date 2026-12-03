@@ -15,9 +15,11 @@
 # This file exports three overlays:
 #   pins      Upstream Nix 2.36.0 binary tarball
 #             (nix/packages/nix-upstream-binary.nix). Not nix-cli.
-#             Not nix-everything. Safe on checks (mkPkgs) and on the
-#             mail host. The loader is pkgs.glibc. The mail-vps overlay
-#             list replaces that glibc with 2.44.
+#             Not nix-everything. Mail-host overlay list only. Not on
+#             mkPkgs. llvmPackages_21 override rebuilds rustc and LLVM
+#             so cache.nixos.org 404s cargo-audit. The loader is
+#             pkgs.glibc. The mail-vps overlay list replaces that
+#             glibc with 2.44.
 #             libcap stays the C library. withGo is false and makeFlags
 #             pass GOLANG=no (nix/libcap-without-go-overlay.nix).
 #             htop is not added.
@@ -396,8 +398,8 @@ let
     final: prev:
     let
       # One std-only Rust file. final.rustc is this package set's rustc.
-      # On the mail host the later overlay pins that to rustc 1.100.0,
-      # not nixos-26.05 rustc 1.95.0. The dry-run builds this derivation.
+      # On the mail host the later overlay pins that to rustc 1.100.1,
+      # not release-26.11 rustc 1.99.1. The dry-run builds this derivation.
       filesystemSetsGen = prev.stdenv.mkDerivation {
         name = "filesystem-sets-gen";
         nativeBuildInputs = [ final.rustc ];
@@ -498,8 +500,8 @@ let
                           # "90". minijinja then rejects // because that
                           # operator needs two numbers. 90 * 4 / 3 is 120.
                           # Both unit templates contain the expression.
-                          # checks.x86_64-linux.ci applies pins only, and
-                          # this hook is what wraps systemdLibs (pname
+                          # Mail-host overlay list applies pins. mkPkgs
+                          # does not. This hook wraps systemdLibs (pname
                           # systemd-minimal-libs). A later attr named
                           # systemd-minimal-libs is not this derivation.
                           token='{{ DEFAULT_USER_TIMEOUT_SEC*4//3 }}'
@@ -1924,19 +1926,11 @@ let
     final: prev:
     let
       lib = prev.lib;
-      # Same nixpkgs-rust pin as flake.nix
-      # (rev 981724d1, rustcVersion = "1.100.0"). Not a second input
-      # and not a different compiler. The mail-host channel stays
-      # nixos-26.05. The mail host must not compile that channel's
-      # rustc 1.95.0.
-      mailHostRustSrc = builtins.fetchTree {
-        type = "github";
-        owner = "NixOS";
-        repo = "nixpkgs";
-        rev = "981724d1e07192596b94a2dcd4bd3c30139cc508";
-        narHash = "sha256-gjAmGk/n8OS7bAvGqUfTC7YTN8HgkfQGzgpjAR77k84=";
-      };
-      mailHostRust = import mailHostRustSrc {
+      # Same nixpkgs-rust pin as flake.nix (rev 90fcc98f,
+      # rustcVersion = "1.100.1"). Not a second compiler. The mail-host
+      # channel stays release-26.11. The mail host must not compile that
+      # channel's rustc 1.99.1.
+      mailHostRust = import ./mail-host-rust.nix {
         system = prev.stdenv.hostPlatform.system;
       };
       # Empty store path for the shellcheck compiler flag only.
@@ -2111,7 +2105,7 @@ let
     in
     {
       # Top-level names. callPackage looks these up on final, so
-      # overriding rustc alone would leave rustPlatform on 1.95.0.
+      # overriding rustc alone would leave rustPlatform on 1.99.1.
       rustc = mailHostRust.rustc;
       cargo = mailHostRust.cargo;
       rustc-unwrapped = mailHostRust.rustc-unwrapped;

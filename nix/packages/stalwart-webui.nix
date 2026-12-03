@@ -14,15 +14,13 @@
 
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "stalwart-webui";
-  # Checked 2026-11-16 on surmount-1: GitHub releases/latest is v2.0.6
-  # (published 2026-11-13T11:38:18Z, not a prerelease). Asset name is still
-  # webui.zip. Hash is nix store prefetch-file on the /mnt/hdd store, then
-  # nix hash file --sri. The file starts with a zip local header.
-  version = "2.0.6";
+  # Checked 2026-12-01: GitHub releases/latest is v2.1.2 (not a prerelease).
+  # Asset name is still webui.zip. Hash from nix store prefetch-file.
+  version = "2.1.2";
 
   src = fetchurl {
     url = "https://github.com/stalwartlabs/webui/releases/download/v${finalAttrs.version}/webui.zip";
-    hash = "sha256-M62Pr7qKn1Zsdl9AM5wd3UEa/joxyakIBz37LBeOt/M=";
+    hash = "sha256-Z3R6w3eIzemS2wuo7hszzj5W2VZSSrEk03Y41SVmvnA=";
   };
 
   dontUnpack = true;

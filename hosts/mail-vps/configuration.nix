@@ -95,6 +95,10 @@
     # Install-time placeholder profile (qemu-guest). Replace with real host
     # profile / hardware-config after install; do not invent disks or LUKS here.
     (modulesPath + "/profiles/qemu-guest.nix")
+    # release-26.11 module-list.nix always imports toothspin.nix, which
+    # assigns hardware.bluetooth. Drop that module. Do not restore
+    # services/hardware/bluetooth.nix.
+    ../../nix/mail-vps-disable-toothspin.nix
   ];
 
   # nixos/lib/eval-config.nix imports nixos/modules/module-list.nix, and
