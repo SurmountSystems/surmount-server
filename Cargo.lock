@@ -790,7 +790,7 @@ dependencies = [
 [[package]]
 name = "ctutils"
 version = "0.4.5"
-source = "git+https://github.com/RustCrypto/utils?rev=88d6e90d4cfd2fc3333d00e13c99241507d2138f#88d6e90d4cfd2fc3333d00e13c99241507d2138f"
+source = "git+https://github.com/RustCrypto/utils?branch=master#88d6e90d4cfd2fc3333d00e13c99241507d2138f"
 dependencies = [
  "cmov",
 ]
@@ -2635,7 +2635,7 @@ dependencies = [
 [[package]]
 name = "rustls"
 version = "0.23.46"
-source = "git+https://github.com/rustls/rustls?rev=f04804fa13341a9b1dc02b5d1dd8a746f2c4b7fb#f04804fa13341a9b1dc02b5d1dd8a746f2c4b7fb"
+source = "git+https://github.com/rustls/rustls?branch=main#f04804fa13341a9b1dc02b5d1dd8a746f2c4b7fb"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -2698,7 +2698,7 @@ checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
 [[package]]
 name = "rustls-webpki"
 version = "0.103.16"
-source = "git+https://github.com/rustls/webpki?rev=8ecdcc76f56b68fda67a6adf7976f5eed5006a4c#8ecdcc76f56b68fda67a6adf7976f5eed5006a4c"
+source = "git+https://github.com/rustls/webpki?branch=main#8ecdcc76f56b68fda67a6adf7976f5eed5006a4c"
 dependencies = [
  "aws-lc-rs",
  "ring",
@@ -3911,7 +3911,7 @@ dependencies = [
 [[package]]
 name = "webpki-root-certs"
 version = "1.0.11"
-source = "git+https://github.com/rustls/webpki-roots?rev=7ebfa0b377fd0c7e0a2848f9d9b2867a4c2198cf#7ebfa0b377fd0c7e0a2848f9d9b2867a4c2198cf"
+source = "git+https://github.com/rustls/webpki-roots?branch=main#7ebfa0b377fd0c7e0a2848f9d9b2867a4c2198cf"
 dependencies = [
  "rustls-pki-types",
 ]

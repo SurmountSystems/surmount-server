@@ -873,6 +873,10 @@ Operator 2026-12-07 unique remaining: `cannot add path '/nix/store/4w7i8bjhf4kmf
 
 `just deploy-dry-run` / `nix run .#deploy-dry-run` on horizon must not realize crane-built `surmount-deploy-host` / `surmount-just-recipe-apps` in a way that copies extra-disk or ssh-ng unsigned cargo onto laptop `/nix/store`. Extra-disk `--store` on surmount-1 is the product path. Do not set `require-sigs` false. Do not weaken substituter trust. A green extra-disk dry-run is not a successful `just deploy`. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
+## Operator-pasted warnings are the job (operator 2026-12-08)
+
+Operator-pasted warnings are the job. Do not expand to other warnings in the same transcript. Do not delete `[patch.crates-io]` git sources to silence a Nix `fetchGit` HEAD-ref warning. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
 ## Fmt runs before clippy (operator 2026-10-12)
 
 Cargo fmt and nixfmt finish before clippy. `just check` is `fmt`, then `clippy`, then `test`. In `checks.*.ci`, `management-ui-clippy`, `e2e-clippy`, and each wave1 `*-clippy` depend on `management-ui-fmt` and `nix-fmt-check`. Do not list clippy before fmt. Do not let the CI aggregate start clippy beside fmt.

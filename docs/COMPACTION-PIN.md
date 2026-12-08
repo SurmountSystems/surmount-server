@@ -4,7 +4,7 @@
 Read this first, then follow links into child docs. Do not invent product
 scope from memory alone.
 
-**Last updated:** 2026-12-07 (Pre-commit private-data INTERP: a Nix-linked
+**Last updated:** 2026-12-08 (Operator-pasted warnings are the job. Dual-pin `AGENTS.md`). Prior 2026-12-07 (Pre-commit private-data INTERP: a Nix-linked
 `surmount-private-data` whose ELF interpreter was garbage-collected is still
 scanned via the live system loader. Dual-pin `AGENTS.md`). Prior 2026-12-06 (Unique remaining is a land signal.
 Dual-pin `AGENTS.md`). Prior 2026-12-06 (Vendor on the extra disk, NVMe stays the live store.
@@ -350,6 +350,12 @@ Dual-pin [../AGENTS.md](../AGENTS.md) section *Vendor on the extra disk, NVMe st
 Operator 2026-12-07 unique remaining: `cannot add path '/nix/store/4w7i8bjhf4kmfbf54ll9ch42gzyjw962-cargo-1.100.1' because it lacks a signature by a trusted key`.
 
 `just deploy-dry-run` / `nix run .#deploy-dry-run` on horizon must not realize crane-built `surmount-deploy-host` / `surmount-just-recipe-apps` in a way that copies extra-disk or ssh-ng unsigned cargo onto laptop `/nix/store`. Extra-disk `--store` on surmount-1 is the product path. Do not set `require-sigs` false. Do not weaken substituter trust. A green extra-disk dry-run is not a successful `just deploy`. Dual-pin [../AGENTS.md](../AGENTS.md) section *Laptop dry-run must not copy unsigned extra-disk store (operator 2026-12-07)*.
+
+---
+
+## Operator-pasted warnings are the job (operator 2026-12-08)
+
+Operator-pasted warnings are the job. Do not expand to other warnings in the same transcript. Do not delete `[patch.crates-io]` git sources to silence a Nix `fetchGit` HEAD-ref warning. Dual-pin [../AGENTS.md](../AGENTS.md) section *Operator-pasted warnings are the job (operator 2026-12-08)*.
 
 ---
 
