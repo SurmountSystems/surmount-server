@@ -54,11 +54,60 @@ pub fn already_root_on_target(target: &str, here: ExecHere<'_>) -> bool {
     host == name
 }
 
+/// First non-empty trimmed hostname. Extra-disk `local://` chroot can
+/// omit `/etc/hostname` while `/proc/sys/kernel/hostname` still names
+/// this machine.
+pub fn hostname_from_files(etc_hostname: &str, kernel_hostname: &str) -> String {
+    let etc = etc_hostname.trim();
+    if !etc.is_empty() {
+        return etc.to_string();
+    }
+    kernel_hostname.trim().to_string()
+}
+
 pub(crate) fn current_hostname() -> String {
-    fs::read_to_string("/etc/hostname")
-        .ok()
-        .map(|text| text.trim().to_string())
-        .unwrap_or_default()
+    let etc = fs::read_to_string("/etc/hostname").unwrap_or_default();
+    let kernel = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    hostname_from_files(&etc, &kernel)
+}
+
+/// True when this process is root on the extra-disk mail-host checkout.
+/// Extra-disk `--store local://` `nix run` can hide `/etc/hostname`, so
+/// [`already_root_on_target`] stays false. `discover_repo_root` can be
+/// the Nix store copy of the tree. Local exec still applies.
+pub fn extra_disk_root_local_exec(target: &str, here: ExecHere<'_>, checkout: &str) -> bool {
+    if already_root_on_target(target, here) {
+        return true;
+    }
+    if !target_user_is_root(target) {
+        return false;
+    }
+    let name = here.hostname.trim();
+    let host = host_from_target(target);
+    if trim_dir(checkout) == MAIL_HOST_BUILD_CHECKOUT {
+        // extra-disk `--store` nix run can map a non-zero euid.
+        return name.is_empty() || name == host;
+    }
+    // Extra-disk `--store` wrap: hostname hidden, checkout is the store copy.
+    name.is_empty()
+}
+
+/// Argv `ssh_command_args` spawns. Extra-disk checkout is the same-host
+/// signal when `/etc/hostname` is missing.
+pub fn remote_exec_argv_for_checkout(
+    ssh_bin: &str,
+    ssh_extra: &[String],
+    target: &str,
+    remote_args: &[&str],
+    local_shell: &str,
+    here: ExecHere<'_>,
+    checkout: &str,
+) -> Vec<String> {
+    if extra_disk_root_local_exec(target, here, checkout) {
+        local_argv(remote_args, local_shell)
+    } else {
+        ssh_argv(ssh_bin, ssh_extra, target, remote_args)
+    }
 }
 
 pub(crate) fn current_euid() -> u32 {
@@ -96,7 +145,8 @@ pub fn remote_exec_argv(
 }
 
 /// One remote string is a shell command (`mkdir -p ...`), same as ssh.
-/// `bash -s` and any other explicit argv run as that program.
+/// `bash -s` uses `local_shell` as argv0 so extra-disk `--store` can run
+/// wrap `pkgs.bash` instead of a dangling `/run/current-system` bash.
 pub(crate) fn local_argv(remote_args: &[&str], local_shell: &str) -> Vec<String> {
     if remote_args.len() == 1 {
         vec![
@@ -110,6 +160,10 @@ pub(crate) fn local_argv(remote_args: &[&str], local_shell: &str) -> Vec<String>
             "-c".to_string(),
             "exit 1".to_string(),
         ]
+    } else if remote_args.get(1).map(|s| *s == "-s").unwrap_or(false) {
+        let mut argv: Vec<String> = remote_args.iter().map(|s| (*s).to_string()).collect();
+        argv[0] = local_shell.to_string();
+        argv
     } else {
         remote_args.iter().map(|s| (*s).to_string()).collect()
     }
@@ -169,7 +223,10 @@ pub fn same_host_checkout_skips_tree_copy(
     }
     let host = host_from_target(target);
     let name = here.hostname.trim();
-    !host.is_empty() && !name.is_empty() && host == name
+    if !host.is_empty() && !name.is_empty() && host == name {
+        return true;
+    }
+    extra_disk_root_local_exec(target, here, checkout)
 }
 
 /// Directory the Nix build reads. The same-host checkout stays put.

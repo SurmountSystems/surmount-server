@@ -4,7 +4,7 @@
 # has to match expected or this file throws.
 { lib, sploraRev }:
 let
-  expected = "1a50824e06dec0680ea7e414255970e8618ddf13";
+  expected = "308112069a95a23c7130a2e74ee667616643be06";
 in
 if !lib.isString sploraRev || sploraRev != expected then
   throw "splora status pin is ${toString sploraRev}, expected ${expected}"

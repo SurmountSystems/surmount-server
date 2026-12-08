@@ -12,6 +12,7 @@ path after GPG checks:
 ```text
 ~/.git-hooks/pre-commit  ->  $repo/script/git-hooks/pre-commit
   -> PATH bin, or crates/target/{release,debug}/surmount-private-data --staged
+     A missing INTERP is retried via /lib64/ld-linux-x86-64.so.2.
      A missing binary fails the commit. The hook does not start a build.
 ```
 

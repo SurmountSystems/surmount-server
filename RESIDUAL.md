@@ -1,5 +1,23 @@
 # Residual (open work after Phases A-D foundation + review fix rounds)
 
+## 2026-12-07 Splora pin 3081120 leftover shims
+
+Overlay cargoPatches and overlay lock copies are gone at pin 3081120.
+These files were deleted from the working tree:
+`nix/splora-cargo-patches.nix`,
+`nix/patches/splora-pin-project-lite-req.patch`,
+`nix/packages/splora-root.Cargo.lock`,
+`nix/packages/splora-web-frontend-web.Cargo.lock`,
+`nix/patches/splora-web-browser-missing-signer-annotations.patch`,
+and `nix/patches/splora-web-browser-type-annotation.patch`.
+
+Extra-disk `flake.lock` `nodes.splora.locked.rev` is `308112069a95a23c7130a2e74ee667616643be06`. The leftover that extra-disk `flake.lock` still named Splora `0f7890d72a76d72bab18d9ab32e8639540fa7461` is closed. The first extra-disk `--store` dry-run of that lock exited 0. START was `2026-12-07T04:37:53Z`. END was `2026-12-07T04:46:32Z`. Unique remaining was absent. `splora-web` cargoHash re-prefetch was not a unique remaining on that run. This note does not claim Wave F of this lock is done.
+
+Leftover shims Splora 3081120 did not replace:
+
+1. The mail-host Splora toolchain rewrite in `nix/splora-toolchain.nix` still retargets Splora `flake.nix` `rustToolchain = pkgs.rust-bin` to `pkgs.surmountRust` so the indexer compiles with nixpkgs-rust rustc 1.100.1, and that rewrite is not a Splora Cargo.toml pin.
+2. The Splora web Nix src in `nix/packages/splora-web.nix` still omits laptop `.cargo/config.toml` Menhera replace-with, still drops dart-sass that crane `buildTrunkPackage` appends, and still runs `cargo generate-lockfile --offline` for `frontend/web` after that derivation deletes the indexer path dev-dependency `splora = { path = "../.." }`.
+
 **Last updated:** 2026-09-07. Intended production leaf is **20**
 certificate hostnames on one Let's Encrypt PEM (`with_single_cert`): the
 live 18 plus `cryptoquick.com` and `www.cryptoquick.com`. Live leaf
@@ -19,9 +37,10 @@ peer into `ConnectInfo` so HTTP/3 bans and rate-limit keys are per-client
 (today H3 middleware already falls back to 0.0.0.0 when the extension is
 absent). NWC is not that 500; it is the `/mail` wallet store after login.
 Live switch still operator-owned. Flake input `splora` is
-`github:SurmountSystems/splora` on the `surmount` branch, locked rev
-`be3603dbd8e6ef0c24e37fe07beaf8067bfa2d0b` (previous lock
-`22d6dcf7f76c1cacc23220d80203099018cde3aa`). Imported
+`github:SurmountSystems/splora` at
+`308112069a95a23c7130a2e74ee667616643be06` (Operator 2026-12-07
+surmount-styles tip; earlier leftover named
+`be3603dbd8e6ef0c24e37fe07beaf8067bfa2d0b`). Imported
 `nixosModules.splora` instance options now include `cookieFile`,
 `daemonRpcAddr`, `jsonrpcImport`, `daemonDir` (null is remote JSON-RPC),
 `publicHealth`, db cache default 24, and `httpSocketFile` default

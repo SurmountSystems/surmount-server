@@ -380,6 +380,33 @@ deploy_host_bind_already() {
   fi
   findmnt -n -o SOURCE -T "$1" 2>/dev/null | grep -F -- "$deploy_host_run_nix_conf" >/dev/null 2>&1
 }
+
+# Extra-disk --store overlays /nix/store, so readlink -f /etc/nix/nix.conf
+# fails when that symlink ends in the live NVMe store. Prefer a readable
+# extra-disk nix.conf or NIX_CONF_DIR over skipping gccarch. Host
+# /etc/nix/nix.conf still wins when it resolves to a regular file.
+deploy_host_resolve_nix_conf() {
+  resolved=
+  if resolved=$(readlink -f /etc/nix/nix.conf 2>/dev/null) && [ -n "$resolved" ] && [ -f "$resolved" ]; then
+    printf '%s\n' "$resolved"
+    return 0
+  fi
+  if [ -n "${NIX_CONF_DIR:-}" ] && [ -f "${NIX_CONF_DIR}/nix.conf" ]; then
+    printf '%s\n' "${NIX_CONF_DIR}/nix.conf"
+    return 0
+  fi
+  for candidate in \
+    /mnt/hdd/projects/server/vendor/nix-store/nix.conf \
+    /mnt/hdd/projects/server/vendor/nix-store/etc/nix/nix.conf \
+    /mnt/hdd/projects/server/vendor/nix-store/nix/etc/nix/nix.conf
+  do
+    if [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
 "#;
 
 const SHELL_DRIVER: &str = r#"
@@ -393,10 +420,17 @@ deploy_host_daemon_features=$(nix config show system-features 2>/dev/null || tru
 if deploy_host_blob_has_token "$deploy_host_daemon_features"; then
   :
 else
-  store_conf=$(readlink -f /etc/nix/nix.conf) || {
+  store_conf=$(deploy_host_resolve_nix_conf) || {
     echo "deploy-host: cannot resolve /etc/nix/nix.conf; gccarch-x86-64-v3 still absent; not starting the system build" >&2
     exit 1
   }
+  case "$store_conf" in
+    */nix.conf)
+      if [ -z "${NIX_CONF_DIR:-}" ]; then
+        export NIX_CONF_DIR=$(dirname "$store_conf")
+      fi
+      ;;
+  esac
   if [ ! -f "$store_conf" ]; then
     echo "deploy-host: nix.conf the daemon reads is missing; gccarch-x86-64-v3 still absent; not starting the system build" >&2
     exit 1

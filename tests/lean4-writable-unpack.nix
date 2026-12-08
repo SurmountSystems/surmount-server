@@ -1,0 +1,43 @@
+# Official Lean 4.36.0 tarball bins are not user-writable. cp -a into $out
+# keeps that mode. installPhase then runs patchelf --set-interpreter and
+# fails with "patchelf: open: Permission denied" unless chmod -R u+w $out
+# runs after the copy and before patchelf.
+#
+#   nix-instantiate --eval --strict tests/lean4-writable-unpack.nix
+let
+  text = builtins.readFile ../nix/packages/lean4.nix;
+
+  indexOf =
+    needle: hay:
+    let
+      n = builtins.stringLength needle;
+      h = builtins.stringLength hay;
+      go =
+        i:
+        if i + n > h then
+          null
+        else if builtins.substring i n hay == needle then
+          i
+        else
+          go (i + 1);
+    in
+    go 0;
+
+  copyOut = ''cp -a bin include lib share src LICENSE LICENSES "$out/"'';
+  chmodOut = ''chmod -R u+w "$out"'';
+  patchelfSet = "patchelf --set-interpreter";
+
+  iCopyOut = indexOf copyOut text;
+  iChmod = indexOf chmodOut text;
+  iPatchelf = indexOf patchelfSet text;
+in
+if iCopyOut == null then
+  throw "lean4-writable-unpack: nix/packages/lean4.nix does not copy the unpacked tree into $out with cp -a"
+else if iPatchelf == null then
+  throw "lean4-writable-unpack: nix/packages/lean4.nix does not run patchelf --set-interpreter on $out/bin"
+else if iChmod == null then
+  throw "lean4-writable-unpack: cp -a leaves official tarball ELFs not user-writable; chmod -R u+w $out is missing before patchelf"
+else if !(iCopyOut < iChmod && iChmod < iPatchelf) then
+  throw "lean4-writable-unpack: chmod -R u+w $out must run after cp -a into $out and before patchelf --set-interpreter"
+else
+  "lean4-writable-unpack-ok"

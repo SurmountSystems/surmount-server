@@ -469,8 +469,10 @@ let
     initrdStatus:
     let
       recipeStatus = checkJustDryRunRecipe;
+      innerNixStatus = (import ./mail-host-inner-nix.nix).ok;
       parts = [
         recipeStatus
+        innerNixStatus
         (mustThrow "bad-deploy-program-set" (checkDeployProgram badProgramSet))
         (mustThrow "bad-deploy-program-home" (checkDeployProgram badProgramHome))
         (mustThrow "bad-deploy-program-opts" (checkDeployProgram badProgramOpts))
@@ -490,7 +492,7 @@ let
         initrdStatus
       ];
     in
-    if recipeStatus == "recipe-skips-instantiate" then
+    if recipeStatus == "recipe-skips-instantiate" && innerNixStatus == "inner-nix-236-not-determinate" then
       builtins.concatStringsSep " " parts
     else
       throw "deploy-dry-run recipe check did not pass";

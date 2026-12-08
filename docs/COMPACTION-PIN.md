@@ -4,7 +4,12 @@
 Read this first, then follow links into child docs. Do not invent product
 scope from memory alone.
 
-**Last updated:** 2026-11-30 (update pass this session: menhera off,
+**Last updated:** 2026-12-07 (Pre-commit private-data INTERP: a Nix-linked
+`surmount-private-data` whose ELF interpreter was garbage-collected is still
+scanned via the live system loader. Dual-pin `AGENTS.md`). Prior 2026-12-06 (Unique remaining is a land signal.
+Dual-pin `AGENTS.md`). Prior 2026-12-06 (Vendor on the extra disk, NVMe stays the live store.
+Dual-pin `AGENTS.md`). Prior 2026-12-06 (Todo the blocked slice, keep going.
+Dual-pin `AGENTS.md`). Prior 2026-11-30 (update pass this session: menhera off,
 current pins, dry-run after implement. Dual-pin `AGENTS.md`). Prior
 2026-11-23 (readable commands only. Do not base64,
 hex, or otherwise encode a command, script, or argument. Process lists,
@@ -161,6 +166,7 @@ Ladder detail: [fix-and-fixos.md](fix-and-fixos.md).
 | Rule | Detail |
 |------|--------|
 | **NEVER secrets in git** | No plaintext, no ciphertext of production secrets, no age/sops private keys, no LUKS unlock material, no `.env`. **Never suggest** "encrypted in git." Host / operator channels only. [hygiene.md](hygiene.md), [SECRETS.md](SECRETS.md). |
+| **Pre-commit private-data INTERP** | `script/git-hooks/pre-commit` execs `surmount-private-data --staged` from PATH or `crates/target/{release,debug}`. It does not start a Nix build. A Nix-linked PATH copy whose ELF interpreter was garbage-collected is still scanned via the live system loader (`/lib64/ld-linux-x86-64.so.2`). Do not skip the scan. Do not cargo-install that binary on horizon. Package: `nix run .#surmount-private-data` / `just check-private-data`. Dual-pin `AGENTS.md`. |
 | **Stack language** | **NixOS + Nix + Rust**. **No Python** product/ops (fail2ban transitional-at-most). **No NPM**. Gaps filled in-house. [principles.md](principles.md) section 5b. |
 | **No GHC, Haskell, or Python** | Operator 2026-11-06: this repo builds with Rust or C. GHC, Haskell, and Python are forbidden, including transitive dependencies. An eval that reaches them fails. The firewall-tool check was the remaining Haskell edge after nixfmt-rs and is now a non-Haskell `writeShellScriptBin` script. nftables and the firewall stay enabled. Do not construct upstream `nixos-firewall-tool`. Mail-host eval throws on `ghc`, `haskellPackages`, `haskell.compiler`, `hadrian`, ShellCheck, `python`, `python3`, and `pythonPackages`. The mail-host closure walk is `t73-no-haskell-mail-host-closure` in `tests/module-eval.nix`. It rejects shellcheck, ShellCheck, ghc, hadrian, haskell, and a name or pname containing python (python3, pythonPackages, dbus-python, pandas, pip, json-schema-for-humans). An empty walk does not pass. Git keeps `pythonSupport` false. Dual-pin `AGENTS.md`. |
 | **Hiding Python is not removal** | Hiding Python is not removal. A colon no-op of a Python path is concealment, not removal. A shell script that execs a Python store path is concealment, not removal. An empty directory substituted for a Python program, while the mail host still builds or installs that program, is concealment, not removal. Delete the attribute or the call. Do not leave the Python derivation in the mail-host build closure. Do not replace that program with handwritten C, a Meson program body, or a new Python program. Dual-pin `AGENTS.md` section *Hiding Python is not removal*. |
@@ -193,6 +199,7 @@ Ladder detail: [fix-and-fixos.md](fix-and-fixos.md).
 | **Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)** | Builds for this repo run on surmount-1 from the vendored trees on the extra disk. The checkout is `/mnt/hdd/projects/server`. The Nix store for those builds is `/mnt/hdd/projects/server/vendor/nix-store`. Flake inputs are `/mnt/hdd/projects/server/vendor/inputs`. Fixed-output sources are `/mnt/hdd/projects/server/vendor/sources`. Do not download a NixOS channel tarball for this work. Do not run `just check-remote` or `nix build` on horizon. Horizon copies source only. surmount-1 has 64 cores. The Nix invocation is `--max-jobs 32 --cores 32`. That cap is safe while the scram service protects the guest from running out of memory. Do not drop below 32 for this build. Do not raise it above 32. scram stays. Do not weaken scram to buy more jobs. Watch for a step that is running one job when the tool accepts a job count. Raise that step to 32. That applies to this repo's build on surmount-1. The main session is L1. L1 spawns an L2. The L2 spawns an L3 for the reads, the remote checks, and the edits. L1 does not do that work. Carry out the operator's instruction. Do not debate it in chat. Dual-pin `AGENTS.md` section *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)*. |
 | **make, ninja, and cargo job counts are 32 (operator 2026-11-16)** | make, ninja, and cargo job counts for this repo's builds on surmount-1 are 32. Set MAKEFLAGS, NIX_BUILD_CORES, and CARGO_BUILD_JOBS to 32. 32 is the parallel setting for every tool on surmount-1 that accepts a job count. It is not only the Nix flags --max-jobs 32 and --cores 32. A build that is running one compile at a time is the miss. Raise that step to 32. Do not raise any of them above 32. See the heading *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)*. Dual-pin `AGENTS.md` section *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)*. |
 | **Measure busy CPUs before saying 32 cores are in use (operator 2026-11-17)** | The nix.conf cap is not utilization. The measurement rule is under *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)* in this file. Dual-pin `AGENTS.md` section *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)*. |
+| **Vendor on the extra disk, NVMe stays the live store (operator 2026-12-06)** | Operator 2026-12-06, always remember. Extra-disk vendor, fetch, audit, and dry-run work uses `/mnt/hdd/projects/server/vendor/nix-store`. The default `/nix/store` on surmount-1 is NVMe. Filling that live store during this pass is a bug. `just vendor`, `just audit-remote`, and `just deploy-dry-run` on surmount-1 for this pass pass `--store` extra-disk, or the recipe equivalent. Leaving `NIX_STORE` unset is a miss. The flake ref `path:/mnt/hdd/projects/server` is forbidden, because that copy lands `vendor/nix-store` onto NVMe. WIDTH_EVAL copies the extra-disk `vendor/nix-store` onto NVMe when that flake ref is used. Do not use `path:/mnt/hdd/projects/server`. As versions update, run the Nix pin check (inner 2.36.0, rustc 1.100.1 at nixpkgs-rust `90fcc98f209dfeaaa598e945beb07f767fb5a383`), then the cargo update plus `just audit-remote` pair, then extra-disk vendor. Build or run the extra-disk-store helper before starting that Nix client. Do not print guest disk capacity, SKU, RAM, or IPs. Use% of `/` versus `/mnt/hdd` is allowed as evidence. This subsection does not license real `just deploy`. This subsection does not license a second extra-disk Nix client. This subsection is additive. The sections *Source-only transfer, fetch on the extra disk (operator 2026-11-16)* and *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)* stay. See the heading *Vendor on the extra disk, NVMe stays the live store (operator 2026-12-06)*. Dual-pin `AGENTS.md`. |
 | **New file git add, and the builder is back (operator 2026-11-18)** | Operator 2026-11-18, always remember. `git add -- <path>` is allowed for a path git does not track yet. If several new files are required, stage each new path and nothing else. Do not `git add .`. Do not stage modifications of files that are already tracked. Do not unstage, restore, or reset. Do not commit. Do not push. Nix and this repo omit untracked files, and appending a new module to an existing file makes that file grow without bound. Prefer a new file over a bigger file. A finished provider maintenance window is not a reason to avoid the remote builder. The 2026-11-17 SHC window ended 2026-11-18 09:00 UTC. surmount-1 is the builder again. One `just check-remote` at a time. `just deploy` stays operator-owned. Do not invent a new "stay off the guest" order from that old window. Dual-pin `AGENTS.md` section *New file git add, and the builder is back (operator 2026-11-18)*. |
 | **Fmt runs before clippy** | Operator 2026-10-12: cargo fmt and nixfmt finish before clippy. `just check` is `fmt`, then `clippy`, then `test`. In `checks.*.ci`, each clippy derivation depends on `management-ui-fmt` and `nix-fmt-check`. Do not list clippy before fmt. Dual-pin `AGENTS.md`. |
 | **Always validate versions** | Re-check upstream latest when touching pins. Docs lag. [research/version-audit.md](research/version-audit.md). |
@@ -204,6 +211,8 @@ Ladder detail: [fix-and-fixos.md](fix-and-fixos.md).
 | **ASCII docs** | No em dashes in docs we own. |
 | **No assumed acceptance** | Scaffold and research are not operator lock-in. |
 | **This update pass (operator direction, this session)** | Operator direction this session. 1. Menhera is off for this pass (operator direction, this session). Cargo may use the crates.io index. That index is adversarial. `just audit-remote` follows a lock update. No cargo-audit ignore. A test-only crate counts. A warning counts. Menhera comes back only when the operator says so. 2. Running old software is the greater risk. A pin is re-checked against current upstream. Breakage from an update is fixed. An update that would destroy the live Stalwart store is quoted and stopped. The store is not deleted, replaced, or reimported. 3. No deploy dry-run until every implementation in the update pass has finished. The dry-run still shows real deploy failures. It is not stubbed. It does not pass `--no-write-lock-file`. A failing build still exits non-zero. A green dry-run is not a deploy. 4. The Nix binary this host builds with is 2.36. The channel is current release-26.11. Rust is 1.100.1. Channel Nix 2.35 does not replace the 2.36 pin. The 1.100.0 ceiling does not stay. See the heading *This update pass (operator direction, this session)*. Dual-pin `AGENTS.md`. |
+| **Todo the blocked slice, keep going (operator 2026-12-06)** | Operator 2026-12-06, always remember. When a slice is blocked, write that leftover on the session goal board as a named todo the same turn. Keep doing every unblocked slice up to that gate. Do not idle until the blocked slice unblocks. Do not drop the blocked slice from the board. This does not license a second extra-disk Nix client. This does not license real `just deploy`. See the heading *Todo the blocked slice, keep going (operator 2026-12-06)*. Dual-pin `AGENTS.md`. |
+| **Unique remaining is a land signal (operator 2026-12-06)** | Operator 2026-12-06. A "how much longer" question is answered first with measured START and END arithmetic from a log or occupancy sample, or with the words not sampled. A list of remaining roots is not that answer. When `--keep-going` prints a unique remaining builder-failed root, horizon product land for that root starts the same turn. Horizon does not wait for that dry-run's EXIT line. Occupancy is one SSH sample. An L2 that sits on host initializing for about 15 minutes with zero tools is ended and replaced. After HTTP 401, replace on written facts. Do not resume the dead session. See the heading *Unique remaining is a land signal (operator 2026-12-06)*. Dual-pin `AGENTS.md`. |
 
 ---
 
@@ -311,6 +320,30 @@ The main session is L1. L1 spawns an L2. The L2 spawns an L3 for the reads, the 
 
 ---
 
+## Vendor on the extra disk, NVMe stays the live store (operator 2026-12-06)
+
+Operator 2026-12-06, always remember.
+
+Extra-disk vendor, fetch, audit, and dry-run work uses `/mnt/hdd/projects/server/vendor/nix-store`.
+
+The default `/nix/store` on surmount-1 is NVMe. Filling that live store during this pass is a bug.
+
+`just vendor`, `just audit-remote`, and `just deploy-dry-run` on surmount-1 for this pass pass `--store` extra-disk, or the recipe equivalent. Leaving `NIX_STORE` unset is a miss.
+
+The flake ref `path:/mnt/hdd/projects/server` is forbidden, because that copy lands `vendor/nix-store` onto NVMe. WIDTH_EVAL copies the extra-disk `vendor/nix-store` onto NVMe when that flake ref is used. Do not use `path:/mnt/hdd/projects/server`.
+
+As versions update, run the Nix pin check (inner 2.36.0, rustc 1.100.1 at nixpkgs-rust `90fcc98f209dfeaaa598e945beb07f767fb5a383`), then the cargo update plus `just audit-remote` pair, then extra-disk vendor. Build or run the extra-disk-store helper before starting that Nix client.
+
+Do not print guest disk capacity, SKU, RAM, or IPs. Use% of `/` versus `/mnt/hdd` is allowed as evidence.
+
+This subsection does not license real `just deploy`. This subsection does not license a second extra-disk Nix client.
+
+This subsection is additive. The sections *Source-only transfer, fetch on the extra disk (operator 2026-11-16)* and *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)* stay.
+
+Dual-pin [../AGENTS.md](../AGENTS.md) section *Vendor on the extra disk, NVMe stays the live store (operator 2026-12-06)*.
+
+---
+
 ## This update pass (operator direction, this session)
 
 1. Menhera is off for this pass (operator direction, this session). Cargo may use the crates.io index. That index is adversarial. just audit-remote follows a lock update. No cargo-audit ignore. A test-only crate counts. A warning counts. Menhera comes back only when the operator says so.
@@ -320,6 +353,46 @@ The main session is L1. L1 spawns an L2. The L2 spawns an L3 for the reads, the 
 
 Dual-pin [../AGENTS.md](../AGENTS.md) section *This update pass
 (operator direction, this session)*.
+
+---
+
+## Todo the blocked slice, keep going (operator 2026-12-06)
+
+When a slice is blocked (exclusive extra-disk Nix client still live,
+operator-owned `just deploy`, secrets, a D-state process that will not
+die yet), write that leftover on the session goal board as a named todo
+the same turn.
+
+Keep doing every unblocked slice up to that gate. Horizon source edits,
+lock pins, docs, and dual-pins do not wait on extra-disk I/O.
+
+Do not idle until the blocked slice unblocks. Do not drop the blocked
+slice from the board.
+
+This does not license a second extra-disk Nix client. This does not
+license real `just deploy`.
+
+Dual-pin [../AGENTS.md](../AGENTS.md) section *Todo the blocked slice,
+keep going (operator 2026-12-06)*.
+
+---
+
+## Unique remaining is a land signal (operator 2026-12-06)
+
+A "how much longer" question is answered first with measured START and
+END arithmetic from a log or occupancy sample, or with the words not
+sampled. A list of remaining roots is not that answer.
+
+When `--keep-going` prints a unique remaining builder-failed root,
+horizon product land for that root starts the same turn. Horizon does
+not wait for that dry-run's EXIT line.
+
+Occupancy is one SSH sample. An L2 that sits on host initializing for
+about 15 minutes with zero tools is ended and replaced. After HTTP 401,
+replace on written facts. Do not resume the dead session.
+
+Dual-pin [../AGENTS.md](../AGENTS.md) section *Unique remaining is a land
+signal (operator 2026-12-06)*.
 
 ---
 

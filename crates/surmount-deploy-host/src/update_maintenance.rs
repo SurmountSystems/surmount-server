@@ -114,6 +114,50 @@ fn run_update_flakes() -> Result<(), ToolError> {
     Ok(())
 }
 
+/// Extra-disk chroot store the flake-lock spawn must pass to `--store`.
+/// `outer_vendor_store_uri` wins when this process already runs under
+/// that store. Fallback is the extra-disk checkout path, not NVMe
+/// `/nix/store`.
+const EXTRA_DISK_VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+
+/// `nix flake lock --update-input` using the 2.36.0 pin, not PATH `nix`.
+/// Extra-disk inner nix has no nix.conf. Argv reuses
+/// `extra_disk_store_nix_argv` including `--store` extra-disk
+/// `vendor/nix-store` and empty `build-users-group`, then
+/// `--extra-experimental-features` with one token `nix-command flakes`
+/// before `flake lock --update-input`. A root client without those
+/// options chowns `/nix/store` and gets Invalid argument.
+/// Inner nix execs `git`. Wrap PATH git is NVMe-absolute and dangles
+/// after GC. Prefer `resolve_tool("git")` when that path is a file.
+/// If git is not a file on wrap PATH, look up extra-disk vendor store
+/// git the same way `pinned_nix_executable` finds extra-disk nix.
+/// That directory is prepended onto `child_path()`.
+pub fn flake_lock_update_input_command(dir: &Path, input: &str) -> Command {
+    let program = crate::tool_path::resolve_tool("nix");
+    let mut cmd = Command::new(&program);
+    let store = crate::paths::outer_vendor_store_uri()
+        .unwrap_or_else(|| EXTRA_DISK_VENDOR_NIX_STORE.to_string());
+    cmd.args(crate::nix_store_flags::extra_disk_store_nix_argv(&store));
+    cmd.args([
+        "--extra-experimental-features",
+        crate::nix_store_flags::NIX_COMMAND_FLAKES,
+        "flake",
+        "lock",
+        "--update-input",
+        input,
+    ]);
+    cmd.current_dir(dir);
+    let git = crate::tool_path::resolve_tool("git");
+    let git = if git.is_file() {
+        git
+    } else {
+        crate::tool_path::git_from_vendor_store().unwrap_or(git)
+    };
+    cmd.env("PATH", crate::tool_path::child_path_with_git(&git));
+    crate::tool_path::apply_nix_library_path(&mut cmd, &program);
+    cmd
+}
+
 fn update_one_flake(flake: &Path) -> Result<(), ToolError> {
     let text = fs::read_to_string(flake)?;
     let inputs = parse_flake_inputs(&text);
@@ -137,10 +181,7 @@ fn update_one_flake(flake: &Path) -> Result<(), ToolError> {
             "update-flakes: nix flake lock --update-input {}",
             input.name
         );
-        let status = Command::new("nix")
-            .args(["flake", "lock", "--update-input", &input.name])
-            .current_dir(dir)
-            .status()?;
+        let status = flake_lock_update_input_command(dir, &input.name).status()?;
         if !status.success() {
             return Err(ToolError::fail(format!(
                 "update-flakes: nix flake lock --update-input {} failed",
@@ -157,15 +198,14 @@ fn run_update_software() -> Result<(), ToolError> {
     for pin in pins {
         update_one_pin(&root, &pin)?;
     }
-    eprintln!("update-software: cargo update via menhera-cooldown ({MENHERA_COOLDOWN_REGISTRY})");
-    let cargo_args = menhera_cargo_update_args();
+    eprintln!("update-software: cargo update via crates.io");
     let status = Command::new("cargo")
-        .args(&cargo_args)
+        .args(["update"])
         .current_dir(&root)
         .status()?;
     if !status.success() {
         return Err(ToolError::fail(
-            "update-software: cargo update against the menhera cooldown index failed",
+            "update-software: cargo update against crates.io failed",
         ));
     }
     if env_nonempty("BUILD_LOCAL") {
@@ -407,12 +447,19 @@ fn github_latest_version(owner: &str, repo: &str) -> Result<String, ToolError> {
 }
 
 fn gitlab_latest_version(api_project: &str, tag_prefix: &str) -> Result<String, ToolError> {
-    let url =
-        format!("https://gitlab.torproject.org/api/v4/projects/{api_project}/releases?per_page=20");
+    // Arti publishes git tags (arti-vX.Y.Z) with release:null. The GitLab
+    // releases list is empty. Use repository/tags and the name field.
+    let url = format!(
+        "https://gitlab.torproject.org/api/v4/projects/{api_project}/repository/tags?per_page=20"
+    );
     let body = curl_get(&url)?;
-    let mut rest = body.as_str();
-    while let Some(tag) = json_string_field(rest, "tag_name") {
-        if let Some(idx) = rest.find("\"tag_name\"") {
+    latest_gitlab_tag_from_json(&body, tag_prefix)
+}
+
+fn latest_gitlab_tag_from_json(body: &str, tag_prefix: &str) -> Result<String, ToolError> {
+    let mut rest = body;
+    while let Some(tag) = json_string_field(rest, "name") {
+        if let Some(idx) = rest.find("\"name\"") {
             rest = &rest[idx + 1..];
         } else {
             break;
@@ -425,7 +472,7 @@ fn gitlab_latest_version(api_project: &str, tag_prefix: &str) -> Result<String, 
         }
     }
     Err(ToolError::fail(format!(
-        "update-software: no GitLab release tag with prefix {tag_prefix}"
+        "update-software: no GitLab tag with prefix {tag_prefix}"
     )))
 }
 
@@ -660,6 +707,9 @@ fn discover_hand_pins(root: &Path) -> Result<Vec<HandPin>, ToolError> {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_string();
+        if crate::update_software_skip_pins::skip_hand_pin(&fname) {
+            continue;
+        }
         let rel = format!("nix/packages/{fname}");
         match upstream_for(&fname) {
             Some((upstream, cargo_hash_attr)) => pins.push(HandPin {
@@ -1465,28 +1515,7 @@ fn is_connection_drop(log: &str) -> bool {
 }
 
 fn flake_system() -> Result<String, ToolError> {
-    if let Ok(sys) = env::var("CI_SYSTEM") {
-        if !sys.is_empty() {
-            return Ok(sys);
-        }
-    }
-    let out = Command::new("nix")
-        .args([
-            "eval",
-            "--impure",
-            "--raw",
-            "--expr",
-            "builtins.currentSystem",
-        ])
-        .output()?;
-    if !out.status.success() {
-        return Err(ToolError::fail("nix eval builtins.currentSystem failed"));
-    }
-    let sys = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if sys.is_empty() {
-        return Err(ToolError::fail("nix eval builtins.currentSystem was empty"));
-    }
-    Ok(sys)
+    crate::flake_system::flake_system()
 }
 
 fn env_nonempty(key: &str) -> bool {
@@ -1499,7 +1528,7 @@ fn run_in(
     args: &[String],
     extra: &[(&str, &str)],
 ) -> Result<(), ToolError> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::tool_path::command(bin);
     cmd.args(args).current_dir(root);
     for (k, v) in extra {
         cmd.env(k, v);
@@ -1656,6 +1685,16 @@ mod tests {
     fn release_tag_strips_v_and_arti_prefix() {
         assert_eq!(release_version("v1.1.0", "").unwrap(), "1.1.0");
         assert_eq!(release_version("arti-v2.8.0", "arti-v").unwrap(), "2.8.0");
+    }
+
+    #[test]
+    fn gitlab_tags_json_picks_arti_v_prefix() {
+        let body = r#"[{"name":"arti-v2.9.0","release":null},{"name":"arti-v2.8.0"}]"#;
+        assert_eq!(
+            latest_gitlab_tag_from_json(body, "arti-v").unwrap(),
+            "2.9.0"
+        );
+        assert!(latest_gitlab_tag_from_json("[]", "arti-v").is_err());
     }
 
     #[test]

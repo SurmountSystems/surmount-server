@@ -62,6 +62,9 @@ stdenv.mkDerivation {
     runHook preInstall
     mkdir -p "$out"
     cp -a bin include lib share src LICENSE LICENSES "$out/"
+    # Official tarball bins are not user-writable. patchelf --set-interpreter
+    # needs u+w on those ELFs.
+    chmod -R u+w "$out"
     dyn="$(cat "${stdenv.cc}/nix-support/dynamic-linker")"
     find "$out/bin" -type f -print0 | while IFS= read -r -d "" f; do
       if patchelf --print-interpreter "$f" >/dev/null 2>&1; then

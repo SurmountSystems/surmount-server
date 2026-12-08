@@ -3,11 +3,11 @@
     "advisory-db": {
       "flake": false,
       "locked": {
-        "lastModified": 1796203069,
-        "narHash": "sha256-So8/Hv1OlEbym2ZJAmO/MdgvF2/nWM9VMDkQPC6tRls=",
+        "lastModified": 1796426137,
+        "narHash": "sha256-yjCmTHU2JNbUnIhfdJGzvuaQItm0xmJYvMWU226E6E0=",
         "owner": "rustsec",
         "repo": "advisory-db",
-        "rev": "9f3c50ad6a9b0dd1c74c5a15e16df52c7e29604c",
+        "rev": "7720381ba9643c278c87f0a39c94c5e129d1522d",
         "type": "github"
       },
       "original": {
@@ -330,11 +330,11 @@
     },
     "nixpkgs_5": {
       "locked": {
-        "lastModified": 1796244836,
-        "narHash": "sha256-f237bO5rP/Zj0ZrBarndXSb+svX64Ls2v0D2ySCVgL0=",
+        "lastModified": 1796475776,
+        "narHash": "sha256-usXMp5wM0Qmwi/kVnCQ3NO6y++I5l29E4kxamdHOb74=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "48a0a684492d010c0102f7f276450f7991ee8811",
+        "rev": "38414b8be542c553227a068d33643cd55a0a4139",
         "type": "github"
       },
       "original": {
@@ -382,11 +382,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795340093,
-        "narHash": "sha256-fosvQ7eeQMrh6RvUXotBc6d92dHskAI6tu1EERJQ2LY=",
+        "lastModified": 1796466421,
+        "narHash": "sha256-INKS/ZtvjXLYYer6IiYuZWTOlThOO5mYU5YprZkA4jc=",
         "owner": "oxalica",
         "repo": "rust-overlay",
-        "rev": "5aa410a1df0e4e9c25f3818320651c2bddf66aff",
+        "rev": "3c1261f35bbe790053bfd44c4878ff968f70842e",
         "type": "github"
       },
       "original": {
@@ -424,17 +424,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1795475653,
-        "narHash": "sha256-xOKo6s4Tjmt08hmcPFNbF4ddq6Wi0ILxcE+Jw9neZGg=",
+        "lastModified": 1796520326,
+        "narHash": "sha256-78j0u7Wl7+TwTbSecBntdKrPn8GJ6exzqN5kytaY/+8=",
         "owner": "SurmountSystems",
         "repo": "splora",
-        "rev": "79e0cae72e6e3d709465929c04866575f0acdd6e",
+        "rev": "0f7890d72a76d72bab18d9ab32e8639540fa7461",
         "type": "github"
       },
       "original": {
         "owner": "SurmountSystems",
         "repo": "splora",
-        "rev": "79e0cae72e6e3d709465929c04866575f0acdd6e",
+        "rev": "0f7890d72a76d72bab18d9ab32e8639540fa7461",
         "type": "github"
       }
     },

@@ -103,7 +103,9 @@ Detail: [hygiene.md](hygiene.md) top rule;
 **Pre-commit / CI gate:** `surmount-private-data` scans staged (and in
 CI, tracked) files for private-data **pattern classes**. Patterns
 only; no real secrets live in the tool. Project hook:
-`script/git-hooks/pre-commit`. See [hygiene.md](hygiene.md) subsection
+`script/git-hooks/pre-commit` (PATH or `crates/target`; missing store
+INTERP is retried via the system loader; the hook does not start a Nix
+build). See [hygiene.md](hygiene.md) subsection
 *Pre-commit private-data scan*.
 
 ---

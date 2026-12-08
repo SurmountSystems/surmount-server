@@ -419,7 +419,11 @@ fn ssh_bin() -> String {
     env::var("SURMOUNT_DEPLOY_SSH")
         .ok()
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "ssh".to_string())
+        .unwrap_or_else(|| {
+            crate::tool_path::default_ssh_binary()
+                .to_string_lossy()
+                .into_owned()
+        })
 }
 
 /// True when the operator asked for a root login (rebuild needs root, not nixbuilder).
@@ -528,32 +532,17 @@ printf '%s\n' "deploy-host: nix config show max-jobs=$deploy_host_show_jobs core
 }
 
 fn build_remote_command(flake_ref: &str) -> String {
-    let flake_q = shell_quote(flake_ref);
+    let (guard, nix_flake_ref) = crate::path_flake_staging::guard_and_flake_ref(flake_ref);
     let store = crate::paths::outer_vendor_store_uri();
-    let bootstrap = nix_store_on_config_show(
+    let bootstrap = crate::nix_store_flags::nix_store_on_config_show(
         &crate::nix_conf::gccarch_bootstrap_remote(),
         store.as_deref(),
     );
-    let show = nix_store_on_config_show(daemon_job_show_lines(), store.as_deref());
-    let build = crate::nixos_rebuild_bin::build_line_in_store(&flake_q, store.as_deref());
+    let show =
+        crate::nix_store_flags::nix_store_on_config_show(daemon_job_show_lines(), store.as_deref());
+    let build = crate::nixos_rebuild_bin::build_line_in_store(&nix_flake_ref, store.as_deref());
     let tools = crate::tool_path::remote_tool_path_prefix();
-    format!("{tools}{bootstrap}\n{show}\n{build}")
-}
-
-/// Prefix `$(nix config show` in the dry-run remote script. Echo text
-/// that mentions the same words is left alone. None keeps the script.
-/// The store client also gets an empty `build-users-group` so a root
-/// process does not chown the store directory. `nix config show` still
-/// runs.
-fn nix_store_on_config_show(script: &str, store_uri: Option<&str>) -> String {
-    let Some(uri) = store_uri.filter(|uri| !uri.is_empty()) else {
-        return script.to_string();
-    };
-    let flagged = format!(
-        "$(nix --store {} --option build-users-group '' config show",
-        shell_quote(uri)
-    );
-    script.replace("$(nix config show", &flagged)
+    format!("{tools}{bootstrap}\n{show}\n{guard}{build}")
 }
 
 /// One remote switch. Prints `synthetic-built-generation:` after the rebuild.
@@ -565,10 +554,10 @@ fn nix_store_on_config_show(script: &str, store_uri: Option<&str>) -> String {
 /// generation. The fake ssh matches `*nix build*` before `*readlink*`
 /// and does not run this script; it prints the same generation line itself.
 fn switch_remote_command(flake_ref: &str) -> String {
-    let flake_q = shell_quote(flake_ref);
+    let (guard, nix_flake_ref) = crate::path_flake_staging::guard_and_flake_ref(flake_ref);
     let bootstrap = crate::nix_conf::gccarch_bootstrap_remote();
     let show = daemon_job_show_lines();
-    let rebuild = crate::nixos_rebuild_bin::switch_line(&flake_q);
+    let rebuild = crate::nixos_rebuild_bin::switch_line(&nix_flake_ref);
     let switch = [
         "before=$(readlink /nix/var/nix/profiles/system 2>/dev/null || true)",
         // 32 matches surmount.remoteBuilder.maxJobs and buildCores.
@@ -580,7 +569,7 @@ fn switch_remote_command(flake_ref: &str) -> String {
         "exit \"$rc\"",
     ]
     .join("; ");
-    format!("{bootstrap}\n{show}\n{switch}")
+    format!("{bootstrap}\n{show}\n{guard}{switch}")
 }
 
 /// Later readlink. The fake ssh prints the booted generation number for any
@@ -663,20 +652,39 @@ fn command_from_argv(argv: &[String]) -> Command {
 }
 
 /// SSH client argv, unless this process is already root on `host`.
-/// That case runs the same remote command locally and does not spawn ssh.
+/// Extra-disk `--store` same-host dry-run also local-execs when
+/// `/etc/hostname` is missing. That case does not spawn ssh.
+/// Local-exec uses wrap `pkgs.bash` when `/run/current-system` dangles.
 fn ssh_command_args(host: &str, remote_args: &[&str]) -> Command {
     let hostname = local_on_target::current_hostname();
     let here = ExecHere {
         hostname: &hostname,
         euid: local_on_target::current_euid(),
     };
-    let extra = if local_on_target::already_root_on_target(host, here) {
+    let checkout = discover_repo_root();
+    let checkout_s = checkout.to_string_lossy();
+    let local_exec = local_on_target::extra_disk_root_local_exec(host, here, &checkout_s);
+    let extra = if local_exec {
         Vec::new()
     } else {
         ssh_extra_args(host)
     };
-    let argv =
-        local_on_target::remote_exec_argv(&ssh_bin(), &extra, host, remote_args, REMOTE_BASH, here);
+    let local_shell = if local_exec {
+        crate::tool_path::default_bash_binary()
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        REMOTE_BASH.to_string()
+    };
+    let argv = local_on_target::remote_exec_argv_for_checkout(
+        &ssh_bin(),
+        &extra,
+        host,
+        remote_args,
+        &local_shell,
+        here,
+        &checkout_s,
+    );
     command_from_argv(&argv)
 }
 
@@ -1019,13 +1027,18 @@ fn rsync_remote(
         hostname: &hostname,
         euid: local_on_target::current_euid(),
     };
+    let checkout = discover_repo_root();
+    let checkout_s = checkout.to_string_lossy();
     if local_on_target::same_host_checkout_skips_tree_copy(&src.to_string_lossy(), target, here) {
         // Checkout is already the build directory on this host.
         // Do not rsync it onto remote_dir, and do not copy vendor/.
         return Ok(());
     }
-    if !local_on_target::rsync_invokes_ssh(target, here) {
-        let dest_s = local_on_target::rsync_dest(target, remote_dir, here);
+    let local_exec = local_on_target::extra_disk_root_local_exec(target, here, &checkout_s);
+    if local_exec || !local_on_target::rsync_invokes_ssh(target, here) {
+        // Extra-disk chroot can hide `/etc/hostname`, so rsync_dest would
+        // still use ssh syntax. Local dest is the remote dir itself.
+        let dest_s = format!("{}/", remote_dir.trim_end_matches('/'));
         // trim_end_matches('/') turns "/" into empty. Do not rsync onto cwd.
         let trimmed = dest_s.trim_end_matches('/');
         let dest = Path::new(trimmed);
@@ -1255,9 +1268,11 @@ mod tests {
         assert!(!cmd.contains("--keep-going"), "{cmd}");
         assert!(
             cmd.contains(
-                "path:/tmp/repo#nixosConfigurations.mail-vps.config.system.build.toplevel"
+                "path:$surmount_path_flake_dir#nixosConfigurations.mail-vps.config.system.build.toplevel"
             )
         );
+        assert!(cmd.contains("surmount_path_flake_dir=/tmp/repo"), "{cmd}");
+        assert!(cmd.contains("--exclude vendor/"), "{cmd}");
         assert!(cmd.contains("/nix/var/nix/profiles/system"));
         assert!(cmd.contains("synthetic-built-generation:"));
         assert!(!cmd.contains("post-switch-smoke"));
@@ -1300,16 +1315,19 @@ mod tests {
         let cmd = build_remote_command("path:/tmp/repo#mail-vps");
         assert!(
             cmd.contains(
-                "nice -n 19 nix build --extra-experimental-features 'nix-command flakes' --keep-going --no-link --print-out-paths --option max-jobs 32 --option cores 32 path:/tmp/repo#nixosConfigurations.mail-vps.config.system.build.toplevel"
+                "nice -n 19 nix build --extra-experimental-features 'nix-command flakes' --keep-going --no-link --print-out-paths --option max-jobs 32 --option cores 32 path:$surmount_path_flake_dir#nixosConfigurations.mail-vps.config.system.build.toplevel"
             ),
             "{cmd}"
         );
         assert!(
             cmd.trim_end().ends_with(
-                "path:/tmp/repo#nixosConfigurations.mail-vps.config.system.build.toplevel"
+                "path:$surmount_path_flake_dir#nixosConfigurations.mail-vps.config.system.build.toplevel"
             ),
             "{cmd}"
         );
+        assert!(cmd.contains("surmount_path_flake_dir=/tmp/repo"), "{cmd}");
+        assert!(cmd.contains("--exclude vendor/"), "{cmd}");
+        assert!(!cmd.contains("rm -rf -- /mnt/hdd"), "{cmd}");
         assert!(!cmd.contains("nixos-rebuild"), "{cmd}");
         assert!(!cmd.contains("python"), "{cmd}");
         assert!(!cmd.contains("switch-to-configuration"), "{cmd}");
@@ -1342,8 +1360,13 @@ mod tests {
         let switched = switch_remote_command("path:/tmp/repo#mail-vps");
         assert!(switched.contains("nix build"));
         assert!(switched.contains(
-            "nice -n 19 nix build --extra-experimental-features 'nix-command flakes' --print-out-paths --option max-jobs 32 --option cores 32 path:/tmp/repo#nixosConfigurations.mail-vps.config.system.build.toplevel --out-link result && nix-env -p /nix/var/nix/profiles/system --set \"$(readlink -f result)\" && (exec result/bin/switch-to-configuration switch)"
+            "nice -n 19 nix build --extra-experimental-features 'nix-command flakes' --print-out-paths --option max-jobs 32 --option cores 32 path:$surmount_path_flake_dir#nixosConfigurations.mail-vps.config.system.build.toplevel --out-link result && nix-env -p /nix/var/nix/profiles/system --set \"$(readlink -f result)\" && (exec result/bin/switch-to-configuration switch)"
         ));
+        assert!(
+            switched.contains("surmount_path_flake_dir=/tmp/repo"),
+            "{switched}"
+        );
+        assert!(switched.contains("--exclude vendor/"), "{switched}");
         assert!(!switched.contains("nixos-rebuild"), "{switched}");
         assert!(!switched.contains("--keep-going"), "{switched}");
         assert!(!switched.contains("--no-link"), "{switched}");

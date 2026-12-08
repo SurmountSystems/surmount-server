@@ -83,11 +83,7 @@ fn run_deploy(dry_run: bool, args: &[String]) -> Result<(), ToolError> {
     // skips the chown. The build still runs as this process.
     if dry_run {
         if let Some(store) = crate::paths::outer_vendor_store_uri() {
-            cmd.push("--store".to_string());
-            cmd.push(store);
-            cmd.push("--option".to_string());
-            cmd.push("build-users-group".to_string());
-            cmd.push(String::new());
+            cmd.extend(crate::nix_store_flags::extra_disk_store_nix_argv(&store));
         }
     }
     cmd.extend([

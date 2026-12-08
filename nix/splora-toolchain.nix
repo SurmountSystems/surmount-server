@@ -70,6 +70,10 @@ let
 
   toolchain = import ./rust-toolchain.nix { pkgs = pkgsRust; };
 
+  # Operator 2026-12-07 pin 3081120 GitHub locks are crates.io with
+  # caret pins. Overlay cargoPatches, overlay lock copies, and
+  # injectGenerateLockfile are gone. This rewrite only retargets
+  # rustToolchain to pkgs.surmountRust (nixpkgs-rust rustc 1.100.1).
   patchedText = retarget (builtins.readFile (sploraInput + "/flake.nix"));
 
   patchedSrc =
@@ -84,7 +88,13 @@ let
         set -eu
         mkdir -p "$out"
         cp -a "$sploraSrc"/. "$out"/
+        chmod -R u+w "$out"
         cp "$flake" "$out/flake.nix"
+        cd "$out"
+        if ! grep -qF 'cargoExtraArgs = "--offline --locked"' flake.nix; then
+          echo "rewritten flake.nix dropped cargoExtraArgs --offline --locked" >&2
+          exit 1
+        fi
       '';
 
   flake = import (patchedSrc + "/flake.nix");

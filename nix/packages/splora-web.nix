@@ -13,7 +13,8 @@
 # src. If it stayed, Cargo would prefer it over a vendored directory and
 # query index.crates.menhera.org during the build phase.
 # Registry crates come from rustPlatform.fetchCargoVendor. cargoHash is
-# the vendor-staging output hash printed by the horizon prefetch.
+# the extra-disk vendor-staging hash. After pin 3081120, extra-disk
+# prefetch must replace sha256-q/rqgB0undzxBu+Mpxi5tKPcqMoZjtHj5w6wwc7taiA=.
 # The build phase passes --offline and does not run cargo update.
 {
   lib,
@@ -41,9 +42,9 @@ let
     };
   };
 
-  src = lib.cleanSourceWith {
+  filteredSrc = lib.cleanSourceWith {
     src = sploraInput;
-    name = "splora-web-src";
+    name = "splora-web-src-unpatched";
     filter =
       path: type:
       let
@@ -54,9 +55,13 @@ let
       !isMenheraCargoConfig;
   };
 
-  # surmount-1 vendor-staging for Splora rev 1a50824.
-  # got: sha256-Y5ApmbCi2VIhZE6g5rWLPL7IUX6HcMLwXGSIxreTpoA=
-  cargoHash = "sha256-Y5ApmbCi2VIhZE6g5rWLPL7IUX6HcMLwXGSIxreTpoA=";
+  # Pin 3081120 GitHub locks are crates.io. Overlay lock copies and
+  # cargoPatches are gone. src is the Menhera-omitted tree. Extra-disk
+  # prefetch must replace cargoHash after the flake lock moves. Do not
+  # invent a hash here. rustc 1.99.1 must not appear in will-be-built.
+  src = filteredSrc;
+
+  cargoHash = "sha256-q/rqgB0undzxBu+Mpxi5tKPcqMoZjtHj5w6wwc7taiA=";
 
   cargoDeps = rustPlatform.fetchCargoVendor {
     pname = "splora-web";
@@ -161,10 +166,8 @@ in
   old: {
     # Trunk derivation only. buildTrunkPackage forwards its arguments
     # to buildDepsOnly, and that deps derivation already built.
-    patches = (old.patches or [ ]) ++ [
-      ../patches/splora-web-browser-type-annotation.patch
-      ../patches/splora-web-browser-missing-signer-annotations.patch
-    ];
+    # Pin 3081120 frontend/web/src/browser.rs already annotates the
+    # wasm map_err JsValue sites. Overlay browser patches are gone.
     # crane buildTrunkPackage always appends dart-sass and runs
     # `sass --version`. The pinned web index has no sass or scss
     # trunk link (inline style only). The release derivation must

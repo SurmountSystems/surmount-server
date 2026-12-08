@@ -14,6 +14,10 @@
   pkgsRust ? pkgs,
   craneLib,
   pkg-config,
+  git,
+  # Inner nix 2.36.0 pin (nix/packages/deploy-host-nix.nix). Extra-disk
+  # `--store` wrap PATH copies this derivation. Not Determinate 3.24.2.
+  deployHostNix,
 }:
 let
   rustToolchain = import ../rust-toolchain.nix { pkgs = pkgsRust; };
@@ -33,7 +37,13 @@ let
     pname = "surmount-deploy-host";
     version = "0.1.0";
     strictDeps = true;
-    nativeBuildInputs = [ pkg-config ];
+    nativeBuildInputs = [
+      pkg-config
+      (pkgs.callPackage ./surmount-deploy-host-crane-ssh.nix { })
+      # Extra-disk `--store` crane cargo-test PATH. Inner nix flake lock
+      # execs git. Crate builder only. Not wrap makeBinPath.
+      git
+    ];
     buildInputs = [ ];
     cargoExtraArgs = "-p surmount-deploy-host";
   };
@@ -53,7 +63,7 @@ let
     }
   );
 
-  # Already-working 2.36.0 tarball pin. Not vendor determinate-nix-3.24.2.
+  # Already-working 2.36.0 tarball pin. Not vendor Determinate Nix 3.24.2.
   pin = import ./mail-host-nix-236-pin.nix;
 in
 pkgs.symlinkJoin {
@@ -61,14 +71,46 @@ pkgs.symlinkJoin {
   paths = [ unwrapped ];
   nativeBuildInputs = [ pkgs.makeWrapper ];
   # SURMOUNT_NIX is that pin. That is not a shell script around nix.
-  # Do not wrap host openssh, systemd, or iproute2.
+  # Do not wrap host openssh or iproute2.
   # Those closures include git-minimal built with release-26.11 rustc
-  # 1.99.1. ssh, systemctl, and ss stay on the operator or target PATH.
-  # rsync and curl do not take that rustc.
+  # 1.99.1. ssh and ss stay on the operator or target PATH.
+  # rsync, curl, jq, gnutar, and bash do not take that rustc.
+  # Extra-disk `--store` local-exec needs pkgs.bash: `/run/current-system`
+  # points at the live NVMe store, which that chroot hides.
+  # Extra-disk `--store` wrap bash needs pkgs.coreutils for mkdir,
+  # pkgs.gnused for gccarch sed on /etc/nix/nix.conf, pkgs.gnugrep
+  # for the bind-mount error check, pkgs.util-linux for mount, and
+  # pkgs.systemd for gccarch systemctl restart nix-daemon.
+  # coreutils does not provide sed or grep. gnused does not provide
+  # mount. util-linux does not provide systemctl. Extra-disk `--store`
+  # hides live NVMe util-linux and systemd.
+  # just vendor requires nix, jq, and tar on PATH. The mail host
+  # current-system does not install jq.
+  # Extra-disk `--store` remounts /nix/store, so ${pin.storeDir}/bin is
+  # not a derivation input and cannot exec nix. deployHostNix is
+  # nix/packages/deploy-host-nix.nix (2.36.0 pin). Extra-disk copies
+  # that derivation. $out/bin/deploy-host is this wrap, so
+  # update-flakes and audit-remote can exec deploy-host. Same wrap as
+  # deploy-dry-run (just-recipe-apps linkFarm).
   postBuild = ''
     wrapProgram $out/bin/surmount-deploy-host \
       --set SURMOUNT_NIX ${pin.nix} \
-      --prefix PATH : ${lib.makeBinPath [ pkgs.rsync ]}:${pin.storeDir}/bin
+      --prefix PATH : ${
+        lib.makeBinPath [
+          deployHostNix
+          pkgs.rsync
+          rustToolchain.cargo
+          pkgs.jq
+          pkgs.gnutar
+          pkgs.bash
+          pkgs.coreutils
+          pkgs.gnused
+          pkgs.gnugrep
+          pkgs.util-linux
+          pkgs.systemd
+        ]
+      }:$out/bin:${pin.storeDir}/bin
+    ln -s $out/bin/surmount-deploy-host $out/bin/deploy-host
     wrapProgram $out/bin/surmount-deploy-host-post-switch-smoke \
       --prefix PATH : ${
         lib.makeBinPath [

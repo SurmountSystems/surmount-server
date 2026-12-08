@@ -280,10 +280,11 @@ fn prepare() -> Result<Ctx, ToolError> {
             "just vendor: run from the repo root (flake.nix and flake.lock).",
         ));
     }
-    for tool in ["nix", "jq", "tar"] {
-        if !command_on_path(tool) {
-            return Err(fail(2, format!("just vendor: {tool} is not on PATH.")));
-        }
+    if let Some(tool) = crate::vendor_jq_on_path::first_missing_vendor_tool(command_on_path) {
+        return Err(fail(
+            2,
+            crate::vendor_jq_on_path::vendor_tool_not_on_path_message(tool),
+        ));
     }
     let vendor = root.join("vendor");
     let store = vendor.join("nix-store");
@@ -323,9 +324,53 @@ fn half_jobs() -> Result<String, ToolError> {
     Ok((cores / 2).max(1).to_string())
 }
 
+/// Extra-disk wrap PATH can dangle. Pin or `resolve_tool("nix")` still counts.
+pub fn vendor_nix_is_present() -> bool {
+    if crate::pinned_nix::pinned_nix_executable().is_some() {
+        return true;
+    }
+    let resolved = crate::tool_path::resolve_tool("nix");
+    if resolved.is_file() {
+        return true;
+    }
+    path_has_command("nix")
+}
+
+/// Extra-disk chroot store has no nix.conf. Empty `build-users-group`
+/// stops a root client from chowning `vendor/nix-store/nix/store`.
+/// `Ctx::nix` still supplies the physical `--store`.
+fn apply_extra_disk_store_nix_options_except_store(cmd: &mut Command) {
+    let extra = crate::nix_store_flags::extra_disk_store_nix_argv("");
+    let mut skip_next = false;
+    for arg in extra {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "--store" {
+            skip_next = true;
+            continue;
+        }
+        cmd.arg(arg);
+    }
+}
+
+/// `just vendor` inner nix. Program is `resolve_tool("nix")`, not PATH `nix`.
+/// Argv includes extra-disk store nix options from `nix_store_flags`
+/// (`--option build-users-group` empty, `--extra-experimental-features`
+/// as one token `nix-command flakes`).
+pub fn vendor_nix_command() -> Command {
+    let program = crate::tool_path::resolve_tool("nix");
+    let mut cmd = Command::new(&program);
+    cmd.env("PATH", crate::tool_path::child_path());
+    crate::tool_path::apply_nix_library_path(&mut cmd, &program);
+    apply_extra_disk_store_nix_options_except_store(&mut cmd);
+    cmd
+}
+
 impl Ctx {
     fn tool(&self, bin: &str) -> Command {
-        let mut cmd = Command::new(bin);
+        let mut cmd = crate::tool_path::command(bin);
         cmd.current_dir(&self.root);
         cmd.env("TMPDIR", &self.work);
         cmd.env("TEMP", &self.work);
@@ -334,8 +379,14 @@ impl Ctx {
     }
 
     fn nix(&self) -> Command {
-        let mut cmd = self.tool("nix");
-        cmd.arg("--store").arg(&self.store);
+        let mut cmd = vendor_nix_command();
+        cmd.current_dir(&self.root);
+        cmd.env("TMPDIR", &self.work);
+        cmd.env("TEMP", &self.work);
+        cmd.env("TMP", &self.work);
+        cmd.args(crate::nix_store_flags::vendor_chroot_store_nix_args(
+            &self.store.to_string_lossy(),
+        ));
         cmd.args(["--option", "builders", ""]);
         cmd.arg("--option").arg("max-jobs").arg(&self.half);
         cmd.args(["--option", "warn-dirty", "false"]);
@@ -387,7 +438,7 @@ fn write_lock_inputs(ctx: &Ctx) -> Result<(), ToolError> {
         .take()
         .ok_or_else(|| fail(1, "just vendor: jq pipe"))?;
     let mut second = ctx.tool("jq");
-    second.args(["-s", r#"sort_by(.rel | split("/") | length)"#]);
+    second.args(["-c", "-s", r#"sort_by(.rel | split("/") | length)"#]);
     second.stdin(Stdio::from(piped));
     second.stdout(Stdio::from(File::create(&out)?));
     second.stderr(Stdio::from(File::create(&err2)?));
@@ -728,14 +779,11 @@ fn realise_fixed_outputs(
 
 fn current_system(ctx: &Ctx) -> Result<String, ToolError> {
     let err = ctx.work.join("system.err");
-    let mut cmd = ctx.tool("nix");
-    cmd.args([
-        "eval",
-        "--impure",
-        "--raw",
-        "--expr",
-        "builtins.currentSystem",
-    ]);
+    let mut cmd = crate::flake_system::flake_system_command();
+    cmd.current_dir(&ctx.root);
+    cmd.env("TMPDIR", &ctx.work);
+    cmd.env("TEMP", &ctx.work);
+    cmd.env("TMP", &ctx.work);
     cmd.stderr(Stdio::from(File::create(&err)?));
     let out = cmd.output()?;
     if !out.status.success() {
@@ -1537,6 +1585,17 @@ fn normalize_drv(dpath: &str, store: &str) -> String {
 }
 
 fn command_on_path(name: &str) -> bool {
+    if name == "nix" {
+        return vendor_nix_is_present();
+    }
+    let resolved = crate::tool_path::resolve_tool(name);
+    if resolved != Path::new(name) && resolved.is_file() {
+        return true;
+    }
+    path_has_command(name)
+}
+
+fn path_has_command(name: &str) -> bool {
     let Ok(path) = std::env::var("PATH") else {
         return false;
     };
@@ -1709,7 +1768,28 @@ fn jq_r(file: &Path, filter: &str, args: &[(&str, &str)]) -> Result<String, Tool
 }
 
 fn jq_lines(file: &Path, filter: &str, args: &[(&str, &str)]) -> Result<Vec<String>, ToolError> {
-    let text = jq_r(file, filter, args)?;
+    // Compact (-c) so each array element is one JSON line. jq -r '.[]' without
+    // -c pretty-prints objects; splitting on newlines then feeds `{` to jq and
+    // fails with Unfinished JSON term at EOF at line 2.
+    let mut cmd = Command::new("jq");
+    cmd.arg("-c");
+    cmd.arg("-r");
+    for (key, value) in args {
+        cmd.arg("--arg").arg(key).arg(value);
+    }
+    cmd.arg(filter);
+    cmd.arg(file);
+    let out = cmd.output()?;
+    if !out.status.success() {
+        return Err(fail(
+            1,
+            format!(
+                "just vendor: jq failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
+    }
+    let text = trim_nl(&String::from_utf8_lossy(&out.stdout));
     if text.is_empty() {
         return Ok(Vec::new());
     }
@@ -1833,5 +1913,15 @@ mod tests {
             normalize_drv("/nix/store/abc.drv", store),
             "/nix/store/abc.drv"
         );
+    }
+
+    #[test]
+    fn pretty_object_first_line_is_not_a_json_document() {
+        let pretty = "{\n  \"rel\": \"advisory-db\"\n}";
+        let first = pretty.lines().next().unwrap();
+        assert_eq!(first, "{");
+        let compact = "{\"rel\":\"advisory-db\"}";
+        assert_eq!(compact.lines().count(), 1);
+        assert!(compact.starts_with('{') && compact.ends_with('}'));
     }
 }

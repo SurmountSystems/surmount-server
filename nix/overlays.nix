@@ -1816,7 +1816,8 @@ let
     // (import ./libpsl-without-python-overlay.nix final prev)
     // (import ./pixman-check-overlay.nix final prev)
     // (import ./protobuf-check-overlay.nix final prev)
-    // (import ./bind-check-overlay.nix final prev);
+    // (import ./bind-check-overlay.nix final prev)
+    // (import ./eternal-terminal-check-overlay.nix final prev);
 
   # nixos-26.05 firewall-nftables.nix puts pkgs.nixos-firewall-tool on
   # systemPackages when the firewall backend is nftables. Do not call the

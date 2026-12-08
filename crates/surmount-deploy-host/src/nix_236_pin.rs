@@ -38,4 +38,34 @@ mod tests {
         )));
         assert!(!is_determinate_nix_path(&pinned_store_nix()));
     }
+
+    #[test]
+    fn resolve_tool_nix_is_236_not_vendor_determinate() {
+        let got = crate::tool_path::resolve_tool("nix");
+        assert!(
+            !is_determinate_nix_path(&got),
+            "resolve_tool(nix) = {}",
+            got.display()
+        );
+        let pin = pinned_store_nix();
+        if pin.is_file() {
+            if std::env::var_os("SURMOUNT_NIX").is_none() {
+                assert_eq!(got, pin, "{}", got.display());
+                let inner = crate::pinned_nix::pinned_nix_executable();
+                assert_eq!(inner.as_ref(), Some(&pin), "{inner:?}");
+            }
+            let out = std::process::Command::new(&got)
+                .arg("--version")
+                .output()
+                .expect("nix --version");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success(),
+                "nix --version failed: {stdout} {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(stdout.contains("2.36.0"), "{stdout}");
+            assert!(!stdout.contains("Determinate"), "{stdout}");
+        }
+    }
 }

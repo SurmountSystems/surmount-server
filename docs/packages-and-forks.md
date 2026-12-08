@@ -125,7 +125,7 @@ grow new `.sh` drivers next to them.
 | Leftover | Why it may stay |
 |----------|-----------------|
 | `crates/surmount-leftover-homes/testdata/*.sh` (three files: bad mkdir relative, bad mkdir root, good mktemp) | Scanner **fixtures**. They are sample inputs the crate tests read, not programs we run. |
-| `script/git-hooks/pre-commit` | Git requires a shebang file. This one only execs `surmount-private-data --staged`. It is not a product driver. |
+| `script/git-hooks/pre-commit` | Git requires a shebang file. This one execs `surmount-private-data --staged`, and retries a missing ELF interpreter via the system loader. It is not a product driver. |
 | `script/laptop-renew/*.service` and `*.timer` | systemd units for laptop Let's Encrypt renew. The program is `nix run .#surmount-laptop-renew-cert`. |
 
 Do **not** wrap leftover bash in `writeShellApplication`. Do **not** grow

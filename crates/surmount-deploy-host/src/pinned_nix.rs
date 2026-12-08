@@ -9,18 +9,17 @@ use std::env;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use crate::nix_236_version::nix_236_version_ok;
 use crate::paths::discover_repo_root;
 
 const SURMOUNT_NIX: &str = "SURMOUNT_NIX";
-const PINNED_VERSION: &str = "2.36.0";
 const PINNED_DIR_SUFFIX: &str = "nix-2.36.0";
 
-pub(crate) fn pinned_nix_executable() -> Option<PathBuf> {
+pub fn pinned_nix_executable() -> Option<PathBuf> {
     let env_nix = env::var_os(SURMOUNT_NIX).map(PathBuf::from);
     if let Some(path) = env_nix.as_ref() {
-        if is_exec_file(path) && nix_236_version_ok(path) {
+        if path.is_file() && nix_236_version_ok(path) {
             return Some(path.clone());
         }
     }
@@ -31,7 +30,9 @@ pub(crate) fn pinned_nix_executable() -> Option<PathBuf> {
     nix_236_in_store(&vendor_store()).or_else(|| nix_236_in_store(Path::new("/nix/store")))
 }
 
-fn vendor_store() -> PathBuf {
+/// Extra-disk physical store. Same root `pinned_nix_executable` scans.
+/// Do not invent a second store root for git or other wrap PATH tools.
+pub(crate) fn vendor_store() -> PathBuf {
     discover_repo_root()
         .join("vendor")
         .join("nix-store")
@@ -41,7 +42,7 @@ fn vendor_store() -> PathBuf {
 
 pub(crate) fn pinned_nix_from(env_nix: Option<PathBuf>, store: &Path) -> Option<PathBuf> {
     if let Some(path) = env_nix {
-        if is_exec_file(&path) && nix_236_version_ok(&path) {
+        if path.is_file() && nix_236_version_ok(&path) {
             return Some(path);
         }
     }
@@ -76,17 +77,6 @@ fn is_nix_236_dir(dir_name: &str) -> bool {
     };
     let rest = &dir_name[dash + 1..];
     rest == PINNED_DIR_SUFFIX
-}
-
-fn nix_236_version_ok(nix: &Path) -> bool {
-    let Ok(out) = Command::new(nix).arg("--version").output() else {
-        return false;
-    };
-    if !out.status.success() {
-        return false;
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.contains(PINNED_VERSION) && !text.contains("Determinate")
 }
 
 fn is_exec_file(path: &Path) -> bool {

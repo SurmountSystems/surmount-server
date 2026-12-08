@@ -307,14 +307,15 @@ fn nix_build_captured(
     on_surmount_1: bool,
 ) -> Result<(i32, String, Vec<u8>), ToolError> {
     let mut cmd = if on_surmount_1 {
-        crate::audit_remote_nix::nix_build_command(root, nix_args)
+        crate::audit_remote_nix::try_nix_build_command(root, nix_args)?
     } else {
         let mut cmd = Command::new("nix");
         cmd.args(nix_args);
         cmd.current_dir(root);
         cmd
     };
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = crate::audit_remote_nix::spawn_nix_build_command(&mut cmd)?;
     let mut stderr = child
         .stderr
         .take()
@@ -395,28 +396,7 @@ fn local_nix_build(root: &Path, installable: &str, warn_dirty_off: bool) -> Resu
 }
 
 pub(crate) fn flake_system() -> Result<String, ToolError> {
-    if let Ok(sys) = env::var("CI_SYSTEM") {
-        if !sys.is_empty() {
-            return Ok(sys);
-        }
-    }
-    let out = Command::new("nix")
-        .args([
-            "eval",
-            "--impure",
-            "--raw",
-            "--expr",
-            "builtins.currentSystem",
-        ])
-        .output()?;
-    if !out.status.success() {
-        return Err(ToolError::fail("nix eval builtins.currentSystem failed"));
-    }
-    let sys = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if sys.is_empty() {
-        return Err(ToolError::fail("nix eval builtins.currentSystem was empty"));
-    }
-    Ok(sys)
+    crate::flake_system::flake_system()
 }
 
 fn env_nonempty(key: &str) -> bool {

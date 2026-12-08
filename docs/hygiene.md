@@ -93,11 +93,17 @@ surmount-private-data --tree     # full tracked tree; not the commit hook
 
 The commit hook runs `surmount-private-data --staged` from PATH, or from
 `crates/target/release` or `crates/target/debug`. A missing binary fails
-the commit. The hook does not start a build and does not fetch a
-closure. `just check-private-data` (alias `just private-data`) is a
-separate operator command, not the hook. GHA runs the flake package
-`--tree` and `just ci` includes crate tests. This gate is admission
-control only; it does not replace the standing never-secrets law above.
+the commit. A Nix-linked PATH copy whose ELF interpreter was
+garbage-collected is still scanned: the hook probes `--help`, then
+retries that same ELF through the live system loader
+(`/lib64/ld-linux-x86-64.so.2`). The hook does not start a build and
+does not fetch a closure. Do not cargo-install that binary on horizon.
+`just check-private-data` (alias `just private-data`) is
+`nix run .#check-private-data` and is a separate operator command, not
+the hook. The package app is `nix run .#surmount-private-data`. GHA
+runs the flake package `--tree` and `just ci` includes crate tests.
+This gate is admission control only; it does not replace the standing
+never-secrets law above.
 
 Reasonable leftover exceptions (fixtures, git hook shebang, laptop-renew
 units): [packages-and-forks.md](packages-and-forks.md) *Reasonable leftover

@@ -218,7 +218,13 @@ Living maps: [docs/DNS.md](docs/DNS.md), [docs/SECURITY.md](docs/SECURITY.md),
   [docs/SECRETS.md](docs/SECRETS.md),
   [docs/research/luks2-and-deploy-secrets.md](docs/research/luks2-and-deploy-secrets.md).
 - **Private-data pre-commit:** `script/git-hooks/pre-commit` runs
-  `surmount-private-data --staged` (patterns only). Never paste
+  `surmount-private-data --staged` (patterns only) from PATH or
+  `crates/target/{release,debug}`. A Nix-linked PATH copy whose ELF
+  interpreter was garbage-collected is still scanned via the live
+  system loader (`/lib64/ld-linux-x86-64.so.2`). Do not skip the scan.
+  The hook does not start a Nix build and does not cargo-install on
+  horizon. Package install is `nix run .#surmount-private-data` /
+  `just check-private-data` (not the hook). Never paste
   provisioned-host IPs, keys, tokens, or screenshot contents into the tree,
   residual, reports, or fixtures. Synthetic detector samples only under
   `script/testdata/private-data/` (crate copy under
@@ -568,6 +574,40 @@ attention dilution. Chat-only is compaction loss. A new untracked file
 may be staged with `git add -- <path>` only. Do not stage a tracked
 file for that reason. See *New file git add, and the builder is back (operator 2026-11-18)*.
 
+## Todo the blocked slice, keep going (operator 2026-12-06)
+
+When a slice is blocked (exclusive extra-disk Nix client still live,
+operator-owned `just deploy`, secrets, a D-state process that will not
+die yet), write that leftover on the session goal board as a named todo
+the same turn.
+
+Keep doing every unblocked slice up to that gate. Horizon source edits,
+lock pins, docs, and dual-pins do not wait on extra-disk I/O.
+
+Do not idle until the blocked slice unblocks. Do not drop the blocked
+slice from the board.
+
+This does not license a second extra-disk Nix client. This does not
+license real `just deploy`.
+
+Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
+## Unique remaining is a land signal (operator 2026-12-06)
+
+A "how much longer" question is answered first with measured START and
+END arithmetic from a log or occupancy sample, or with the words not
+sampled. A list of remaining roots is not that answer.
+
+When `--keep-going` prints a unique remaining builder-failed root,
+horizon product land for that root starts the same turn. Horizon does
+not wait for that dry-run's EXIT line.
+
+Occupancy is one SSH sample. An L2 that sits on host initializing for
+about 15 minutes with zero tools is ended and replaced. After HTTP 401,
+replace on written facts. Do not resume the dead session.
+
+Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
 ## Number parallel items, and name the machine (operator 2026-11-03)
 
 Operator 2026-11-03. Two rules.
@@ -802,6 +842,28 @@ Operator 2026-11-17: always evaluate assumptions before you report them. Before 
 Builds still use the vendored store `/mnt/hdd/projects/server/vendor/nix-store`. Do not run nix on horizon.
 
 The main session is L1. L1 spawns an L2. The L2 spawns an L3 for the reads, the remote checks, and the edits. L1 does not do that work. Carry out the operator's instruction. Do not debate it in chat.
+
+Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
+## Vendor on the extra disk, NVMe stays the live store (operator 2026-12-06)
+
+Operator 2026-12-06, always remember.
+
+Extra-disk vendor, fetch, audit, and dry-run work uses `/mnt/hdd/projects/server/vendor/nix-store`.
+
+The default `/nix/store` on surmount-1 is NVMe. Filling that live store during this pass is a bug.
+
+`just vendor`, `just audit-remote`, and `just deploy-dry-run` on surmount-1 for this pass pass `--store` extra-disk, or the recipe equivalent. Leaving `NIX_STORE` unset is a miss.
+
+The flake ref `path:/mnt/hdd/projects/server` is forbidden, because that copy lands `vendor/nix-store` onto NVMe. WIDTH_EVAL copies the extra-disk `vendor/nix-store` onto NVMe when that flake ref is used. Do not use `path:/mnt/hdd/projects/server`.
+
+As versions update, run the Nix pin check (inner 2.36.0, rustc 1.100.1 at nixpkgs-rust `90fcc98f209dfeaaa598e945beb07f767fb5a383`), then the cargo update plus `just audit-remote` pair, then extra-disk vendor. Build or run the extra-disk-store helper before starting that Nix client.
+
+Do not print guest disk capacity, SKU, RAM, or IPs. Use% of `/` versus `/mnt/hdd` is allowed as evidence.
+
+This subsection does not license real `just deploy`. This subsection does not license a second extra-disk Nix client.
+
+This subsection is additive. The sections *Source-only transfer, fetch on the extra disk (operator 2026-11-16)* and *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)* stay.
 
 Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 

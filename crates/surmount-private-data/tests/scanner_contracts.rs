@@ -394,6 +394,14 @@ fn pre_commit_hook_scans_private_data_and_does_not_invoke_nix() {
         text.contains("surmount-private-data") && text.contains("--staged"),
         "hook must still run the private-data scan"
     );
+    assert!(
+        text.contains("--help"),
+        "hook must probe the scanner before exec so a missing INTERP does not abort"
+    );
+    assert!(
+        text.contains("ld-linux-x86-64.so.2"),
+        "hook must retry a missing store INTERP via the system loader"
+    );
     for forbidden in [
         "nix run",
         "nix build",

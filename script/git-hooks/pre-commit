@@ -13,17 +13,49 @@ repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
   exit 1
 }
 
+# Live system ELF interpreter. A PATH copy whose store INTERP was
+# garbage-collected still has to run the scan; do not skip it.
+system_loader() {
+  local loader
+  for loader in \
+    /lib64/ld-linux-x86-64.so.2 \
+    /usr/lib64/ld-linux-x86-64.so.2 \
+    /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+  do
+    if [[ -x "${loader}" ]]; then
+      printf '%s\n' "${loader}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Replace this process with --staged. Probe --help first: exec of a
+# missing INTERP aborts the hook under set -e and skips other copies.
+exec_scanner() {
+  local bin="$1"
+  [[ -n "${bin}" && -x "${bin}" && -f "${bin}" ]] || return 1
+  if "${bin}" --help >/dev/null 2>&1; then
+    exec "${bin}" --staged
+  fi
+  local loader
+  loader="$(system_loader)" || return 1
+  if "${loader}" "${bin}" --help >/dev/null 2>&1; then
+    exec "${loader}" "${bin}" --staged
+  fi
+  return 1
+}
+
 if command -v surmount-private-data >/dev/null 2>&1; then
-  exec surmount-private-data --staged
+  exec_scanner "$(command -v surmount-private-data)" || true
 fi
 for candidate in \
   "${repo_root}/crates/target/release/surmount-private-data" \
   "${repo_root}/crates/target/debug/surmount-private-data"
 do
-  if [[ -x "${candidate}" ]]; then
-    exec "${candidate}" --staged
-  fi
+  exec_scanner "${candidate}" || true
 done
-echo "pre-commit: surmount-private-data is not on PATH and crates/target has no build." >&2
+echo "pre-commit: surmount-private-data is not on PATH and crates/target has no runnable build." >&2
 echo "  Put that binary on PATH before commit. This hook does not build a closure." >&2
+echo "  A copy whose ELF interpreter is missing is not runnable." >&2
 exit 1

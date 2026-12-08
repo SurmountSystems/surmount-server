@@ -815,7 +815,8 @@ Hermetic: crate `surmount-host-probe`.
 Host journal follow is `just host-logs` (same target; no sudo).
 Do not put provisioned host addresses in the public tree.
 Host btop uses the operator local theme and settings (flat-remix, no theme
-background, block graphs, square corners). Canonical file is
+background, block graphs, square corners). Default refresh is 1000
+milliseconds (`update_ms = 1000`). Canonical file is
 `/etc/xdg/btop/btop.conf`. Activation also links
 `/root/.config/btop/btop.conf` (and the same path under any defined
 normal user's home) so `just btop` loads it without extra flags.

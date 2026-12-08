@@ -5,7 +5,7 @@
 //! does not start a second status page.
 
 /// Locked Splora revision the status row must report as pinned.
-pub const EXPECTED_SPLORA_REV: &str = "1a50824e06dec0680ea7e414255970e8618ddf13";
+pub const EXPECTED_SPLORA_REV: &str = "308112069a95a23c7130a2e74ee667616643be06";
 
 /// Rev from the process environment. Empty or unset is `absent`.
 pub fn observed_rev() -> String {
@@ -49,7 +49,7 @@ mod tests {
     fn expected_rev_is_the_locked_pin() {
         assert_eq!(
             EXPECTED_SPLORA_REV,
-            "1a50824e06dec0680ea7e414255970e8618ddf13"
+            "308112069a95a23c7130a2e74ee667616643be06"
         );
         assert_eq!(EXPECTED_SPLORA_REV.len(), 40);
     }

@@ -108,7 +108,8 @@
     # NixOS module is nixosModules.splora. REST is one indexer instance plus
     # JSON-RPC and a cookie; a local bitcoind datadir is not required.
     # Status observes this rev via nix/splora-pin-status.nix (do not float).
-    splora.url = "github:SurmountSystems/splora/79e0cae72e6e3d709465929c04866575f0acdd6e";
+    # Operator 2026-12-07 surmount-styles tip 3081120.
+    splora.url = "github:SurmountSystems/splora/308112069a95a23c7130a2e74ee667616643be06";
 
     # deploy-rs master tip dcc5dde3edaccd5accc6d1e99f1cccd8718fffc3
     # (2026-10-19), merge of #410 Limit number of parallel CI jobs,
@@ -516,6 +517,7 @@
           deploy-host-nix = deployHostNix;
           surmount-deploy-host = pkgs.callPackage ./nix/packages/surmount-deploy-host.nix {
             inherit craneLib pkgsRust;
+            inherit deployHostNix;
           };
           surmount-dns-zone = pkgs.callPackage ./nix/packages/surmount-dns-zone.nix {
             inherit craneLib pkgsRust;
@@ -560,7 +562,7 @@
           # Do not leave callPackage to inject mail-host rustPlatform
           # (nixos-26.05 rustc 1.95.0) into wasm-bindgen or the web vendor.
           # Separate nixpkgs (nix/splora-web-nixpkgs.nix), not every
-          # mail-host overlay. Splora rev 1a50824 does not put Sass on
+          # mail-host overlay. Splora rev 3081120 does not put Sass on
           # the release web. nix/packages/splora-web.nix drops the
           # dart-sass that crane buildTrunkPackage appends. This import
           # does not rewrite buf and does not overlay libcap.

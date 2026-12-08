@@ -6,8 +6,11 @@
 //! --option cores 32` against `.#checks.x86_64-linux.cargo-audit`.
 //! Cap is 32. Do not raise it. Do not drop it.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::error::ToolError;
 
 /// Parallel job count for this recipe on surmount-1.
 pub const SURMOUNT_1_JOBS: &str = "32";
@@ -54,10 +57,89 @@ pub fn apply_job_env(cmd: &mut Command) {
     }
 }
 
-/// `nice -n 19 nix <args...>`. Builder work stays idle-class.
+/// Extra-disk vendor Nix store for this pass. Not NVMe `/nix/store`.
+const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+
+/// Fail-closed message when the chosen program is not a live file.
+pub fn missing_program_message(program: &Path) -> String {
+    format!("program is not a file: {}", program.display())
+}
+
+/// Spawn os-error mapping. `From<io::Error>` is `e.to_string()` and
+/// omits the program. Extra-disk `.#audit-remote` ENOENT must name it.
+pub fn spawn_failure_message(program: &Path, err: &io::Error) -> String {
+    format!("{}: {err}", program.display())
+}
+
+fn require_program_file(program: &Path) -> Result<(), ToolError> {
+    if program.is_file() {
+        Ok(())
+    } else {
+        Err(ToolError::fail(missing_program_message(program)))
+    }
+}
+
+/// Fail closed if the chosen program is not a file, then return the
+/// same argv as [`nix_build_command`].
+pub fn try_nix_build_command(root: &Path, nix_args: &[String]) -> Result<Command, ToolError> {
+    let cmd = nix_build_command(root, nix_args);
+    let program = PathBuf::from(cmd.get_program());
+    require_program_file(&program)?;
+    Ok(cmd)
+}
+
+/// Spawn `cmd` so os error 2 names the program path. Fail closed
+/// before spawn when that path is not a file.
+pub fn spawn_nix_build_command(cmd: &mut Command) -> Result<std::process::Child, ToolError> {
+    let program = PathBuf::from(cmd.get_program());
+    require_program_file(&program)?;
+    cmd.spawn()
+        .map_err(|err| ToolError::fail(spawn_failure_message(&program, &err)))
+}
+
+/// Same mapping as [`spawn_nix_build_command`] for `output()`.
+pub fn command_output(cmd: &mut Command) -> Result<std::process::Output, ToolError> {
+    let program = PathBuf::from(cmd.get_program());
+    require_program_file(&program)?;
+    cmd.output()
+        .map_err(|err| ToolError::fail(spawn_failure_message(&program, &err)))
+}
+
+/// Spawn inner `nix build` for `just audit-remote` on surmount-1.
+///
+/// If `resolve_tool("nice")` is a live file, the program is that nice,
+/// argv `-n 19`, then `resolve_tool("nix")`. If nice is not a file, the
+/// program is `resolve_tool("nix")` because the unit is already nice 19.
+/// Extra-disk `--store` wrap PATH can dangle after NVMe GC. Inner nix
+/// is the 2.36.0 pin. Inner argv includes extra-experimental-features
+/// as one token `nix-command flakes` and `extra_disk_store_nix_argv`
+/// (`--store` extra-disk vendor/nix-store, empty `build-users-group`).
+/// Jobs 32. `--ignore` stays absent.
+///
+/// Callers must use [`try_nix_build_command`] and
+/// [`spawn_nix_build_command`] so a missing file or spawn os error 2
+/// names that program path. `Command::spawn` mapped through
+/// `ToolError` from `e.to_string()` does not.
 pub fn nix_build_command(root: &Path, nix_args: &[String]) -> Command {
-    let mut cmd = Command::new("nice");
-    cmd.args(["-n", "19", "nix"]);
+    let nice = crate::tool_path::resolve_tool("nice");
+    let nix = crate::tool_path::resolve_tool("nix");
+    let mut cmd = if nice.is_file() {
+        let mut cmd = Command::new(&nice);
+        cmd.env("PATH", crate::tool_path::child_path());
+        cmd.args(["-n", "19"]);
+        cmd.arg(&nix);
+        cmd
+    } else {
+        let mut cmd = Command::new(&nix);
+        cmd.env("PATH", crate::tool_path::child_path());
+        cmd
+    };
+    crate::tool_path::apply_nix_library_path(&mut cmd, &nix);
+    cmd.arg("--extra-experimental-features");
+    cmd.arg(crate::nix_store_flags::NIX_COMMAND_FLAKES);
+    cmd.args(crate::nix_store_flags::extra_disk_store_nix_argv(
+        EXTRA_DISK_STORE,
+    ));
     cmd.args(nix_args);
     apply_job_env(&mut cmd);
     cmd.current_dir(root);
@@ -67,6 +149,7 @@ pub fn nix_build_command(root: &Path, nix_args: &[String]) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn option_value<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
         args.windows(3).find_map(|w| {
@@ -104,15 +187,80 @@ mod tests {
     }
 
     #[test]
+    fn spawn_failure_message_names_program_on_os_error_2() {
+        let program = Path::new(
+            "/mnt/hdd/projects/server/vendor/nix-store/nix/store/wz7l0s9y9j9dnj3dx3lvslh01abpg8m8-nix-2.36.0/bin/nix",
+        );
+        let err = io::Error::from_raw_os_error(2);
+        let msg = spawn_failure_message(program, &err);
+        assert!(msg.contains(program.to_string_lossy().as_ref()), "{msg}");
+        assert!(
+            msg.contains("os error 2") || msg.contains("No such file or directory"),
+            "{msg}"
+        );
+        assert!(!msg.contains("--ignore"), "{msg}");
+        let missing = Path::new("/run/surmount-audit-remote-missing-nix-build");
+        assert_eq!(
+            missing_program_message(missing),
+            "program is not a file: /run/surmount-audit-remote-missing-nix-build"
+        );
+    }
+
+    #[test]
     fn nix_build_command_emits_nice_19_and_jobs_32() {
         let args = nix_build_args(".#checks.x86_64-linux.cargo-audit");
         let cmd = nix_build_command(Path::new("/tmp"), &args);
-        assert_eq!(cmd.get_program(), "nice");
+        let program = cmd.get_program().to_string_lossy();
+        let nice = crate::tool_path::resolve_tool("nice");
+        let nix = crate::tool_path::resolve_tool("nix");
         let cmd_args: Vec<String> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(&cmd_args[..3], ["-n", "19", "nix"]);
+        if nice.is_file() {
+            assert_ne!(
+                program.as_ref(),
+                "nice",
+                "nix_build_command must not exec a PATH-only dangling nice: {program}"
+            );
+            assert!(
+                Path::new(program.as_ref()).is_file(),
+                "nix_build_command must spawn a live file, not PATH-only nice: {program}"
+            );
+            assert_eq!(program.as_ref(), nice.to_string_lossy().as_ref());
+            assert_eq!(&cmd_args[..2], ["-n", "19"]);
+            assert_eq!(cmd_args[2], nix.to_string_lossy().as_ref());
+        } else {
+            assert_eq!(
+                program.as_ref(),
+                nix.to_string_lossy().as_ref(),
+                "when nice is not a file, program must be resolve_tool(\"nix\"): {program}"
+            );
+        }
+        let extra = crate::nix_store_flags::extra_disk_store_nix_argv(EXTRA_DISK_STORE);
+        assert!(
+            cmd_args.windows(extra.len()).any(|w| w == extra.as_slice()),
+            "inner nix argv must include extra_disk_store_nix_argv: {cmd_args:?}"
+        );
+        assert!(
+            cmd_args
+                .windows(2)
+                .any(|w| w[0] == "--store" && w[1] == EXTRA_DISK_STORE),
+            "inner nix argv must pass extra-disk --store: {cmd_args:?}"
+        );
+        assert!(
+            cmd_args
+                .windows(3)
+                .any(|w| { w[0] == "--option" && w[1] == "build-users-group" && w[2].is_empty() }),
+            "inner nix argv must pass empty build-users-group: {cmd_args:?}"
+        );
+        assert!(
+            cmd_args.windows(2).any(|w| {
+                w[0] == "--extra-experimental-features"
+                    && w[1] == crate::nix_store_flags::NIX_COMMAND_FLAKES
+            }),
+            "inner nix argv must enable nix-command flakes as one token: {cmd_args:?}"
+        );
         assert!(
             cmd_args
                 .windows(3)
@@ -128,6 +276,7 @@ mod tests {
                 .windows(3)
                 .any(|w| w == ["--option", "max-jobs", "0"])
         );
+        assert!(!cmd_args.iter().any(|a| a == "--ignore"), "{cmd_args:?}");
         let envs: Vec<(String, String)> = cmd
             .get_envs()
             .filter_map(|(k, v)| {

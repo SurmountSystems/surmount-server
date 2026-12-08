@@ -77,7 +77,7 @@
 
 let
   # Single source of truth for pin, drv version, and GitLab tag.
-  version = "2.8.0";
+  version = "2.9.0";
 in
 assert lib.assertMsg (
   artiUnstable != null
@@ -98,7 +98,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     # 0jkhr8d9z9m6sffslvahcqnzdvb61kw8hnlgsdm9xnn6lfb80w12
     # builtins.convertHash to sri printed
     # sha256-InCAlqPG2p5q049aiPgMZu32LWZQbaqd06amnxrKcEo=
-    hash = "sha256-InCAlqPG2p5q049aiPgMZu32LWZQbaqd06amnxrKcEo=";
+    hash = "sha256-mU4GdpMu1qNf29Ntbii0rXDmOSXtETOji7GPvlKAu0Q=";
   };
 
   # Working around a bug in cargo that appears with cargo-auditable, see
@@ -114,7 +114,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   # nixpkgs-rust pkgs.arti at the 1.100.0 pin is 2.8.0. Do not point cargoDeps at it.
   # cargoHash is the fetchCargoVendor vendor-staging got hash for this tag.
-  cargoHash = "sha256-grgIqU1gw1UqeGgR4aR7cAOxBW91F12bHMgOj4pgLcY=";
+  cargoHash = "sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=";
 
   nativeBuildInputs = lib.optionals stdenv.hostPlatform.isLinux [ pkg-config ];
 

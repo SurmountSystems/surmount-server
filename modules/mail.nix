@@ -48,6 +48,40 @@ let
   spamFilter = config.services.stalwart.package.spam-filter or null;
   webui = config.services.stalwart.package.webui or null;
 
+  # Google's published mail netblocks (SPF records _netblocks.google.com and
+  # _netblocks2.google.com, read 2026-12-07). Gmail forwarding for
+  # cryptoquick.com arrives from these. Stalwart 0.16 keeps its ban list and
+  # allow list in the datastore, so Nix cannot set them directly. This list is
+  # rendered into an `apply` plan under /etc/surmount/stalwart/ for the
+  # operator to run. Public provider CIDRs only, never host or client IPs.
+  # Docs: https://stalw.art/docs/server/auto-ban/ (Exemptions)
+  googleMailNetblocks = [
+    "74.125.0.0/16" # _netblocks.google.com
+    "209.85.128.0/17" # _netblocks.google.com
+    "2001:4860:4000::/36" # _netblocks2.google.com
+    "2404:6800:4000::/36" # _netblocks2.google.com
+    "2607:f8b0:4000::/36" # _netblocks2.google.com
+    "2800:3f0:4000::/36" # _netblocks2.google.com
+    "2a00:1450:4000::/36" # _netblocks2.google.com
+    "2c0f:fb50:4000::/36" # _netblocks2.google.com
+  ];
+  googleMailAllowPlan =
+    builtins.toJSON {
+      "@type" = "upsert";
+      object = "AllowedIp";
+      matchOn = [ "address" ];
+      value = builtins.listToAttrs (
+        map (cidr: {
+          name = "google-" + builtins.replaceStrings [ "." "/" ":" ] [ "-" "-" "-" ] cidr;
+          value = {
+            address = cidr;
+            reason = "Google mail netblock (Gmail forwarding); never auto-ban";
+          };
+        }) googleMailNetblocks
+      );
+    }
+    + "\n";
+
   # pkgs/build-support/trivial-builders/default.nix reads
   # shellcheck-minimal.compiler inside writeShellApplication. The
   # pre-switch option default calls that helper. This script does not.
@@ -226,6 +260,38 @@ in
             Docs: https://stalw.art/docs/email/settings/imap/
                   https://stalw.art/docs/ref/object/imap#timeoutanonymous
                   (accessed: 2026-08-14)
+          '';
+          # Inline text so flake eval does not depend on a new untracked source
+          # file. Operator-run, not auto-applied (needs an admin token).
+          "surmount/stalwart/allowed-ip-google-mail.ndjson".text = googleMailAllowPlan;
+          "surmount/stalwart/README-allowed-ip-google-mail.txt".text = ''
+            Stop Stalwart auto-ban from blocking Gmail forwarders (AllowedIp)
+
+            Stalwart 0.16 bans an address by writing a BlockedIp object to the
+            datastore. Allowed addresses and networks (AllowedIp objects) are
+            never banned or blocked. Bans are permanent unless a ban period is
+            set. config.json cannot hold either list, so apply this plan by hand:
+
+              export STALWART_URL=http://127.0.0.1:8080
+              stalwart-cli apply --file /etc/surmount/stalwart/allowed-ip-google-mail.ndjson --dry-run
+              stalwart-cli apply --file /etc/surmount/stalwart/allowed-ip-google-mail.ndjson
+              stalwart-cli create Action/ReloadSettings
+
+            The allow list only takes effect after ReloadSettings or a restart
+            (upstream issue stalwartlabs/stalwart#3208 reports it can need a
+            restart on 0.16.11). Allowed addresses are never blocked, so this
+            also lifts existing bans on those addresses. To tidy the ban list:
+
+              stalwart-cli query BlockedIp --where address=209.85
+              stalwart-cli delete BlockedIp --ids <id> ...
+              stalwart-cli create Action/ReloadBlockedIps
+
+            Check which category banned them (reason field) before deleting.
+
+            Docs: https://stalw.art/docs/server/auto-ban/
+                  https://stalw.art/docs/ref/object/allowed-ip/
+                  https://stalw.art/docs/faq/networking/
+                  (accessed: 2026-12-07)
           '';
         }
         (lib.mkIf (spamFilter != null) {

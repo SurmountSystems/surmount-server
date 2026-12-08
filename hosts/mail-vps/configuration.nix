@@ -99,6 +99,7 @@
     # assigns hardware.bluetooth. Drop that module. Do not restore
     # services/hardware/bluetooth.nix.
     ../../nix/mail-vps-disable-toothspin.nix
+    ../../nix/mail-vps-disable-home-assistant.nix
   ];
 
   # nixos/lib/eval-config.nix imports nixos/modules/module-list.nix, and

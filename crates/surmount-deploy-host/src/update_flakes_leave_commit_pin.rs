@@ -31,4 +31,26 @@ mod tests {
     fn branch_input_is_not_left() {
         assert!(!leave_commit_pin(None));
     }
+
+    #[test]
+    fn shipped_flake_nixpkgs_rust_commit_pin_is_left() {
+        let root = crate::paths::discover_repo_root();
+        let text = std::fs::read_to_string(root.join("flake.nix")).expect("flake.nix");
+        let rust_url = "github:NixOS/nixpkgs/90fcc98f209dfeaaa598e945beb07f767fb5a383";
+        let branch_url = "github:NixOS/nixpkgs/release-26.11";
+        assert!(
+            text.contains(&format!("nixpkgs-rust.url = \"{rust_url}\"")),
+            "flake.nix missing nixpkgs-rust commit pin"
+        );
+        assert!(
+            text.contains(&format!("nixpkgs.url = \"{branch_url}\"")),
+            "flake.nix missing nixpkgs release-26.11"
+        );
+        assert!(leave_commit_pin(
+            crate::update_maintenance::commit_pin_of(rust_url).as_deref()
+        ));
+        assert!(!leave_commit_pin(
+            crate::update_maintenance::commit_pin_of(branch_url).as_deref()
+        ));
+    }
 }
