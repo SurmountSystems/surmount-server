@@ -424,17 +424,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796520326,
-        "narHash": "sha256-78j0u7Wl7+TwTbSecBntdKrPn8GJ6exzqN5kytaY/+8=",
+        "lastModified": 1796614055,
+        "narHash": "sha256-cG47czdmFq9CBkAxIEb7PUmpzbrzdnj+azB3fo621U0=",
         "owner": "SurmountSystems",
         "repo": "splora",
-        "rev": "0f7890d72a76d72bab18d9ab32e8639540fa7461",
+        "rev": "308112069a95a23c7130a2e74ee667616643be06",
         "type": "github"
       },
       "original": {
         "owner": "SurmountSystems",
         "repo": "splora",
-        "rev": "0f7890d72a76d72bab18d9ab32e8639540fa7461",
+        "rev": "308112069a95a23c7130a2e74ee667616643be06",
         "type": "github"
       }
     },

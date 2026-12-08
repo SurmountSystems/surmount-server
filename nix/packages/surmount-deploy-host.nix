@@ -29,7 +29,10 @@ let
       path: type:
       (craneLib'.filterCargoSources path type)
       || (builtins.match ".*authorized_keys$" path != null)
-      || (builtins.match ".*\\.(nix|toml|txt|md)$" path != null);
+      || (builtins.match ".*\\.(nix|toml|txt|md)$" path != null)
+      # dest-contract unsigned_extra_disk_cargo_not_imported include_str of
+      # repo justfile. filterCargoSources drops files with no suffix.
+      || (type == "regular" && builtins.baseNameOf path == "justfile");
   };
 
   commonArgs = {

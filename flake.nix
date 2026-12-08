@@ -802,6 +802,15 @@
             inherit system deploy-rs;
             pkgs = mkPkgsBare system;
           };
+          # Horizon nix run must not realize the crane farm (unsigned
+          # extra-disk cargo-1.100.1). Extra-disk --store on surmount-1.
+          deploy-dry-run =
+            (import ./nix/deploy-dry-run-check.nix {
+              inherit self system;
+              app = import ./nix/deploy-dry-run-horizon.nix {
+                pkgs = mkPkgsBare system;
+              };
+            }).deploy-dry-run;
         }
       );
 
