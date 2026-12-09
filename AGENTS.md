@@ -1079,10 +1079,44 @@ dir, `.git`, `Cargo.lock`, `Cargo.toml`, and `hosts.txt`. Run
 `git -C /mnt/hdd/projects/server status` with no dubious-ownership warning
 and no `safe.directory`.
 
-Agents re-sync with a horizon `git bundle` of HEAD, then extra-disk fetch,
-then `git checkout --force --detach`. No `git clean`.
+Extra-disk re-sync is a horizon `git bundle` of HEAD, extra-disk `git
+fetch`, then `git checkout --force --detach` to that HEAD. Before that
+checkout, save any uncommitted tracked diff under
+`/home/hunter/.agents/reports/` first and quote that path.
 
-Never `path:/mnt/hdd/projects/server`. Extra-disk `--store` is
+Quote untracked names after `git checkout --force --detach`. On the
+f29be35 re-sync those names are seven named scratch paths plus one
+dest-contract file that becomes tracked at f29be35
+(`crates/surmount-deploy-host/tests/extra_disk_non_dry_wrap_must_exec_frozen_ssh_and_checksigs.rs`).
+That dest-contract file never gets `rm`'d. If it is untracked after
+checkout, stop and re-plan. If any untracked name after checkout is not
+one of the seven named scratch paths, stop and re-plan.
+
+The seven named scratch paths are `target-deploy-host-tdd/`,
+`.cargo/.global-cache`, `.cargo/.package-cache`,
+`.cargo/.package-cache-mutate`, `.cargo/git/`, `.cargo/registry/`, and
+`home/`.
+
+Never `rm` `.cargo/` itself. `.cargo/audit.toml` is tracked. After
+removing the five cache paths, quote `git ls-files .cargo` still showing
+`.cargo/audit.toml`.
+
+`home/` is a stray mirror. Nested `secrets/` and `host-local/` under
+`home/hunter/Projects/surmount/surmount-server/` are not the real
+extra-disk `host-local/`. Before `rm -rf home/`, quote
+`find home -type f -not -path '*/.git/*' | wc -l` equals 0, and
+`find home/hunter/Projects/surmount/surmount-server/secrets home/hunter/Projects/surmount/surmount-server/host-local -mindepth 1 | wc -l`
+equals 0. If either count is not 0, stop and re-plan.
+
+Never touch top-level `vendor/` or `host-local/`. Never `git clean`.
+Never `git clean -x`. Never `chown` or `sudo`.
+
+Proofs after re-sync: extra-disk `git rev-parse HEAD` equals horizon
+HEAD; `git status --short | wc -l` equals 0;
+`grep -c '"surmount-builder-1:' hosts/mail-vps/configuration.nix`
+equals 1 when that line is on HEAD.
+
+Never `path:/mnt/hdd/projects/server`. Extra-disk `--store` stays
 `/mnt/hdd/projects/server/vendor/nix-store`. Those two meanings stay
 distinct: never `chown` the whole `vendor/` tree; Nix still uses
 `vendor/nix-store` as `--store`. One extra-disk Nix client. Do
