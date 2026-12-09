@@ -1,9 +1,11 @@
 # Surmount Server developer tasks.
 # A recipe body is one `nix run .#<name> -- "$@"` line, or a dependency
-# list with no shell. Most matching flake apps exec surmount-deploy-host
-# with that recipe name (argv0). just deploy is the operator switch and
-# its flake app execs deploy-rs for node mail-vps.
-# Agents run just deploy-dry-run. They must not run just deploy.
+# list with no shell. just deploy and just deploy-dry-run are thin SSH
+# to the extra-disk checkout on surmount-1. Inner command is extra-disk
+# --store run .#deploy-rs-switch. They must not be a laptop Nix client.
+# Most other flake apps exec surmount-deploy-host with that
+# recipe name (argv0). Agents run just deploy-dry-run. They must not
+# run just deploy.
 # Guest (remote builder) down: BUILD_LOCAL=true just <recipe>
 # sets NIX_CONFIG builders empty so this laptop compiles. Not a SKU.
 
@@ -65,16 +67,15 @@ e2e-host:
 publish *args:
     nix run .#publish -- "$@"
 
-# Operator switch. Agents must not run this. The flake app execs
-# deploy-rs for node mail-vps. It is not surmount-deploy-host.
-# Agents run deploy-dry-run.
+# Operator switch. Thin SSH to extra-disk checkout. Inner extra-disk
+# --store run .#deploy-rs-switch is real activate. Agents must not run this.
 deploy *args:
-    nix run .#deploy -- "$@"
+    ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes root@surmount-1 -- bash -lc 'export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch -- "$@"' just-deploy "$@"
 
-# Does not activate and does not SSH a rollback. Not deploy-rs. That eval is a horizon check of tests/dry-run-reveals-deploy.nix, and running it on surmount-1 blocked the closure build on one CPU.
-# When uid is 0 and host-local authorized_keys exists, chown that file to uid 0 before nix run. Leave group and mode alone. A failing chown fails the recipe. Horizon is not uid 0, so the chown does not run there.
+# Same extra-disk client as just deploy. Difference is --dry-run, which
+# deploy-app.nix maps onto --dry-activate. Agents run this.
 deploy-dry-run *args:
-    if [ "$(id -u)" -eq 0 ] && [ -f /root/surmount-server/host-local/authorized_keys ]; then chown -- 0 /root/surmount-server/host-local/authorized_keys || exit 1; for f in /root/surmount-server/host-local/*.pub /root/surmount-server/host-local/authorized_keys.*; do if [ -f "$f" ]; then chown -- 0 "$f" || exit 1; fi; done; fi; nix run .#deploy-dry-run -- "$@"
+    ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes root@surmount-1 -- bash -lc 'export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch -- --dry-run "$@"' just-deploy-dry-run "$@"
 
 deploy-host *args:
     nix run .#deploy-host -- "$@"

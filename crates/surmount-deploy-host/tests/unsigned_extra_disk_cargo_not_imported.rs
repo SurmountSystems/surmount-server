@@ -23,8 +23,8 @@ fn laptop_deploy_dry_run_must_not_import_unsigned_extra_disk_cargo() {
     let driver = include_str!("../../../nix/deploy-dry-run-horizon.nix");
 
     assert!(
-        justfile.contains("nix run .#deploy-dry-run"),
-        "just deploy-dry-run stays nix run .#deploy-dry-run; unique remaining was {UNIQUE_REMAINING}"
+        !justfile.contains("nix run .#deploy-dry-run -- \"$@\""),
+        "just deploy-dry-run must not be laptop nix run .#deploy-dry-run; unique remaining was {UNIQUE_REMAINING}"
     );
     assert!(
         apps.contains("\"deploy-dry-run\""),

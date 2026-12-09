@@ -1,19 +1,20 @@
-# Horizon `nix run .#deploy-dry-run` must not realize crane-built
-# surmount-deploy-host. That copy tried to add extra-disk unsigned
-# cargo-1.100.1 onto laptop /nix/store. Extra-disk `--store` on
-# surmount-1 is the product path. Do not wrap openssh. Do not weaken
-# substituter trust. Do not exec extra-disk nix-2.36.0 as a host ELF
-# against live glibc 2.42 (GLIBC_2.43 / GLIBC_2.44 from extra-disk
-# libcurl/libsqlite). Wrap PATH puts extra-disk nix-2.36.0/bin first.
-# LD_LIBRARY_PATH is extra-disk nix-2.36.0 lib so libnixutil.so.2.36.0
-# loads for child processes. Do not glob extra-disk glibc. Do not exec
-# extra-disk dynamic loader. Extra-disk --store is root via the proven
-# systemd helper class, not nixbuilder. Host nix is command -v nix
-# before PATH wrap, or /proc parent exe/cmdline, not current-system
-# hardcoded, not extra-disk nix-2.36.0. Extra-disk `nix run` PATH has
-# neither `id` nor `nix`. Wrap PATH needs pkgs.coreutils (makeBinPath).
-# Use coreutils `id`, not PATH `id`.
-{ pkgs }:
+# Horizon `nix run .#deploy` and `nix run .#deploy-dry-run` are extra-disk
+# SSH drivers. They must not interpolate a deploy-rs store path on the
+# laptop default store. Extra-disk `--store` on surmount-1 is the product
+# path. Extra-disk inner is run .#deploy-rs-switch, with -- --dry-run when
+# extraDiskDryRun is true. Do not wrap openssh. Do not weaken substituter
+# trust. Do not exec extra-disk nix-2.36.0 as a host ELF against live
+# glibc 2.42 (GLIBC_2.43 / GLIBC_2.44 from extra-disk libcurl/libsqlite).
+# Wrap PATH puts extra-disk nix-2.36.0/bin first. LD_LIBRARY_PATH is
+# extra-disk nix-2.36.0 lib so libnixutil.so.2.36.0 loads for child
+# processes. Do not glob extra-disk glibc. Do not exec extra-disk dynamic
+# loader. Extra-disk --store is root via the proven systemd helper class,
+# not nixbuilder. Host nix is command -v nix before PATH wrap, or /proc
+# parent exe/cmdline, not current-system hardcoded, not extra-disk
+# nix-2.36.0. Extra-disk `nix run` PATH has neither `id` nor `nix`. Wrap
+# PATH needs pkgs.coreutils (makeBinPath). Use coreutils `id`, not PATH
+# `id`.
+{ pkgs, extraDiskDryRun ? true }:
 let
   extraStore = "/mnt/hdd/projects/server/vendor/nix-store";
   checkout = "/mnt/hdd/projects/server";
@@ -21,7 +22,7 @@ let
   hostLocal = "/root/surmount-server/host-local";
   wrapPath = pkgs.lib.makeBinPath [ pkgs.coreutils ];
   program = pkgs.writeTextFile {
-    name = "deploy-dry-run-extra-disk";
+    name = if extraDiskDryRun then "deploy-dry-run-extra-disk" else "deploy-extra-disk";
     executable = true;
     text = ''
       #!${pkgs.runtimeShell}
@@ -192,7 +193,7 @@ let
           esac
           ${pkgs.coreutils}/bin/chown -R root:root "$ent"
         done
-        exec "$saved_nix" --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#surmount-deploy-host -- --dry-run --target ${target} --host-local ${hostLocal} "$@"
+        exec "$saved_nix" --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch${if extraDiskDryRun then " -- --dry-run" else ""} "$@"
       fi
       rsync -a --delete \
         -e "ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes" \
@@ -212,7 +213,7 @@ let
         remote_args=$(printf '%q ' "$@")
       fi
       exec ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes "${target}" \
-        "cd ${checkout} && ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 run .#surmount-deploy-host -- --dry-run --target ${target} --host-local ${hostLocal} $remote_args"
+        "cd ${checkout} && ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 run .#deploy-rs-switch${if extraDiskDryRun then " -- --dry-run" else ""} $remote_args"
     '';
   };
 in

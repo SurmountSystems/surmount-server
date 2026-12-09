@@ -1,4 +1,5 @@
-# Operator switch for `nix run .#deploy` / `just deploy`.
+# Extra-disk-only switcher for `nix run .#deploy-rs-switch`.
+# Horizon `nix run .#deploy` / `just deploy` is the extra-disk SSH driver.
 # The program execs the deploy-rs `deploy` binary for node mail-vps.
 # Rollback flags stay on the node in nix/deploy-node.nix.
 # This file does not activate a profile and does not import upstream checks.
@@ -6,13 +7,195 @@
 let
   deployBin = deploy-rs.packages.${system}.deploy-rs;
   nodeArg = ".#mail-vps";
+  extraDiskStore = "/mnt/hdd/projects/server/vendor/nix-store";
+  extraDiskNixStore = "${extraDiskStore}/nix/store";
+  extraDiskCa = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+  liveSsh = "/run/current-system/sw/bin/ssh";
+  # deploy-rs test_flake_support is: nix eval --expr builtins.getFlake
+  # (stdout and stderr discarded). Extra-disk pkgs.nix on PATH fixed
+  # flake-support ENOENT. Recapture START=2026-12-08T17:21:57Z EXIT=1
+  # then warned that flakes were missing and ran nix-instantiate
+  # --read-write-mode, which chowned /nix/store (Invalid argument).
+  # Recapture START=2026-12-08T17:51:33Z EXIT=1 nested extra-disk --store
+  # on the extra-disk bind and chowned vendor/nix-store/nix/store.
+  # Probe in nix run userns: extra-disk 2.35.6 eval getFlake chowns
+  # /nix/store EINVAL. Same eval with --option build-users-group ""
+  # prints primop getFlake and exits 0. Skip nested --store when
+  # /nix/store is already extra-disk. Always pass experimental features
+  # and empty build-users-group. Recapture START=2026-12-08T18:02:10Z
+  # EXIT=1 took the flakes path (nix eval --json .#deploy) then SSL CA
+  # 77 on /etc/ssl/certs/ca-certificates.crt (host nss-cacert dangles
+  # when extra-disk is bound over /nix/store). Pass extra-disk cacert.
+  # Recapture START=2026-12-08T18:07:23Z END=2026-12-08T18:12:26Z
+  # EXIT=1 copied from cache.nixos.org then failed setgroups while
+  # setting up the build environment. Pass
+  # require-drop-supplementary-groups false. Recapture
+  # START=2026-12-08T18:13:48Z END=2026-12-08T18:17:13Z EXIT=1 then
+  # failed bootstrap-stage0-glibc-minimal-bootstrap with missing
+  # system features gccarch-x86-64-v3. Pass extra-system-features.
+  # Do not set require-sigs false. Do not overrideAttrs wrap OpenSSH.
+  # Recapture START=2026-12-09T04:24:14Z
+  # END=2026-12-09T04:51:43Z EXIT=1 unique remaining:
+  # Could not find executable 'ssh'; failed to start SSH
+  # connection to surmount-1; Copy exited with status 1.
+  # PATH already prepended /run/current-system/sw/bin. Live ssh
+  # is openssh-10.5p1 43zp0r02. Extra-disk store does not contain
+  # that path (EXTRA_HAS_LIVE_SSH=no). Extra-disk --store bind
+  # makes live ssh dangle. Wrap PATH must not add OpenSSH (linux-pam
+  # / systemd / util-linux recursion). Wrap PATH has pkgs.coreutils.
+  # Dry-run sets SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 so child nix
+  # no-ops nix copy --to ssh:// and ssh-ng:// onto live NVMe.
+  # Dry-activate local-exec ssh stub is writeShellScriptBin ssh,
+  # not OpenSSH, and must not nsenter pid 1 (live NVMe mount).
+  childNixArgs = ''
+    extra='${extraDiskStore}'
+    extra_nix='${extraDiskNixStore}'
+    stat='${pkgs.coreutils}/bin/stat'
+    store_args=()
+    ca='${extraDiskCa}'
+    if [ "$("$stat" -c '%d:%i' /nix/store)" != "$("$stat" -c '%d:%i' "$extra_nix")" ]; then
+      store_args=(--store "$extra")
+      ca="$extra$ca"
+    fi
+    export SSL_CERT_FILE="$ca"
+    export NIX_SSL_CERT_FILE="$ca"
+  '';
+  childNix = pkgs.writeShellScriptBin "nix" ''
+    ${childNixArgs}
+    is_copy=0
+    to_ssh=0
+    prev=
+    for a in "$@"; do
+      if [ "$a" = "copy" ]; then
+        is_copy=1
+      fi
+      if [ "$prev" = "--to" ]; then
+        case "$a" in
+          ssh://*|ssh-ng://*)
+            to_ssh=1
+            ;;
+        esac
+      fi
+      prev="$a"
+    done
+    if [ "''${SURMOUNT_DEPLOY_RS_DRY_ACTIVATE:-}" = 1 ] && [ "$is_copy" -eq 1 ] && [ "$to_ssh" -eq 1 ]; then
+      exit 0
+    fi
+    exec ${pkgs.nix}/bin/nix \
+      --extra-experimental-features 'nix-command flakes' \
+      "''${store_args[@]}" \
+      --option build-users-group "" \
+      --option require-drop-supplementary-groups false \
+      --option extra-system-features gccarch-x86-64-v3 \
+      --option ssl-cert-file "$ca" \
+      --option max-jobs 32 \
+      --option cores 32 \
+      "$@"
+  '';
+  childNixInstantiate = pkgs.writeShellScriptBin "nix-instantiate" ''
+    ${childNixArgs}
+    exec ${pkgs.nix}/bin/nix-instantiate \
+      --extra-experimental-features 'nix-command flakes' \
+      "''${store_args[@]}" \
+      --option build-users-group "" \
+      --option require-drop-supplementary-groups false \
+      --option extra-system-features gccarch-x86-64-v3 \
+      --option ssl-cert-file "$ca" \
+      --option max-jobs 32 \
+      --option cores 32 \
+      "$@"
+  '';
+  # Extra-disk dry-activate local-exec. Not OpenSSH. deploy-rs still
+  # Command::new("ssh") after the profile is already in extra-disk
+  # store. Live /run/current-system/sw/bin/ssh dangles under extra-disk
+  # --store bind. Do not nsenter pid 1 (live NVMe /nix/store).
+  # Recapture START=2026-12-09T05:09:39Z END=2026-12-09T05:10:37Z
+  # EXIT=1 unique remaining: exec: -o: invalid option then
+  # Could not find executable ssh. deploy-rs argv is
+  # ssh root@surmount-1 -o IdentityFile=... activate-rs ... as one
+  # remote string. Destination may precede -o. Skip destination then
+  # opts, then eval the remote command locally.
+  childSsh = pkgs.writeShellScriptBin "ssh" ''
+    if [ "''${SURMOUNT_DEPLOY_RS_DRY_ACTIVATE:-}" = 1 ]; then
+      destination_seen=0
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          -o|-i|-p|-l|-F|-E|-J|-w|-b|-B|-c|-D|-e|-I|-L|-m|-O|-Q|-R|-S|-W)
+            shift
+            if [ "$#" -gt 0 ]; then
+              shift
+            fi
+            ;;
+          --)
+            shift
+            break
+            ;;
+          -*)
+            shift
+            ;;
+          *)
+            if [ "$destination_seen" -eq 0 ]; then
+              destination_seen=1
+              shift
+            else
+              break
+            fi
+            ;;
+        esac
+      done
+      if [ "$#" -eq 0 ]; then
+        exit 0
+      fi
+      if [ "$#" -eq 1 ]; then
+        eval "$1"
+        exit $?
+      fi
+      exec "$@"
+    fi
+    if [ -x ${liveSsh} ]; then
+      exec ${liveSsh} "$@"
+    fi
+    echo "Could not find executable 'ssh'" >&2
+    exit 127
+  '';
+  childNixPath = pkgs.symlinkJoin {
+    name = "deploy-rs-child-nix";
+    paths = [
+      childSsh
+      childNix
+      childNixInstantiate
+      pkgs.coreutils
+    ];
+  };
   # Single quotes so the shell does not treat # as a comment.
-  surmountExecLine = "exec ${deployBin}/bin/deploy --skip-checks '${nodeArg}' \"$@\"";
+  # Approved extra-disk inner is run .#deploy-rs-switch -- --dry-run.
+  # serokell deploy-rs dcc5dde3 src/cli.rs has dry_activate as
+  # --dry-activate. Clap has no --dry-run. extra_build_args is last=true.
+  # Recapture EXIT=2 was: unexpected argument --dry-run. Passing
+  # --dry-run after -- would send it to nix build and would not realize
+  # the profile. Map incoming --dry-run onto --dry-activate.
+  surmountExecLine = ''
+    export PATH=${childNixPath}/bin:/run/current-system/sw/bin:$PATH
+    export NIX_CONFIG="experimental-features = nix-command flakes
+require-drop-supplementary-groups = false
+extra-system-features = gccarch-x86-64-v3"
+    export NIX_SSL_CERT_FILE='${extraDiskCa}'
+    export SSL_CERT_FILE='${extraDiskCa}'
+    dry_activate=0
+    for a in "$@"; do
+      if [ "$a" = "--dry-run" ]; then
+        dry_activate=1
+      fi
+    done
+    if [ "$dry_activate" -eq 1 ]; then
+      export SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1
+      exec ${deployBin}/bin/deploy --skip-checks '${nodeArg}' --dry-activate
+    fi
+    exec ${deployBin}/bin/deploy --skip-checks '${nodeArg}' "$@"
+  '';
   # writeShellScript is a derivation. Flake apps require program to be
   # the executable store path. This script's output is that file.
-  program = "${pkgs.writeShellScript "deploy-rs-mail-vps" ''
-    ${surmountExecLine}
-  ''}";
+  program = "${pkgs.writeShellScript "deploy-rs-mail-vps" surmountExecLine}";
 in
 {
   type = "app";

@@ -87,13 +87,15 @@ Product detail lives under `docs/`. This file is standing law only.
   switch (2026-08-25; narrowed 2026-09-02,
   short names 2026-10-05: `just deploy-dry-run` is required agent work;
   agents may run one `just check-remote` at a time. Agents must not run
-  real `just deploy` unless the operator overrides. `just deploy` execs
-  deploy-rs (`nix run .#deploy`, `--skip-checks`, node mail-vps).
-  `just deploy-host` without `--dry-run` runs surmount-deploy-host and
-  activates the host. Those are different programs. Both are real
-  switches. Agents must not run either. `just deploy-dry-run` and
-  `just deploy-host -- --dry-run` stay the dry-run. `just deploy-host`
-  has no default target), hypervisor,
+  real `just deploy` unless the operator overrides. Horizon `just deploy`
+  is thin SSH to extra-disk cwd `/mnt/hdd/projects/server` plus extra-disk
+  `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`
+  without `--dry-run`. That is a real switch. Laptop `nix run .#deploy` is
+  the old miss, not current recipe law. `just deploy-host` without
+  `--dry-run` runs surmount-deploy-host and activates the host. That is a
+  different real switch. Agents must not run either. `just deploy-dry-run`
+  is the same extra-disk client with `--dry-run`. `just deploy-host -- --dry-run`
+  stays the dry-run. `just deploy-host` has no default target), hypervisor,
   Namecheap **hosted DNSSEC Status** click, or the operator using a TUI they asked to sit in.
   Turning a switch on in the private overlay on horizon
   (`~/.local/share/surmount/host-local/default.nix`) is agent work when
@@ -651,11 +653,14 @@ target and host-local flags. `just deploy-host` has no default target.
 
 This **narrows** 2026-08-25: dry-run is required agent work. Agents
 must not run real `just deploy` unless the operator overrides.
-`just deploy` execs deploy-rs (`nix run .#deploy`, `--skip-checks`,
-node mail-vps). `just deploy-host` with those target flags and no
-`--dry-run` runs surmount-deploy-host and activates the host. Those
-are different programs. Both are real switches. Agents must not run
-either. `just deploy-dry-run` and `just deploy-host -- --dry-run` stay
+Horizon `just deploy` is thin SSH to extra-disk cwd `/mnt/hdd/projects/server`
+plus extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store`
+`nix run .#deploy-rs-switch` without `--dry-run`. That is a real switch.
+Laptop `nix run .#deploy` is the old miss, not current recipe law.
+`just deploy-host` with those target flags and no `--dry-run` runs
+surmount-deploy-host and activates the host. That is a different real
+switch. Agents must not run either. `just deploy-dry-run` is the same
+extra-disk client with `--dry-run`. `just deploy-host -- --dry-run` stays
 the dry-run. Laptop cargo and `BUILD_LOCAL` stay forbidden. Agents may
 run one `just check-remote` at a time. Prove-the-gate leftover law
 stays: do not list a leftover unless the agent cannot do it.
@@ -666,12 +671,15 @@ Never stop until just deploy-dry-run exits 0. The operator will not run
 just deploy until that dry-run passes. Stopping to ask the operator to
 deploy, or ending the task before a green dry-run, wastes the
 operator's time. The agent runs the dry-run. Agents must not run real
-`just deploy` unless the operator overrides. `just deploy` execs
-deploy-rs (`nix run .#deploy`, `--skip-checks`, node mail-vps).
-`just deploy-host` without `--dry-run` runs surmount-deploy-host and
-activates the host. Those are different programs. Both are real
-switches. Agents must not run either. `just deploy-dry-run` and
-`just deploy-host -- --dry-run` stay the dry-run.
+`just deploy` unless the operator overrides. Horizon `just deploy` is
+thin SSH to extra-disk cwd `/mnt/hdd/projects/server` plus extra-disk
+`--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`
+without `--dry-run`. That is a real switch. Laptop `nix run .#deploy` is
+the old miss, not current recipe law. `just deploy-host` without
+`--dry-run` runs surmount-deploy-host and activates the host. That is a
+different real switch. Agents must not run either. `just deploy-dry-run`
+is the same extra-disk client with `--dry-run`. `just deploy-host -- --dry-run`
+stays the dry-run.
 
 See *A green dry-run is not a successful deploy (operator 2026-11-25)*.
 
@@ -737,7 +745,10 @@ The proof is a process list during the compile with more than one of
 rustc, cc1, cc1plus, or ninja, and a busy-CPU count from that same
 sample.
 
-`just deploy-dry-run` is one `nix run .#deploy-dry-run`. It must not
+Horizon `just deploy-dry-run` is thin SSH plus extra-disk
+`--store /mnt/hdd/projects/server/vendor/nix-store`
+`nix run .#deploy-rs-switch -- --dry-run`. It is not laptop
+`nix run .#deploy-dry-run`. It must not
 lead with a second `nix-instantiate` of the mail-host config. The
 checks in `tests/dry-run-reveals-deploy.nix` fail that build from
 inside the Nix graph. A green dry-run is not a successful `just
@@ -877,6 +888,40 @@ Operator 2026-12-07 unique remaining: `cannot add path '/nix/store/4w7i8bjhf4kmf
 
 Operator-pasted warnings are the job. Do not expand to other warnings in the same transcript. Do not delete `[patch.crates-io]` git sources to silence a Nix `fetchGit` HEAD-ref warning. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
+## Dry-run must fail deploy-rs horizon-copy unsigned-cargo class (operator 2026-12-08)
+
+Operator 2026-12-08 unique remaining of the old laptop recipe `just deploy` (`nix run .#deploy`) after a green extra-disk `surmount-deploy-host --dry-run`. That laptop path is the old miss, not current recipe law:
+
+```
+cannot add path '/nix/store/4w7i8bjhf4kmfbf54ll9ch42gzyjw962-cargo-1.100.1' because it lacks a signature by a trusted key
+Cannot build '/nix/store/ndh915n4qfqpj12fbk3a2s2lxqgisd9j-auditable-cargo-1.100.1.drv'. Reason: builder failed with exit code 1
+```
+
+That class includes laptop realize of deploy-rs against rustc 1.85.0 / glibc 2.40-66, fetching from the binary cache onto horizon `/nix/store` (python3-minimal-3.12.9 / python3.14), then copying bootstrap `.drv` paths to `ssh-ng://nixbuilder@surmount-1`.
+
+Horizon `apps.deploy` and `apps.deploy-dry-run` are extra-disk SSH drivers. Extra-disk-only `apps.deploy-rs-switch` is `nix/deploy-app.nix`. Extra-disk inner dry-run is extra-disk `--store` `run .#deploy-rs-switch -- --dry-run`. Extra-disk inner of `just deploy` is extra-disk `--store` `run .#deploy-rs-switch` without `--dry-run`. Agents still must not run real `just deploy`.
+
+A green extra-disk `surmount-deploy-host --dry-run` is not proof `just deploy` will succeed. The dry-run must fail this deploy-rs / horizon-copy / unsigned-cargo class. Do not set `require-sigs` false. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
+## just deploy and just deploy-dry-run are the same extra-disk client (operator 2026-12-08)
+
+Extra-disk dry-run of a different client is not evidence that `just deploy` is safe. `just deploy` and `just deploy-dry-run` are the same extra-disk client. The difference is `--dry-activate` versus real activate. Agents still must not run real `just deploy`. Horizon justfile recipes must not be laptop `nix run .#deploy` or `nix run .#deploy-dry-run`. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
+## Extra-disk helper is justfile thin SSH plus extra-disk nix --store run .#deploy-rs-switch (operator 2026-12-09)
+
+The extra-disk helper is horizon justfile thin SSH to extra-disk cwd `/mnt/hdd/projects/server` plus extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`. The dry-run recipe adds `--dry-run`. Realize belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/extra-disk-deploy.sh`. Horizon `just deploy` and `just deploy-dry-run` stay thin SSH to extra-disk checkout `/mnt/hdd/projects/server`. Inner command is extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store` `run .#deploy-rs-switch`, with `--dry-run` on the dry-run recipe (`nix/deploy-app.nix` maps `--dry-run` onto `--dry-activate`). 32 jobs, nice 19, idle ionice. Flake ref `.` from that cwd. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents still must not run real `just deploy`. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
+## Extra-disk sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)
+
+Operator 2026-12-09. Extra-disk sqlite-3.54.1 must not run serial
+`testrunner.tcl mdevtest` as checkPhase. Quoted SAMPLE=`2026-12-09T03:08:12Z`
+mpstat idle 99.39 percent for about 4.5 hours on
+`tclsh testrunner.tcl mdevtest ~walsetlk`. `TSTRNNR_OPTS=~walsetlk` still
+starts that runner. One core utilization is a de facto failure mode.
+Extra-disk sqlite overlay `nix/sqlite-walsetlk-check-overlay.nix` sets
+`doCheck = false`. Do not wait out sqlite tests. Dual-pin
+[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
 ## Fmt runs before clippy (operator 2026-10-12)
 
 Cargo fmt and nixfmt finish before clippy. `just check` is `fmt`, then `clippy`, then `test`. In `checks.*.ci`, `management-ui-clippy`, `e2e-clippy`, and each wave1 `*-clippy` depend on `management-ui-fmt` and `nix-fmt-check`. Do not list clippy before fmt. Do not let the CI aggregate start clippy beside fmt.
@@ -896,13 +941,16 @@ nothing, or to wait, when leftover is `just check-remote`, then
 not cancel that slice. Agents never reboot. Keep the Eternal Terminal
 window. Agents may run one `just check-remote` at a time, then named
 eval and `just deploy-dry-run`, and report those results. Agents must
-not run real `just deploy` unless the operator overrides. `just deploy`
-execs deploy-rs (`nix run .#deploy`, `--skip-checks`, node mail-vps).
+not run real `just deploy` unless the operator overrides. Horizon
+`just deploy` is thin SSH to extra-disk cwd `/mnt/hdd/projects/server`
+plus extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store`
+`nix run .#deploy-rs-switch` without `--dry-run`. That is a real switch.
+Laptop `nix run .#deploy` is the old miss, not current recipe law.
 `just deploy-host` without `--dry-run` runs surmount-deploy-host and
-activates the host. Those are different programs. Both are real
-switches. Agents must not run either. `just deploy-dry-run` and
-`just deploy-host -- --dry-run` stay the dry-run. `just deploy-host`
-has no default target.
+activates the host. That is a different real switch. Agents must not
+run either. `just deploy-dry-run` is the same extra-disk client with
+`--dry-run`. `just deploy-host -- --dry-run` stays the dry-run.
+`just deploy-host` has no default target.
 
 Comprehensive residual means finish the **named leftover slices**. Do **not**
 invent unlocked tracks. Do not start an MX flip, a DMARC `p=reject`

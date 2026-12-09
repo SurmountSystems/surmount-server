@@ -13,6 +13,7 @@ let
   appsText = builtins.readFile ../nix/just-recipe-apps.nix;
   flakeText = builtins.readFile ../flake.nix;
   justText = builtins.readFile ../justfile;
+  horizonText = builtins.readFile ../nix/deploy-dry-run-horizon.nix;
 
   splitLines = text: builtins.filter builtins.isString (builtins.split "\n" text);
 
@@ -94,26 +95,46 @@ let
       "deploy app does not exec deploy-rs"
     else if !hasInfix "--skip-checks" appText then
       "deploy app does not pass --skip-checks"
-    else if !hasInfix "import ./nix/deploy-app.nix" flakeText then
-      "flake apps.deploy does not import nix/deploy-app.nix"
+    else if !hasInfix "--dry-activate" appText then
+      "deploy-app.nix must map approved inner --dry-run to deploy-rs --dry-activate"
+    else if hasInfix "deploy = import ./nix/deploy-app.nix" flakeText then
+      "horizon apps.deploy must not interpolate nix/deploy-app.nix"
+    else if !hasInfix "deploy-rs-switch = import ./nix/deploy-app.nix" flakeText then
+      "flake apps.deploy-rs-switch must import nix/deploy-app.nix"
+    else if !hasInfix "extraDiskDryRun = false" flakeText then
+      "horizon apps.deploy extra-disk inner must set extraDiskDryRun = false"
+    else if !hasInfix "run .#deploy-rs-switch" horizonText then
+      "horizon extra-disk SSH driver must run .#deploy-rs-switch"
+    else if !hasInfix "--dry-run" horizonText then
+      "horizon extra-disk dry-run inner must pass --dry-run so dry-run realizes deploy-rs on extra-disk"
     else if hasInfix ''"deploy"'' appsText then
       "nix run .#deploy must not be the surmount-deploy-host argv0 symlink"
     else if !hasInfix ''"deploy-dry-run"'' appsText then
       "deploy-dry-run left the surmount-deploy-host app farm"
-    else if !hasLine "deploy *args:" || !hasLine "    nix run .#deploy -- \"\$@\"" then
-      "just deploy must be nix run .#deploy"
-    else if
-      !hasLine "deploy-dry-run *args:"
-      || !hasLine "    nix run .#deploy-dry-run -- \"\$@\""
-    then
-      "just deploy-dry-run must stay nix run .#deploy-dry-run"
+    else if hasLine "    nix run .#deploy -- \"\$@\"" then
+      "just deploy must not be a laptop nix run of .#deploy"
+    else if hasLine "    nix run .#deploy-dry-run -- \"\$@\"" then
+      "just deploy-dry-run must not be a laptop nix run of .#deploy-dry-run"
+    else if !hasLine "deploy *args:" then
+      "just deploy recipe is missing"
+    else if !hasLine "deploy-dry-run *args:" then
+      "just deploy-dry-run recipe is missing"
+    else if !hasInfix "IdentityFile" justText
+      || !hasInfix "run .#deploy-rs-switch" justText
+      || !hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" justText
+      || hasInfix ".grok-scratch" justText
+      || hasInfix "extra-disk-deploy-dry-run-systemd.sh" justText
+      || hasInfix "script/extra-disk-deploy.sh" justText then
+      "just deploy recipes must be thin SSH to extra-disk --store run .#deploy-rs-switch"
+    else if builtins.pathExists ../script/extra-disk-deploy.sh then
+      "naive script/extra-disk-deploy.sh must not be the product helper"
     else
       null;
 
   tokens = [
     "deploy-rs-rollback-ok"
     "deploy-app-references-deploy-rs"
-    "deploy-dry-run-not-deploy-rs"
+    "deploy-dry-run-realizes-deploy-rs-extra-disk"
   ];
 
   textOk = if sourceProblems == null then tokens else throw ("deploy-rs-rollback: " + sourceProblems);

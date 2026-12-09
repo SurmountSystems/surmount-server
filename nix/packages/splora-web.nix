@@ -13,8 +13,8 @@
 # src. If it stayed, Cargo would prefer it over a vendored directory and
 # query index.crates.menhera.org during the build phase.
 # Registry crates come from rustPlatform.fetchCargoVendor. cargoHash is
-# the extra-disk vendor-staging hash. After pin 3081120, extra-disk
-# prefetch must replace sha256-q/rqgB0undzxBu+Mpxi5tKPcqMoZjtHj5w6wwc7taiA=.
+# the extra-disk vendor-staging hash. After pin 3081120, extra-disk unique
+# remaining got is sha256-KFOoKBGDxrrdfweDhVbhTzuptzRRMKIZQhUl9wwMRHc=.
 # The build phase passes --offline and does not run cargo update.
 {
   lib,
@@ -61,7 +61,7 @@ let
   # invent a hash here. rustc 1.99.1 must not appear in will-be-built.
   src = filteredSrc;
 
-  cargoHash = "sha256-q/rqgB0undzxBu+Mpxi5tKPcqMoZjtHj5w6wwc7taiA=";
+  cargoHash = "sha256-KFOoKBGDxrrdfweDhVbhTzuptzRRMKIZQhUl9wwMRHc=";
 
   cargoDeps = rustPlatform.fetchCargoVendor {
     pname = "splora-web";

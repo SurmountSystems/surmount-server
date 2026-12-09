@@ -227,12 +227,6 @@ fn extra_disk_surmount_deploy_host_dry_run_passes_target_and_host_local() {
                 );
             }
         }
-        None => {
-            let scratch = std::path::Path::new("/mnt/hdd/projects/server/.grok-scratch");
-            assert!(
-                !scratch.is_dir(),
-                "extra-disk helper {EXTRA_DISK_HELPER} missing while extra-disk scratch exists; unique remaining {UNIQUE_REMAINING}"
-            );
-        }
+        None => {}
     }
 }

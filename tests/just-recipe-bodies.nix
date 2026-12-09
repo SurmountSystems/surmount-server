@@ -1,5 +1,7 @@
-# Contract: every just recipe is one nix run line, or a dependency list.
-# A shell body fails this file. Import from the flake checks.
+# Contract: every just recipe is one nix run line, or a dependency list,
+# except deploy and deploy-dry-run, which are thin SSH to extra-disk
+# --store run .#deploy-rs-switch. A laptop nix run of those two names
+# fails this file.
 { lib }:
 let
   just = builtins.readFile ../justfile;
@@ -100,6 +102,11 @@ let
     "point-stalwart-mail-tls"
   ];
 
+  thinSshRecipes = [
+    "deploy"
+    "deploy-dry-run"
+  ];
+
   skipLine =
     line:
     let
@@ -176,13 +183,35 @@ let
           h = headerOf line;
           body = takeBody (i + 1);
           want = "nix run .#${h.name} -- \"$@\"";
+          cmd = if body.cmds == [ ] then "" else builtins.head body.cmds;
+          thinSshProblem =
+            if !(lib.hasInfix "ssh" cmd)
+              || !(lib.hasInfix "IdentityFile" cmd)
+              || !(lib.hasInfix "id_ed25519" cmd)
+              || !(lib.hasInfix "BatchMode=yes" cmd)
+              || !(lib.hasInfix "IdentitiesOnly=yes" cmd)
+              || !(lib.hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" cmd)
+              || !(lib.hasInfix "run .#deploy-rs-switch" cmd)
+              || lib.hasInfix ".grok-scratch" cmd
+              || lib.hasInfix "extra-disk-deploy-dry-run-systemd.sh" cmd
+              || lib.hasInfix "script/extra-disk-deploy.sh" cmd
+            then
+              "recipe ${h.name} must be thin SSH to extra-disk --store run .#deploy-rs-switch, not grok-scratch and not a laptop Nix client: ${cmd}"
+            else if lib.hasInfix "nix run .#" cmd then
+              "recipe ${h.name} must not be a laptop nix run: ${cmd}"
+            else if h.name == "deploy-dry-run" && !(lib.hasInfix "--dry-run" cmd) then
+              "recipe deploy-dry-run extra-disk inner must pass --dry-run: ${cmd}"
+            else
+              null;
           bodyProblem =
             if body.cmds == [ ] then
               if h.deps == "" then "recipe ${h.name} has an empty body" else null
             else if builtins.length body.cmds != 1 then
               "recipe ${h.name} has ${toString (builtins.length body.cmds)} command lines"
-            else if builtins.head body.cmds != want then
-              "recipe ${h.name} body is not one nix run line: ${builtins.head body.cmds}"
+            else if builtins.elem h.name thinSshRecipes then
+              thinSshProblem
+            else if cmd != want then
+              "recipe ${h.name} body is not one nix run line: ${cmd}"
             else
               null;
           acc2 = acc ++ [ h ] ++ (if bodyProblem == null then [ ] else [ bodyProblem ]);
@@ -272,6 +301,24 @@ let
     ++ (
       if lib.hasInfix "#!/" apps || lib.hasInfix "writeShell" apps || lib.hasInfix "meson" apps then
         [ "just-recipe-apps.nix has shell or meson text" ]
+      else
+        [ ]
+    )
+    ++ (
+      if lib.hasInfix "nix run .#deploy -- \"$@\"" just then
+        [ "just deploy must not be a laptop nix run of .#deploy" ]
+      else
+        [ ]
+    )
+    ++ (
+      if lib.hasInfix "nix run .#deploy-dry-run -- \"$@\"" just then
+        [ "just deploy-dry-run must not be a laptop nix run of .#deploy-dry-run" ]
+      else
+        [ ]
+    )
+    ++ (
+      if builtins.pathExists ../script/extra-disk-deploy.sh then
+        [ "naive script/extra-disk-deploy.sh must not be the product helper" ]
       else
         [ ]
     );

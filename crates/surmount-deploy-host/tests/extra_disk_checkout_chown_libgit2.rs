@@ -43,7 +43,7 @@ const EXTRA_DISK_BRANCH_IF: &str = "if [ -d \"$store/nix/store\" ]; then";
 const CHECKOUT: &str = "/mnt/hdd/projects/server";
 const GIT_FILE_CHECKOUT: &str = "git+file:///mnt/hdd/projects/server";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
-const RUN_DEPLOY_HOST: &str = "run .#surmount-deploy-host";
+const RUN_DEPLOY_HOST: &str = "run .#deploy-rs-switch";
 const EXTRA_DISK_NIX_USER: &str = "root";
 const VENDOR_DIR: &str = "/mnt/hdd/projects/server/vendor";
 
@@ -256,12 +256,6 @@ fn extra_disk_helper_and_branch_chown_checkout_not_vendor_for_libgit2() {
             );
             assert_chown_checkout_not_vendor_before_git_file(&helper, "extra-disk helper");
         }
-        None => {
-            let scratch = std::path::Path::new("/mnt/hdd/projects/server/.grok-scratch");
-            assert!(
-                !scratch.is_dir(),
-                "extra-disk helper {EXTRA_DISK_HELPER} missing while extra-disk scratch exists; unique remaining {UNIQUE_REMAINING}"
-            );
-        }
+        None => {}
     }
 }

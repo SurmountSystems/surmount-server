@@ -1817,7 +1817,8 @@ let
     // (import ./pixman-check-overlay.nix final prev)
     // (import ./protobuf-check-overlay.nix final prev)
     // (import ./bind-check-overlay.nix final prev)
-    // (import ./eternal-terminal-check-overlay.nix final prev);
+    // (import ./eternal-terminal-check-overlay.nix final prev)
+    // (import ./sqlite-walsetlk-check-overlay.nix final prev);
 
   # nixos-26.05 firewall-nftables.nix puts pkgs.nixos-firewall-tool on
   # systemPackages when the firewall backend is nftables. Do not call the
@@ -2256,7 +2257,9 @@ let
         let
           publishedBundle = prev.fetchurl {
             url = "https://curl.se/ca/cacert.pem";
-            sha256 = "11bj97421zashvxr28586m26xjq89nahs3xkm1r1w6kn2r10cz22";
+            # Quoted extra-disk recapture got START=2026-12-08T19:19:58Z
+            # END=2026-12-08T21:55:02Z EXIT=1. Do not invent a hash.
+            sha256 = "sha256-41alIZ8jTaZLhYmUfjpvHtn8CQY1jI01TYBL88D/LxI=";
           };
           blocklist = prev.writeText "cacert-blocklist.txt" (lib.concatStringsSep "\n" blacklist + "\n");
           extraBundle = prev.writeText "cacert-extra-certificates-bundle.crt" (

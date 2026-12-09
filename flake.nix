@@ -423,8 +423,9 @@
         surmount-mail = self.nixosConfigurations.mail-vps;
       };
 
-      # Node schema for deploy-rs. The switch program is apps.<system>.deploy
-      # (nix/deploy-app.nix). Dry-run stays the surmount-deploy-host app.
+      # Node schema for deploy-rs. Extra-disk-only apps.deploy-rs-switch is
+      # nix/deploy-app.nix. Horizon apps.deploy and apps.deploy-dry-run are
+      # extra-disk SSH drivers (nix/deploy-dry-run-horizon.nix).
       deploy = import ./nix/deploy-node.nix { inherit self deploy-rs; };
 
       packages = forAllSystems (
@@ -798,17 +799,27 @@
         }
         // import ./nix/just-recipe-apps.nix { inherit self system; }
         // {
-          deploy = import ./nix/deploy-app.nix {
+          # Extra-disk-only deploy-rs switcher. Horizon nix run .#deploy
+          # must not interpolate this file (unsigned extra-disk cargo).
+          deploy-rs-switch = import ./nix/deploy-app.nix {
             inherit system deploy-rs;
             pkgs = mkPkgsBare system;
           };
-          # Horizon nix run must not realize the crane farm (unsigned
-          # extra-disk cargo-1.100.1). Extra-disk --store on surmount-1.
+          # Horizon nix run must not realize deploy-rs or the crane farm
+          # (unsigned extra-disk cargo-1.100.1). Extra-disk --store on
+          # surmount-1. extraDiskDryRun = false is the real extra-disk
+          # inner (run .#deploy-rs-switch without --dry-run). Agents must
+          # not run real just deploy.
+          deploy = import ./nix/deploy-dry-run-horizon.nix {
+            pkgs = mkPkgsBare system;
+            extraDiskDryRun = false;
+          };
           deploy-dry-run =
             (import ./nix/deploy-dry-run-check.nix {
               inherit self system;
               app = import ./nix/deploy-dry-run-horizon.nix {
                 pkgs = mkPkgsBare system;
+                extraDiskDryRun = true;
               };
             }).deploy-dry-run;
         }
