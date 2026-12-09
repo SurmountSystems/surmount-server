@@ -601,6 +601,64 @@ let
     else
       "extra-disk-deploy-rs-no-nvme-copy-ok";
 
+  # Operator just deploy EXIT=2 unique remaining: unexpected argument
+  # 'just-deploy'. Dummy bash $0 after bash -lc SCRIPT reached deploy-rs
+  # argv because fish -c concatenates the remote string. Bounded hasInfix
+  # on dest-contract lines and justfile command lines. Do not
+  # character-walk flake.nix.
+  checkJustDeployDummyArgv =
+    let
+      destLines = splitLines (
+        builtins.readFile ../crates/surmount-deploy-host/tests/justfile_deploy_must_not_pass_dummy_just_deploy_argv.rs
+      );
+      justLines = splitLines (builtins.readFile ../justfile);
+      uniqueRemaining = "unexpected argument 'just-deploy'";
+      anyHas = needle: lines: builtins.any (line: hasInfix needle line) lines;
+      startsComment =
+        line:
+        let
+          trimLeft =
+            s:
+            if s == "" then
+              s
+            else if builtins.substring 0 1 s == " " then
+              trimLeft (builtins.substring 1 (builtins.stringLength s - 1) s)
+            else
+              s;
+          t = trimLeft line;
+        in
+        t != "" && builtins.substring 0 1 t == "#";
+      justCommandLines = builtins.filter (line: !startsComment line) justLines;
+      dummyAfterSwitch = builtins.any (
+        line:
+        hasInfix "run .#deploy-rs-switch --" line && hasInfix "just-deploy" line
+      ) justCommandLines;
+    in
+    if !anyHas uniqueRemaining destLines then
+      throw (
+        "dest-contract must quote unique remaining unexpected argument just-deploy: "
+        + uniqueRemaining
+      )
+    else if dummyAfterSwitch then
+      throw uniqueRemaining
+    else if !(anyHas "run .#deploy-rs-switch -- --dry-run" justCommandLines) then
+      throw (
+        "deploy-dry-run must pass --dry-run immediately after run .#deploy-rs-switch --: "
+        + uniqueRemaining
+      )
+    else if anyHas "pkgs.openssh" justCommandLines then
+      throw ("do not put pkgs.openssh on justfile command text: " + uniqueRemaining)
+    else if anyHas "nsenter" justCommandLines then
+      throw ("do not nsenter pid 1 from justfile: " + uniqueRemaining)
+    else if anyHas "require-sigs" justCommandLines then
+      throw ("do not set require-sigs false: " + uniqueRemaining)
+    else if anyHas "path:/mnt/hdd/projects/server" justCommandLines then
+      throw ("forbidden extra-disk checkout flake ref: " + uniqueRemaining)
+    else if !hasInfix uniqueRemaining uniqueRemaining then
+      throw "dest-contract unique remaining unexpected argument just-deploy missing"
+    else
+      "just-deploy-argv-ok";
+
   # Recipe check is forced first. A leading nix-instantiate throws before
   # the mail-vps initrd eval. Green still forces every assert below.
   okFrom =
@@ -613,6 +671,7 @@ let
       extraDiskNvmeStatus = checkExtraDiskDeployRsMissingSsh;
       extraDiskSshIdentityStatus =
         (import ./extra-disk-deploy-rs-already-root-skips-ssh.nix).ok;
+      dummyArgvStatus = checkJustDeployDummyArgv;
       parts = [
         recipeStatus
         innerNixStatus
@@ -620,6 +679,7 @@ let
         extraDiskSshStatus
         extraDiskNvmeStatus
         extraDiskSshIdentityStatus
+        dummyArgvStatus
         (mustThrow "bad-deploy-program-set" (checkDeployProgram badProgramSet))
         (mustThrow "bad-deploy-program-home" (checkDeployProgram badProgramHome))
         (mustThrow "bad-deploy-program-opts" (checkDeployProgram badProgramOpts))
@@ -646,6 +706,7 @@ let
       && extraDiskSshStatus == "extra-disk-deploy-rs-finds-ssh"
       && extraDiskNvmeStatus == "extra-disk-deploy-rs-no-nvme-copy-ok"
       && extraDiskSshIdentityStatus == "extra-disk-deploy-rs-already-root-skips-ssh"
+      && dummyArgvStatus == "just-deploy-argv-ok"
     then
       builtins.concatStringsSep " " parts
     else

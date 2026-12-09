@@ -69,13 +69,17 @@ publish *args:
 
 # Operator switch. Thin SSH to extra-disk checkout. Inner extra-disk
 # --store run .#deploy-rs-switch is real activate. Agents must not run this.
+# One quoted remote bash -lc script. Do not pass a dummy argv0 after that
+# script: fish -c concatenates it onto deploy-rs argv as an extra positional.
+# Forward *args with quote(args).
 deploy *args:
-    ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes root@surmount-1 -- bash -lc 'export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch -- "$@"' just-deploy "$@"
+    ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes root@surmount-1 -- {{ quote("bash -lc " + quote(if args == "" { "export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command flakes\" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch --" } else { "export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command flakes\" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch -- " + quote(args) })) }}
 
 # Same extra-disk client as just deploy. Difference is --dry-run, which
-# deploy-app.nix maps onto --dry-activate. Agents run this.
+# deploy-app.nix maps onto --dry-activate. Agents run this. --dry-run sits
+# immediately after run .#deploy-rs-switch --. No dummy argv0 token.
 deploy-dry-run *args:
-    ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes root@surmount-1 -- bash -lc 'export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch -- --dry-run "$@"' just-deploy-dry-run "$@"
+    ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes root@surmount-1 -- {{ quote("bash -lc " + quote(if args == "" { "export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command flakes\" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch -- --dry-run" } else { "export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command flakes\" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch -- --dry-run " + quote(args) })) }}
 
 deploy-host *args:
     nix run .#deploy-host -- "$@"
