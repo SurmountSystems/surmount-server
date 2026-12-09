@@ -144,8 +144,8 @@ fn horizon_deploy_dry_run_must_not_exec_extra_disk_ld_linux_or_glob_extra_disk_g
         "forbidden extra-disk checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
     );
     assert!(
-        driver.contains("run .#surmount-deploy-host") || driver.contains("run .#deploy-dry-run"),
-        "extra-disk --store must still run a real dry-run that builds the closure and does not switch: {driver}"
+        driver.contains("run .#deploy-rs-switch"),
+        "no-ld-linux dest-contract extra-disk inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),

@@ -166,8 +166,8 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_236_lib_not_exec_checkout_nix_dir
         "do not add git to wrap makeBinPath: {driver}"
     );
     assert!(
-        driver.contains("run .#surmount-deploy-host") || driver.contains("run .#deploy-dry-run"),
-        "extra-disk --store must still run a real dry-run that builds the closure and does not switch: {driver}"
+        driver.contains("run .#deploy-rs-switch"),
+        "pinned-nix-lib dest-contract extra-disk inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),

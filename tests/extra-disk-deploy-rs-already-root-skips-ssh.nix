@@ -2,12 +2,13 @@
 # surmount-1. deploy-rs must not fail copy on /root/.ssh/id_ed25519.
 # Eval-only. Does not build the mail host.
 #
-# Recapture START=2026-12-09T04:59:03Z END=2026-12-09T05:00:03Z EXIT=1
-# unique remaining after PATH-first ssh shim used nsenter:
-#   nsenter: reassociate to namespaces failed: Operation not permitted
-# Extra-disk `nix --store` run is a user namespace. nsenter -t 1 -m
-# from that namespace is EPERM. already_root_on_target execs the remote
-# command locally. Do not nsenter. Do not overrideAttrs wrap
+# Recapture START=2026-12-09T04:55:20Z END=2026-12-09T04:56:19Z EXIT=1
+# unique remaining after extra-disk pkgs.openssh landed on childNixPath:
+#   no such identity: /root/.ssh/id_ed25519: No such file or directory
+# Wrap leftover 4 closed: extra-disk wrap no longer uses nsenter -t 1 -m
+# in childSsh. Already-root extra-disk helper skips ssh IdentityFile.
+# Dry-activate local-exec is writeShellScriptBin ssh. Do not nsenter.
+# Do not put pkgs.openssh on wrap PATH. Do not overrideAttrs wrap
 # pkgs.openssh. Do not set require-sigs false.
 #
 #   nix-instantiate --eval --strict -A ok tests/extra-disk-deploy-rs-already-root-skips-ssh.nix
@@ -30,7 +31,7 @@ let
 
   splitLines = text: builtins.filter builtins.isString (builtins.split "\n" text);
 
-  uniqueRemaining = "nsenter: reassociate to namespaces failed: Operation not permitted";
+  uniqueRemaining = "no such identity: /root/.ssh/id_ed25519: No such file or directory";
 
   app = builtins.readFile ../nix/deploy-app.nix;
   startsComment =
@@ -58,12 +59,26 @@ assert hasInfix "writeShellScriptBin \"ssh\"" commandText
 );
 assert !(hasInfix "nsenter" commandText)
 || throw (
-  "extra-disk nix --store run is a user namespace; nsenter -t 1 -m is EPERM; already-root ssh shim must exec the remote command locally; unique remaining "
+  "do not nsenter pid 1; leftover 4 closed; already-root ssh stub must eval the remote command locally; unique remaining "
   + uniqueRemaining
 );
 assert !(hasInfix "pkgs.openssh" commandText)
 || throw (
   "do not put pkgs.openssh on extra-disk wrap PATH; already-root local-exec ssh stub is writeShellScriptBin ssh; unique remaining "
+  + uniqueRemaining
+);
+assert !(hasInfix "IdentityFile" commandText)
+|| throw (
+  "already-root extra-disk helper skips ssh IdentityFile; wrap command text must not pass IdentityFile; unique remaining "
+  + uniqueRemaining
+);
+assert (
+  hasInfix "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" commandText
+  && hasInfix "-o|-i|" commandText
+  && hasInfix "eval \"$1\"" commandText
+)
+|| throw (
+  "dry-activate ssh stub must skip -o IdentityFile then eval the remote command locally; unique remaining "
   + uniqueRemaining
 );
 assert !(hasInfix "require-sigs" commandText)

@@ -15,10 +15,13 @@
 //!
 //! SAMPLE=`2026-12-09T04:56:39Z` `ROOT_ID_ED25519=no` `ROOT_SSH_DIR=no`
 //! `HUNTER_ID_ON_GUEST=no`. Occupancy IdentityFile lives on horizon.
-//! `already_root_on_target` skips ssh. Extra-disk inner ssh shim uses
-//! `nsenter -t 1 -m`. Do not overrideAttrs wrap `pkgs.openssh`. Do not
-//! set `require-sigs` false. Do not use flake ref
-//! `path:/mnt/hdd/projects/server`. Agents still must not run real
+//! Wrap leftover 4 closed: extra-disk wrap no longer uses `nsenter -t 1 -m`
+//! in `childSsh`. Already-root extra-disk helper skips ssh IdentityFile.
+//! Dry-activate local-exec is `writeShellScriptBin "ssh"`. Non-dry wrap
+//! execs frozen extra-disk store ssh (`SURMOUNT_FROZEN_SSH`). Do not put
+//! `pkgs.openssh` on wrap PATH. Do not nsenter pid 1. Do not overrideAttrs
+//! wrap `pkgs.openssh`. Do not set `require-sigs` false. Do not use flake
+//! ref `path:/mnt/hdd/projects/server`. Agents still must not run real
 //! `just deploy`.
 
 const UNIQUE_REMAINING: &str = "no such identity: /root/.ssh/id_ed25519: No such file or directory";
@@ -45,21 +48,36 @@ fn command_text(text: &str) -> String {
 fn extra_disk_deploy_rs_already_root_skips_ssh_identity() {
     assert_eq!(
         UNIQUE_REMAINING,
-        "nsenter: reassociate to namespaces failed: Operation not permitted"
+        "no such identity: /root/.ssh/id_ed25519: No such file or directory"
+    );
+    assert_eq!(UNIQUE_DENIED, "Permission denied (publickey).");
+    assert_eq!(
+        UNIQUE_SSH_CONN,
+        "failed to start SSH connection to 'surmount-1'"
     );
 
     let app_cmd = command_text(app_text());
     assert!(
         app_cmd.contains("writeShellScriptBin \"ssh\""),
-        "deploy-app.nix extra-disk childNixPath must PATH-first writeShellScriptBin ssh so already-root extra-disk inner execs the remote command locally; unique remaining {UNIQUE_REMAINING}"
+        "deploy-app.nix extra-disk childNixPath must PATH-first writeShellScriptBin ssh so already-root extra-disk inner execs the remote command locally; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_DENIED}; also {UNIQUE_SSH_CONN}"
     );
     assert!(
         !app_cmd.contains("nsenter"),
-        "extra-disk nix --store run is a user namespace; nsenter -t 1 -m is EPERM; already-root ssh shim must exec the remote command locally; unique remaining {UNIQUE_REMAINING}"
+        "do not nsenter pid 1; leftover 4 closed; already-root ssh stub must eval the remote command locally; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        app_cmd.contains("pkgs.openssh"),
-        "keep extra-disk pkgs.openssh on childNixPath; unique remaining {UNIQUE_REMAINING}"
+        !app_cmd.contains("pkgs.openssh"),
+        "do not put pkgs.openssh on extra-disk wrap PATH; already-root local-exec ssh stub is writeShellScriptBin ssh; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !app_cmd.contains("IdentityFile"),
+        "already-root extra-disk helper skips ssh IdentityFile; wrap command text must not pass IdentityFile; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        app_cmd.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE")
+            && app_cmd.contains("-o|-i|")
+            && app_cmd.contains("eval \"$1\""),
+        "dry-activate ssh stub must skip -o IdentityFile then eval the remote command locally; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app_cmd.contains("require-sigs"),

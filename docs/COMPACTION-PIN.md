@@ -4,7 +4,7 @@
 Read this first, then follow links into child docs. Do not invent product
 scope from memory alone.
 
-**Last updated:** 2026-12-09 (extra-disk sqlite-3.54.1 `doCheck = false`; do not run serial `testrunner.tcl mdevtest`. Dual-pin `AGENTS.md`). Prior 2026-12-09 (extra-disk helper is justfile thin SSH plus extra-disk `nix --store` `run .#deploy-rs-switch`. Not grok-scratch. Not naive `script/extra-disk-deploy.sh`. Dual-pin `AGENTS.md`). Prior 2026-12-08 (`just deploy` and `just deploy-dry-run` are the same extra-disk client. Dual-pin `AGENTS.md`). Prior 2026-12-08 (Dry-run must fail deploy-rs horizon-copy unsigned-cargo class. Dual-pin `AGENTS.md`). Prior 2026-12-08 (Operator-pasted warnings are the job. Dual-pin `AGENTS.md`). Prior 2026-12-07 (Pre-commit private-data INTERP: a Nix-linked
+**Last updated:** 2026-12-09 (issue 48 leftover step 0 is current HEAD plus the trust line; Stalwart living pin 0.16.27 in-place swap; deploy-rs `--checksigs`; sshguard default single-address. Dual-pin `AGENTS.md`). Prior 2026-12-09 (extra-disk sqlite-3.54.1 `doCheck = false`; do not run serial `testrunner.tcl mdevtest`. Dual-pin `AGENTS.md`). Prior 2026-12-09 (extra-disk helper is justfile thin SSH plus extra-disk `nix --store` `run .#deploy-rs-switch`. Not grok-scratch. Not naive `script/extra-disk-deploy.sh`. Dual-pin `AGENTS.md`). Prior 2026-12-08 (`just deploy` and `just deploy-dry-run` are the same extra-disk client. Dual-pin `AGENTS.md`). Prior 2026-12-08 (Dry-run must fail deploy-rs horizon-copy unsigned-cargo class. Dual-pin `AGENTS.md`). Prior 2026-12-08 (Operator-pasted warnings are the job. Dual-pin `AGENTS.md`). Prior 2026-12-07 (Pre-commit private-data INTERP: a Nix-linked
 `surmount-private-data` whose ELF interpreter was garbage-collected is still
 scanned via the live system loader. Dual-pin `AGENTS.md`). Prior 2026-12-06 (Unique remaining is a land signal.
 Dual-pin `AGENTS.md`). Prior 2026-12-06 (Vendor on the extra disk, NVMe stays the live store.
@@ -205,6 +205,14 @@ Ladder detail: [fix-and-fixos.md](fix-and-fixos.md).
 | **just deploy and just deploy-dry-run are the same extra-disk client (operator 2026-12-08)** | Extra-disk dry-run of a different client is not evidence that `just deploy` is safe. `just deploy` and `just deploy-dry-run` are the same extra-disk client. The difference is `--dry-activate` versus real activate. Agents still must not run real `just deploy`. Horizon justfile recipes must not be laptop `nix run .#deploy` or `nix run .#deploy-dry-run`. Dual-pin `AGENTS.md` section *just deploy and just deploy-dry-run are the same extra-disk client (operator 2026-12-08)*. |
 | **Extra-disk helper is justfile thin SSH plus extra-disk nix --store run .#deploy-rs-switch (operator 2026-12-09)** | The extra-disk helper is horizon justfile thin SSH to extra-disk cwd `/mnt/hdd/projects/server` plus extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`. The dry-run recipe adds `--dry-run`. Realize belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/extra-disk-deploy.sh`. 32 jobs, nice 19, idle ionice. Flake ref `.` from that cwd. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents still must not run real `just deploy`. Dual-pin `AGENTS.md` section *Extra-disk helper is justfile thin SSH plus extra-disk nix --store run .#deploy-rs-switch (operator 2026-12-09)*. |
 | **Extra-disk sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)** | Extra-disk sqlite-3.54.1 must not run serial `testrunner.tcl mdevtest` as checkPhase. Quoted SAMPLE=`2026-12-09T03:08:12Z` mpstat idle 99.39 percent for about 4.5 hours on `tclsh testrunner.tcl mdevtest ~walsetlk`. `TSTRNNR_OPTS=~walsetlk` still starts that runner. One core utilization is a de facto failure mode. Extra-disk sqlite overlay `nix/sqlite-walsetlk-check-overlay.nix` sets `doCheck = false`. Do not wait out sqlite tests. Dual-pin `AGENTS.md` section *Extra-disk sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)*. |
+| **Live root on generation ida79kq8 is bash until leftover step 0 (operator 2026-12-09)** | Live root on generation `ida79kq8` (generation 73) is bash. Fish arrives with leftover step 0's switch. The dummy `just-deploy` leak was local `sh` stripping quotes and OpenSSH joining remote argv with spaces. That class hits any remote shell. Keep justfile lines 75 through 82 argv shape. Init-incompatible on dry-activate with systemd interface 2 on both sides is a dry-run artifact. Reboot leftover after leftover step 0 is kernel 6.18.57 to 6.18.66 and systemd 260.5 to 262.2. Dual-pin `AGENTS.md` section *Live root on generation ida79kq8 is bash until leftover step 0 (operator 2026-12-09)*. |
+| **Stalwart 0.16.27 is an in-place binary swap (operator 2026-12-09)** | Stalwart 0.16.26 to 0.16.27 is an in-place binary swap (`nix/packages/stalwart-mail.nix` version 0.16.27). No store migrate this switch. Stalwart 1.x is a separate future plan. Do not delete, replace, or reimport the live Stalwart data directory. Dual-pin `AGENTS.md` section *Stalwart 0.16.27 is an in-place binary swap (operator 2026-12-09)*. |
+| **Remaining tracker is GitHub issue 48 (operator 2026-12-09)** | Remaining tracker is GitHub issue 48. Do not mint a second issue. Dual-pin `AGENTS.md` section *Remaining tracker is GitHub issue 48 (operator 2026-12-09)*. |
+| **sshguard stays default single-address (operator 2026-12-09)** | sshguard stays default single-address. The Operator changes source address. Do not set `IPV4_SUBNET` or `IPV6_SUBNET`. fail2ban stays off. Port 22 stays open. Do not name a VPN product. Dual-pin `AGENTS.md` section *sshguard stays default single-address (operator 2026-12-09)*. |
+| **deploy-rs --checksigs and wrap fail-closed test -r (operator 2026-12-09)** | deploy-rs `--skip-checks` without `--checksigs` is the current unsigned copy path. This land adds `--checksigs` on both wrap execs (`nix/deploy-app.nix` lines 192 and 194). Never wrap-authored `--no-check-sigs`. Never `require-sigs` false. Key transport is the quiet justfile remote export defaulting to `/root/keys/surmount-builder-1.sec`. Path string only. Never a Nix path literal of that file. Never `secret-key-files`. Agents never read the secret. Agents run dest-contract as nixbuilder and cannot touch `/root/keys`. Wrap fail-closed `test -r` before any copy. Dest-contract cannot touch `/root/keys`. Throwaway key in a nixbuilder temp dir. Extra-disk bind replaces only `/nix/store`. Dual-pin `AGENTS.md` section *deploy-rs --checksigs and wrap fail-closed test -r (operator 2026-12-09)*. |
+| **Secrets are host files; host-local is not secrets (operator 2026-12-09)** | Secrets are host files on surmount-1 referenced by path, never git or `/nix/store` (`modules/secrets.nix`). host-local is private config (hostname, addressing, public SSH keys, one hashed password), not secrets. This plan must not add host-local to horizon's store. Dual-pin `AGENTS.md` section *Secrets are host files; host-local is not secrets (operator 2026-12-09)*. |
+| **Leftover step 0 is current HEAD plus the trust line (operator 2026-12-09)** | The seven-SHA `ida79kq8` proof is dropped. Leftover step 0 is current HEAD plus the trust line. Remaining tracker is GitHub issue 48. Operator leftover after wrap, `--checksigs`, the restart list, and recapture: generate the key, copy the public line to horizon and commit it, agents HEAD-bundle re-sync extra-disk, Operator `git clone --no-local` extra-disk into a 0700 `/root` tree, `cp -a` host-local, quote `df -h /nix/store` (kept out of issue 48 comments) against extra-disk `nix path-info -S`, then `nixos-rebuild dry-activate --flake 'path:<absolute tree>#mail-vps'` (builds the full closure into live `/nix/store`; the switch reuses that build; that flake ref is not `path:/mnt/hdd/projects/server`), then after Stalwart backup, Proxmox console, and an open root ssh session, `nixos-rebuild switch`. `nixos-rebuild switch` has no magicRollback or autoRollback. If ssh breaks: from the console `nixos-rebuild switch --rollback`, or pick generation 73 (`ida79kq8`) in the boot menu. Later `just deploy` runs keep deploy-rs automatic rollback. After leftover step 0, later deploys are `just deploy-dry-run` then real `just deploy`, signed and with `--checksigs` on. Agents still must not run real `just deploy` unless the Operator overrides. A green dry-run is not a successful deploy. Dual-pin `AGENTS.md` section *Leftover step 0 is current HEAD plus the trust line (operator 2026-12-09)*. |
+| **Extra-disk re-sync ownership gate (operator 2026-12-09)** | Extra-disk ownership is every path under `/mnt/hdd/projects/server` except pruned `vendor/` and `host-local/`, owned by nixbuilder, so nixbuilder runs git there with no dubious-ownership warning and no `safe.directory`. The Operator never `chown`s `/mnt/hdd/projects` (sibling projects live there). Agents never `chown` or `sudo`. Prune `vendor/` and `host-local/`. Never `chown` either. Never touch either. Agents never touch `vendor/` (the whole tree, not only `vendor/nix-store`). Agents never touch `host-local/`. Do not list host-local names or mtimes. Do not paste host-local contents. Operator-decided deviation from the earlier approved plan: `vendor/` (all of it, not only `vendor/nix-store`) was left root-owned and untouched. `host-local/` was left root-owned and untouched. `target`, `target-deploy-host-tdd`, `.grok-scratch`, and `tmp-argv-rsync` were deleted first. Before any find, the Operator runs `id nixbuilder` and confirms a nixbuilder group exists. List find: `find /mnt/hdd/projects/server \( -path /mnt/hdd/projects/server/vendor -o -path /mnt/hdd/projects/server/host-local \) -prune -o ! -user nixbuilder -print`. Symlink list: `find /mnt/hdd/projects/server \( -path /mnt/hdd/projects/server/vendor -o -path /mnt/hdd/projects/server/host-local \) -prune -o -type l ! -user nixbuilder -printf '%p -> %l\n'`. Hard-link list: `find /mnt/hdd/projects/server \( -path /mnt/hdd/projects/server/vendor -o -path /mnt/hdd/projects/server/host-local \) -prune -o ! -user nixbuilder ! -type d -links +1 -printf '%n %i %p\n'`. Stop and re-plan if anything is outside this checkout's tracked, untracked, or `.git` files; any symlink target outside `/mnt/hdd/projects/server`; the hard-link list prints anything (`chown` would also re-own the same file at a sibling repo's `.git/objects` or the extra-disk store); or the name list shows `host-local/`, `keys`, `*.sec`, `*.key`, `*.pem`, age or sops key files, or anything copied from `/root`. `hosts.txt` is expected and allowed. Fix find (no follow): `find /mnt/hdd/projects/server \( -path /mnt/hdd/projects/server/vendor -o -path /mnt/hdd/projects/server/host-local \) -prune -o ! -user nixbuilder \( -type l -exec chown -h nixbuilder:nixbuilder {} + \) -o ! -user nixbuilder ! -type l -exec chown nixbuilder:nixbuilder {} + -exec chmod u+rwX {} +`. Directories need user execute: `chmod u+rwX` (capital X). Agent verification as nixbuilder: the list find exits 0 with empty stdout AND empty stderr (both quoted). Quote `stat -c '%n %U:%G %a'` for the repo dir, `.git`, `Cargo.lock`, `Cargo.toml`, and `hosts.txt`. `git -C /mnt/hdd/projects/server status` with no dubious-ownership warning and no `safe.directory`. Agents re-sync with a horizon `git bundle` of HEAD, then extra-disk fetch, then `git checkout --force --detach`. No `git clean`. Never `path:/mnt/hdd/projects/server`. Extra-disk `--store` is `/mnt/hdd/projects/server/vendor/nix-store`. Those two meanings stay distinct: never `chown` the whole `vendor/` tree; Nix still uses `vendor/nix-store` as `--store`. One extra-disk Nix client. Do not start extra-disk Nix from this dual-pin work. Dual-pin `AGENTS.md` section *Extra-disk re-sync ownership gate (operator 2026-12-09)*. |
 | **New file git add, and the builder is back (operator 2026-11-18)** | Operator 2026-11-18, always remember. `git add -- <path>` is allowed for a path git does not track yet. If several new files are required, stage each new path and nothing else. Do not `git add .`. Do not stage modifications of files that are already tracked. Do not unstage, restore, or reset. Do not commit. Do not push. Nix and this repo omit untracked files, and appending a new module to an existing file makes that file grow without bound. Prefer a new file over a bigger file. A finished provider maintenance window is not a reason to avoid the remote builder. The 2026-11-17 SHC window ended 2026-11-18 09:00 UTC. surmount-1 is the builder again. One `just check-remote` at a time. `just deploy` stays operator-owned. Do not invent a new "stay off the guest" order from that old window. Dual-pin `AGENTS.md` section *New file git add, and the builder is back (operator 2026-11-18)*. |
 | **Fmt runs before clippy** | Operator 2026-10-12: cargo fmt and nixfmt finish before clippy. `just check` is `fmt`, then `clippy`, then `test`. In `checks.*.ci`, each clippy derivation depends on `management-ui-fmt` and `nix-fmt-check`. Do not list clippy before fmt. Dual-pin `AGENTS.md`. |
 | **Always validate versions** | Re-check upstream latest when touching pins. Docs lag. [research/version-audit.md](research/version-audit.md). |
@@ -405,6 +413,170 @@ Extra-disk sqlite overlay `nix/sqlite-walsetlk-check-overlay.nix` sets
 [../AGENTS.md](../AGENTS.md) section *Extra-disk sqlite-3.54.1 must not
 run serial testrunner checkPhase (operator 2026-12-09)*.
 
+## Live root on generation ida79kq8 is bash until leftover step 0 (operator 2026-12-09)
+
+Live root on generation `ida79kq8` (generation 73) is bash. Fish arrives
+with leftover step 0's switch. The dummy `just-deploy` leak was local `sh`
+stripping quotes and OpenSSH joining remote argv with spaces. That class
+hits any remote shell. Keep justfile lines 75 through 82 argv shape.
+
+Init-incompatible on dry-activate with systemd interface 2 on both sides
+is a dry-run artifact. Reboot leftover after leftover step 0 is kernel
+6.18.57 to 6.18.66 and systemd 260.5 to 262.2. Dual-pin
+[../AGENTS.md](../AGENTS.md) section *Live root on generation ida79kq8 is
+bash until leftover step 0 (operator 2026-12-09)*.
+
+## Stalwart 0.16.27 is an in-place binary swap (operator 2026-12-09)
+
+Stalwart 0.16.26 to 0.16.27 is an in-place binary swap
+(`nix/packages/stalwart-mail.nix` version 0.16.27). No store migrate this
+switch. Stalwart 1.x is a separate future plan. Do not delete, replace, or
+reimport the live Stalwart data directory. Dual-pin
+[../AGENTS.md](../AGENTS.md) section *Stalwart 0.16.27 is an in-place
+binary swap (operator 2026-12-09)*.
+
+## Remaining tracker is GitHub issue 48 (operator 2026-12-09)
+
+Remaining tracker is GitHub issue 48. Do not mint a second issue. Dual-pin
+[../AGENTS.md](../AGENTS.md) section *Remaining tracker is GitHub issue 48
+(operator 2026-12-09)*.
+
+## sshguard stays default single-address (operator 2026-12-09)
+
+sshguard stays default single-address. The Operator changes source
+address. Do not set `IPV4_SUBNET` or `IPV6_SUBNET`. fail2ban stays off.
+Port 22 stays open. Do not name a VPN product. Dual-pin
+[../AGENTS.md](../AGENTS.md) section *sshguard stays default
+single-address (operator 2026-12-09)*.
+
+## deploy-rs --checksigs and wrap fail-closed test -r (operator 2026-12-09)
+
+deploy-rs `--skip-checks` without `--checksigs` is the current unsigned
+copy path. This land adds `--checksigs` on both wrap execs
+(`nix/deploy-app.nix` lines 192 and 194). Never wrap-authored
+`--no-check-sigs`. Never `require-sigs` false.
+
+Key transport is the quiet justfile remote export defaulting to
+`/root/keys/surmount-builder-1.sec`. Path string only. Never a Nix path
+literal of that file. Never `secret-key-files`. Agents never read the
+secret. Agents run dest-contract as nixbuilder and cannot touch
+`/root/keys`. Wrap fail-closed `test -r` before any copy.
+
+Dest-contract cannot touch `/root/keys`. Throwaway key in a nixbuilder
+temp dir. Extra-disk bind replaces only `/nix/store`. Dual-pin
+[../AGENTS.md](../AGENTS.md) section *deploy-rs --checksigs and wrap
+fail-closed test -r (operator 2026-12-09)*.
+
+## Secrets are host files; host-local is not secrets (operator 2026-12-09)
+
+Secrets are host files on surmount-1 referenced by path, never git or
+`/nix/store` (`modules/secrets.nix`). host-local is private config
+(hostname, addressing, public SSH keys, one hashed password), not secrets.
+This plan must not add host-local to horizon's store. Dual-pin
+[../AGENTS.md](../AGENTS.md) section *Secrets are host files; host-local
+is not secrets (operator 2026-12-09)*.
+
+## Leftover step 0 is current HEAD plus the trust line (operator 2026-12-09)
+
+The seven-SHA `ida79kq8` proof is dropped. Leftover step 0 is current HEAD
+plus the trust line. Remaining tracker is GitHub issue 48.
+
+Leftover step 0 is Operator work on surmount-1 after wrap, `--checksigs`,
+the restart list, and recapture. Agents do not run leftover step 0.
+
+1. The Operator generates the key.
+2. The Operator copies the public line to horizon and commits it.
+3. Agents HEAD-bundle re-sync extra-disk.
+4. The Operator runs `git clone --no-local` of extra-disk into a 0700
+   `/root` tree.
+5. The Operator runs `cp -a` of host-local into that tree.
+6. The Operator quotes `df -h /nix/store` (kept out of issue 48 comments)
+   against extra-disk `nix path-info -S`.
+7. The Operator runs `nixos-rebuild dry-activate --flake
+   'path:<absolute tree>#mail-vps'`. That dry-activate builds the full
+   closure into live `/nix/store`, so NVMe use happens there. The switch
+   reuses that build. That flake ref is the 0700 `/root` tree. It is not
+   `path:/mnt/hdd/projects/server`.
+8. After a Stalwart backup, the Proxmox console, and an open root ssh
+   session, the Operator runs `nixos-rebuild switch`.
+
+`nixos-rebuild switch` has no magicRollback or autoRollback. If ssh
+breaks, from the console run `nixos-rebuild switch --rollback`, or pick
+generation 73 (`ida79kq8`) in the boot menu. Later `just deploy` runs keep
+deploy-rs automatic rollback.
+
+After leftover step 0, later deploys are `just deploy-dry-run` then real
+`just deploy`, signed and with `--checksigs` on. Agents still must not run
+real `just deploy` unless the Operator overrides. A green dry-run is not a
+successful deploy. Dual-pin [../AGENTS.md](../AGENTS.md) section *Leftover
+step 0 is current HEAD plus the trust line (operator 2026-12-09)*.
+
+## Extra-disk re-sync ownership gate (operator 2026-12-09)
+
+Extra-disk ownership is every path under `/mnt/hdd/projects/server` except
+pruned `vendor/` and `host-local/`, owned by nixbuilder, so nixbuilder runs
+git there with no dubious-ownership warning and no `safe.directory`.
+
+Prune `vendor/` and `host-local/`. Never `chown` either. Never touch either.
+The Operator never `chown`s `/mnt/hdd/projects` (sibling projects live
+there). Agents never `chown` or `sudo`. Agents never touch `vendor/` (the
+whole tree, not only `vendor/nix-store`). Agents never touch `host-local/`.
+Do not list host-local names or mtimes. Do not paste host-local contents.
+
+Operator-decided deviation from the earlier approved plan: `vendor/` (all of
+it, not only `vendor/nix-store`) was left root-owned and untouched.
+`host-local/` was left root-owned and untouched. `target`,
+`target-deploy-host-tdd`, `.grok-scratch`, and `tmp-argv-rsync` were deleted
+first.
+
+Before any find, the Operator runs `id nixbuilder` and confirms a
+nixbuilder group exists, so `chown nixbuilder:nixbuilder` cannot fail
+halfway.
+
+List find:
+
+`find /mnt/hdd/projects/server \( -path /mnt/hdd/projects/server/vendor -o -path /mnt/hdd/projects/server/host-local \) -prune -o ! -user nixbuilder -print`
+
+Symlink list:
+
+`find /mnt/hdd/projects/server \( -path /mnt/hdd/projects/server/vendor -o -path /mnt/hdd/projects/server/host-local \) -prune -o -type l ! -user nixbuilder -printf '%p -> %l\n'`
+
+Hard-link list:
+
+`find /mnt/hdd/projects/server \( -path /mnt/hdd/projects/server/vendor -o -path /mnt/hdd/projects/server/host-local \) -prune -o ! -user nixbuilder ! -type d -links +1 -printf '%n %i %p\n'`
+
+Stop and re-plan if anything is outside this checkout's tracked, untracked,
+or `.git` files. Stop and re-plan if any symlink target points outside
+`/mnt/hdd/projects/server`. Stop and re-plan if the hard-link list prints
+anything (`chown` would also re-own the same file at a sibling repo's
+`.git/objects` or the extra-disk store). Stop and re-plan if the name list
+shows `host-local/`, `keys`, `*.sec`, `*.key`, `*.pem`, age or sops key
+files, or anything copied from `/root`. `hosts.txt` is expected and
+allowed.
+
+Fix find (no follow):
+
+`find /mnt/hdd/projects/server \( -path /mnt/hdd/projects/server/vendor -o -path /mnt/hdd/projects/server/host-local \) -prune -o ! -user nixbuilder \( -type l -exec chown -h nixbuilder:nixbuilder {} + \) -o ! -user nixbuilder ! -type l -exec chown nixbuilder:nixbuilder {} + -exec chmod u+rwX {} +`
+
+Directories need user execute: `chmod u+rwX` (capital X).
+
+Agent verification as nixbuilder: the list find exits 0 with empty stdout
+AND empty stderr (both quoted). Quote `stat -c '%n %U:%G %a'` for the repo
+dir, `.git`, `Cargo.lock`, `Cargo.toml`, and `hosts.txt`. Run
+`git -C /mnt/hdd/projects/server status` with no dubious-ownership warning
+and no `safe.directory`.
+
+Agents re-sync with a horizon `git bundle` of HEAD, then extra-disk fetch,
+then `git checkout --force --detach`. No `git clean`.
+
+Never `path:/mnt/hdd/projects/server`. Extra-disk `--store` is
+`/mnt/hdd/projects/server/vendor/nix-store`. Those two meanings stay
+distinct: never `chown` the whole `vendor/` tree; Nix still uses
+`vendor/nix-store` as `--store`. One extra-disk Nix client. Do
+not start extra-disk Nix from this dual-pin work. Dual-pin
+[../AGENTS.md](../AGENTS.md) section *Extra-disk re-sync ownership gate
+(operator 2026-12-09)*.
+
 ---
 
 ## This update pass (operator direction, this session)
@@ -459,14 +631,14 @@ signal (operator 2026-12-06)*.
 
 ---
 
-## 3. Versions (last audit 2026-07-31; FOD and toolchain rows re-checked 2026-10-17; Stalwart server and WebUI re-checked 2026-11-16; nixpkgs-rust re-checked 2026-11-16)
+## 3. Versions (last audit 2026-07-31; FOD and toolchain rows re-checked 2026-10-17; Stalwart server and WebUI re-checked 2026-11-16; nixpkgs-rust re-checked 2026-11-16; Stalwart server living pin 0.16.27 2026-12-09)
 
 Source of truth for FODs: `nix/packages/*.nix`. Audit:
 [research/version-audit.md](research/version-audit.md).
 
 | Pin | Tree (as of audit) | Notes |
 |-----|--------------------|-------|
-| Stalwart server | **0.16.26** release binary FOD | Restored 2026-11-22. The live store at `/var/lib/stalwart-mail` was created before 1.0. Stalwart 1.1.0 exits with `The data store was created by a Stalwart version prior to 1.0 and cannot be opened by this version.` Do not bump this pin to 1.x, and do not rewrite that store, until the operator accepts a migration. The 0.16.26 tarball hashes are the 2026-10-17 pin in `nix/packages/stalwart-mail.nix`. Not nixpkgs stalwart |
+| Stalwart server | **0.16.27** release binary FOD | Living pin 2026-12-09. This leftover step 0 switch is 0.16.26 to 0.16.27, an in-place binary swap in `nix/packages/stalwart-mail.nix`. No store migrate this switch. The live store at `/var/lib/stalwart-mail` was created before 1.0. Stalwart 1.1.0 exits with `The data store was created by a Stalwart version prior to 1.0 and cannot be opened by this version.` Stalwart 1.x is a separate future plan. Do not bump this pin to 1.x, and do not delete, replace, or reimport that store, until the operator accepts a migration. The 0.16.27 tarball hashes are the living pin in `nix/packages/stalwart-mail.nix`. Not nixpkgs stalwart |
 | stalwart-cli | **1.0.14** | Latest tag on 2026-11-03 (`v1.0.14`, published 2026-10-25T18:15:42Z). Still no Maildir import (that is Vandelay) |
 | vandelay | **1.0.14** | Latest tag on 2026-11-03 (`v1.0.14`, published 2026-11-01T16:43:01Z). Official Maildir++ / JMAP import |
 | Stalwart WebUI | **2.0.6** | GitHub releases/latest, checked on surmount-1 on 2026-11-16, is `v2.0.6` (published 2026-11-13T11:38:18Z, not a prerelease). Asset name is still `webui.zip`. The SRI hash is in `nix/packages/stalwart-webui.nix`, from `nix store prefetch-file` on the /mnt/hdd store. |
@@ -483,7 +655,7 @@ Source of truth for FODs: `nix/packages/*.nix`. Audit:
 | SurmountSystems/pqconnect | Fork / packaging mirror | Path input after human commit |
 | Binary FOD RocksDB | Embedded in Stalwart release binary | System `pkgs.rocksdb` is **design goal** on source build |
 
-The live Stalwart store on surmount-1 is pre-1.0, so the server pin stays **0.16.26** until the operator accepts a store migration. Do not treat a newer GitHub release as a reason to point this unit at 1.x. nixpkgs lag is not a reason to stay old on engines we own, except this store.
+The live Stalwart store on surmount-1 is pre-1.0, so the server pin stays **0.16.27** (in-place binary swap from 0.16.26). Do not treat a newer GitHub release as a reason to point this unit at 1.x. Stalwart 1.x is a separate future plan. Do not delete, replace, or reimport the live Stalwart data directory. nixpkgs lag is not a reason to stay old on engines we own, except this store.
 
 ---
 
@@ -518,8 +690,10 @@ The live Stalwart store on surmount-1 is pre-1.0, so the server pin stays **0.16
 directory on surmount-1 stays. Do not delete it, replace it, reimport
 over it, migrate into it, or point the service at a new empty store.
 Stopping the unit is allowed. `cargo update` in this repo does not
-upgrade the Stalwart tarball and does not open that directory. Dual-pin
-`AGENTS.md`.
+upgrade the Stalwart tarball and does not open that directory. The
+living pin is 0.16.27. This leftover step 0 switch is 0.16.26 to
+0.16.27, an in-place binary swap. No store migrate this switch.
+Stalwart 1.x is a separate future plan. Dual-pin `AGENTS.md`.
 
 Depth: [DATASTORES.md](DATASTORES.md),
 [research/stalwart-0.16.15-stores-evidence.md](research/stalwart-0.16.15-stores-evidence.md).

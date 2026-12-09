@@ -81,6 +81,23 @@ let
     if [ "''${SURMOUNT_DEPLOY_RS_DRY_ACTIVATE:-}" = 1 ] && [ "$is_copy" -eq 1 ] && [ "$to_ssh" -eq 1 ]; then
       exit 0
     fi
+    if [ "$is_copy" -eq 1 ] && [ "$to_ssh" -eq 1 ]; then
+      if ! test -r "''${SURMOUNT_BUILDER_SECRET_KEY_FILE:-}"; then
+        echo "SURMOUNT_BUILDER_SECRET_KEY_FILE is unset or unreadable" >&2
+        exit 1
+      fi
+      for a in "$@"; do
+        case "$a" in
+          /nix/store/*)
+            ${pkgs.nix}/bin/nix store sign \
+              --extra-experimental-features 'nix-command flakes' \
+              "''${store_args[@]}" \
+              --key-file "$SURMOUNT_BUILDER_SECRET_KEY_FILE" \
+              -r "$a" || exit 1
+            ;;
+        esac
+      done
+    fi
     exec ${pkgs.nix}/bin/nix \
       --extra-experimental-features 'nix-command flakes' \
       "''${store_args[@]}" \
@@ -152,8 +169,12 @@ let
       fi
       exec "$@"
     fi
-    if [ -x ${liveSsh} ]; then
-      exec ${liveSsh} "$@"
+    if [ -z "''${SURMOUNT_FROZEN_SSH:-}" ]; then
+      echo "Could not find executable 'ssh'" >&2
+      exit 127
+    fi
+    if [ -x "$SURMOUNT_FROZEN_SSH" ]; then
+      exec "$SURMOUNT_FROZEN_SSH" "$@"
     fi
     echo "Could not find executable 'ssh'" >&2
     exit 127
@@ -189,9 +210,28 @@ extra-system-features = gccarch-x86-64-v3"
     done
     if [ "$dry_activate" -eq 1 ]; then
       export SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1
-      exec ${deployBin}/bin/deploy --skip-checks '${nodeArg}' --dry-activate
+      exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' --dry-activate
     fi
-    exec ${deployBin}/bin/deploy --skip-checks '${nodeArg}' "$@"
+    if ! test -r "''${SURMOUNT_BUILDER_SECRET_KEY_FILE:-}"; then
+      echo "SURMOUNT_BUILDER_SECRET_KEY_FILE is unset or unreadable" >&2
+      exit 1
+    fi
+    extra='${extraDiskStore}'
+    extra_nix='${extraDiskNixStore}'
+    stat='${pkgs.coreutils}/bin/stat'
+    if [ -z "''${SURMOUNT_FROZEN_SSH:-}" ]; then
+      if [ -x ${liveSsh} ]; then
+        SURMOUNT_FROZEN_SSH=$(${pkgs.coreutils}/bin/readlink -f ${liveSsh})
+      fi
+      if [ -n "$SURMOUNT_FROZEN_SSH" ] && [ "$("$stat" -c '%d:%i' /nix/store)" != "$("$stat" -c '%d:%i' "$extra_nix")" ]; then
+        ${pkgs.nix}/bin/nix \
+          --extra-experimental-features 'nix-command flakes' \
+          --store "$extra" \
+          copy "$SURMOUNT_FROZEN_SSH" || exit 1
+      fi
+      export SURMOUNT_FROZEN_SSH
+    fi
+    exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' "$@"
   '';
   # writeShellScript is a derivation. Flake apps require program to be
   # the executable store path. This script's output is that file.

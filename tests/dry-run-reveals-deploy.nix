@@ -601,11 +601,84 @@ let
     else
       "extra-disk-deploy-rs-no-nvme-copy-ok";
 
+  # Extra-disk real wrap unique remaining Could not find executable
+  # 'ssh' on the non-dry path; stubbed nix copy --to ssh:// as the only
+  # dry-run success; wrap still execs /run/current-system/sw/bin/ssh for
+  # non-dry confirm; wrap execs without --checksigs. Bounded hasInfix on
+  # dest-contract lines and deploy-app.nix command lines. Do not
+  # character-walk flake.nix.
+  checkExtraDiskFrozenSshChecksigs =
+    let
+      destLines = splitLines (
+        builtins.readFile ../crates/surmount-deploy-host/tests/extra_disk_non_dry_wrap_must_exec_frozen_ssh_and_checksigs.rs
+      );
+      appLines = splitLines (builtins.readFile ../nix/deploy-app.nix);
+      uniqueRemaining = "Could not find executable 'ssh'";
+      uniqueNoCheckSigs = "--no-check-sigs";
+      suffix = uniqueRemaining + "; also wrap execs without --checksigs";
+      anyHas = needle: lines: builtins.any (line: hasInfix needle line) lines;
+      startsComment =
+        line:
+        let
+          trimLeft =
+            s:
+            if s == "" then
+              s
+            else if builtins.substring 0 1 s == " " then
+              trimLeft (builtins.substring 1 (builtins.stringLength s - 1) s)
+            else
+              s;
+          t = trimLeft line;
+        in
+        t != "" && builtins.substring 0 1 t == "#";
+      appCommandLines = builtins.filter (line: !startsComment line) appLines;
+      deployExecLines = builtins.filter (
+        line: hasInfix "exec ${deployBin}/bin/deploy" line
+      ) appCommandLines;
+    in
+    if !anyHas uniqueRemaining destLines then
+      throw ("dest-contract must quote unique remaining Could not find executable ssh: " + suffix)
+    else if !anyHas "--checksigs" destLines then
+      throw ("dest-contract must require wrap --checksigs: " + suffix)
+    else if !anyHas "SURMOUNT_FROZEN_SSH" destLines then
+      throw ("dest-contract must require frozen ssh exec: " + suffix)
+    else if anyHas "exec ${liveSsh}" appCommandLines then
+      throw (
+        "wrap still execs /run/current-system/sw/bin/ssh for non-dry confirm: " + suffix
+      )
+    else if deployExecLines == [ ] then
+      throw ("deploy-app.nix must exec deploy-rs: " + suffix)
+    else if builtins.any (line: !hasInfix "--checksigs" line) deployExecLines then
+      throw ("wrap execs without --checksigs: " + suffix)
+    else if anyHas uniqueNoCheckSigs appCommandLines then
+      throw ("never wrap-authored --no-check-sigs: " + suffix)
+    else if !anyHas "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" appCommandLines then
+      throw (
+        "stubbed nix copy --to ssh:// must not be the only success; skip stays gated on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE: "
+        + suffix
+      )
+    else if !anyHas "readlink -f" appCommandLines then
+      throw ("wrap must readlink -f live ssh before extra-disk --store bind: " + suffix)
+    else if anyHas "pkgs.openssh" appCommandLines then
+      throw ("do not put pkgs.openssh on wrap command text: " + suffix)
+    else if anyHas "nsenter" appCommandLines then
+      throw ("do not nsenter pid 1: " + suffix)
+    else if anyHas "require-sigs" appCommandLines then
+      throw ("do not set require-sigs false: " + suffix)
+    else if anyHas "secret-key-files" appCommandLines then
+      throw ("never secret-key-files: " + suffix)
+    else if anyHas "path:/mnt/hdd/projects/server" appCommandLines then
+      throw ("forbidden extra-disk checkout flake ref: " + suffix)
+    else if !hasInfix uniqueRemaining uniqueRemaining then
+      throw "dest-contract unique remaining Could not find executable ssh missing"
+    else
+      "extra-disk-frozen-ssh-checksigs-ok";
+
   # Operator just deploy EXIT=2 unique remaining: unexpected argument
   # 'just-deploy'. Dummy bash $0 after bash -lc SCRIPT reached deploy-rs
-  # argv because fish -c concatenates the remote string. Bounded hasInfix
-  # on dest-contract lines and justfile command lines. Do not
-  # character-walk flake.nix.
+  # argv because local sh strips quotes and ssh joins argv with spaces.
+  # Bounded hasInfix on dest-contract lines and justfile command lines.
+  # Do not character-walk flake.nix.
   checkJustDeployDummyArgv =
     let
       destLines = splitLines (
@@ -672,6 +745,7 @@ let
       extraDiskSshIdentityStatus =
         (import ./extra-disk-deploy-rs-already-root-skips-ssh.nix).ok;
       dummyArgvStatus = checkJustDeployDummyArgv;
+      frozenSshChecksigsStatus = checkExtraDiskFrozenSshChecksigs;
       parts = [
         recipeStatus
         innerNixStatus
@@ -680,6 +754,7 @@ let
         extraDiskNvmeStatus
         extraDiskSshIdentityStatus
         dummyArgvStatus
+        frozenSshChecksigsStatus
         (mustThrow "bad-deploy-program-set" (checkDeployProgram badProgramSet))
         (mustThrow "bad-deploy-program-home" (checkDeployProgram badProgramHome))
         (mustThrow "bad-deploy-program-opts" (checkDeployProgram badProgramOpts))
@@ -707,6 +782,7 @@ let
       && extraDiskNvmeStatus == "extra-disk-deploy-rs-no-nvme-copy-ok"
       && extraDiskSshIdentityStatus == "extra-disk-deploy-rs-already-root-skips-ssh"
       && dummyArgvStatus == "just-deploy-argv-ok"
+      && frozenSshChecksigsStatus == "extra-disk-frozen-ssh-checksigs-ok"
     then
       builtins.concatStringsSep " " parts
     else

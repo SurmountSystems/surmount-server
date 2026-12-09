@@ -1,6 +1,7 @@
 //! Extra-disk helper and extra-disk branch of
-//! `nix/deploy-dry-run-horizon.nix` must pass `--target` and `--host-local`
-//! after `--dry-run` when they exec `run .#surmount-deploy-host`.
+//! `nix/deploy-dry-run-horizon.nix` exec `run .#deploy-rs-switch` with
+//! `-- --dry-run` on the dry-run path. Nested `run .#deploy-dry-run` stays
+//! forbidden. Laptop `nix run .#deploy` stays the old miss.
 //!
 //! Unique remaining this dest-contract would have caught (quoted extra-disk
 //! helper `nix --store extra-disk run .#surmount-deploy-host -- --dry-run`
@@ -13,12 +14,16 @@
 //! deploy-host: target required: pass --target HOST or set SURMOUNT_DEPLOY_TARGET (never a committed real box default)
 //! ```
 //!
-//! Extra-disk facts: `--target root@surmount-1` and
-//! `--host-local /root/surmount-server/host-local`. The Rust crate still
-//! refuses a committed real-box default. Do not set `require-sigs` false.
-//! Do not wrap `pkgs.openssh`. Do not nest extra-disk `--store`. Do not use
-//! flake ref `path:/mnt/hdd/projects/server`. Do not exec nested
-//! `run .#deploy-dry-run`.
+//! Current recipe law extra-disk inner is `run .#deploy-rs-switch`, not
+//! `run .#surmount-deploy-host`. Wrap nodeArg is `.#mail-vps`. Extra-disk
+//! exec of deploy-rs-switch must not require `--target` or `--host-local`
+//! (those flags belong to `just deploy-host` / the crate CLI). Horizon
+//! rsync still uses extra-disk facts `--target root@surmount-1` and
+//! `--host-local /root/surmount-server/host-local` as Nix lets. The Rust
+//! crate still refuses a committed real-box default. Do not set
+//! `require-sigs` false. Do not wrap `pkgs.openssh`. Do not nest extra-disk
+//! `--store`. Do not use flake ref `path:/mnt/hdd/projects/server`. Do not
+//! exec nested `run .#deploy-dry-run`.
 //!
 //! File-level `include_str` of the in-tree extra-disk driver and crate
 //! CLI. Extra-disk helper lives at
@@ -38,7 +43,8 @@ const EXTRA_DISK_BRANCH_IF: &str = "if [ -d \"$store/nix/store\" ]; then";
 const EXTRA_DISK_TARGET: &str = "root@surmount-1";
 const EXTRA_DISK_HOST_LOCAL: &str = "/root/surmount-server/host-local";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
-const RUN_DEPLOY_HOST: &str = "run .#surmount-deploy-host";
+const RUN_SWITCH: &str = "run .#deploy-rs-switch";
+const NESTED_DEPLOY_DRY_RUN: &str = "run .#deploy-dry-run";
 
 fn driver_text() -> &'static str {
     include_str!("../../../nix/deploy-dry-run-horizon.nix")
@@ -67,45 +73,37 @@ fn non_comment_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-fn run_deploy_host_lines(text: &str) -> Vec<&str> {
+fn run_switch_lines(text: &str) -> Vec<&str> {
     non_comment_lines(text)
         .into_iter()
         .filter(|line| {
             let t = line.trim();
-            t.contains(RUN_DEPLOY_HOST) && !t.contains("FAIL_CLOSED") && !t.starts_with("echo ")
+            t.contains(RUN_SWITCH) && !t.contains("FAIL_CLOSED") && !t.starts_with("echo ")
         })
         .collect()
 }
 
-fn argv_after_dry_run(line: &str) -> &str {
-    let run_at = line.find(RUN_DEPLOY_HOST).unwrap_or_else(|| {
-        panic!("missing {RUN_DEPLOY_HOST}; unique remaining {UNIQUE_REMAINING}: {line}")
-    });
-    let after_run = &line[run_at..];
-    let dry_at = after_run.find("--dry-run").unwrap_or_else(|| {
-        panic!("{RUN_DEPLOY_HOST} must pass --dry-run; unique remaining {UNIQUE_REMAINING}: {line}")
-    });
-    &after_run[dry_at..]
-}
-
-fn after_dry_run_has_target_and_host_local(after_dry: &str) -> bool {
-    after_dry.contains("--target") && after_dry.contains("--host-local")
-}
-
-fn assert_run_lines_pass_target_and_host_local(lines: &[&str], source: &str) {
+fn assert_run_switch_not_nested(lines: &[&str], source: &str) {
     assert!(
         !lines.is_empty(),
-        "{source} must exec {RUN_DEPLOY_HOST} -- --dry-run with --target and --host-local; unique remaining {UNIQUE_REMAINING}"
+        "{source} must exec {RUN_SWITCH} with -- --dry-run; unique remaining {UNIQUE_REMAINING}"
     );
     for line in lines {
         assert!(
-            !line.contains("run .#deploy-dry-run"),
-            "{source} must not exec nested .#deploy-dry-run ({UNIQUE_REMAINING}): {line}"
+            line.contains(RUN_SWITCH),
+            "{source} extra-disk inner must {RUN_SWITCH} ({UNIQUE_REMAINING}): {line}"
         );
-        let after_dry = argv_after_dry_run(line);
         assert!(
-            after_dry_run_has_target_and_host_local(after_dry),
-            "{source} argv after --dry-run must include --target and --host-local (unique remaining {UNIQUE_REMAINING}): {line}"
+            !line.contains(NESTED_DEPLOY_DRY_RUN),
+            "{source} must not exec nested {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING}): {line}"
+        );
+        assert!(
+            line.contains("--dry-run"),
+            "{source} dry-run path must interpolate -- --dry-run after {RUN_SWITCH} ({UNIQUE_REMAINING}): {line}"
+        );
+        assert!(
+            !line.contains("--target") && !line.contains("--host-local"),
+            "{source} {RUN_SWITCH} must not take --target/--host-local (those flags are just deploy-host); unique remaining {UNIQUE_REMAINING}: {line}"
         );
     }
 }
@@ -155,20 +153,9 @@ fn extra_disk_surmount_deploy_host_dry_run_passes_target_and_host_local() {
         "horizon extra-disk facts: --target {EXTRA_DISK_TARGET} --host-local {EXTRA_DISK_HOST_LOCAL}: {driver}"
     );
 
-    let branch_runs = run_deploy_host_lines(branch);
-    assert_run_lines_pass_target_and_host_local(&branch_runs, "extra-disk branch");
+    let branch_runs = run_switch_lines(branch);
+    assert_run_switch_not_nested(&branch_runs, "extra-disk branch");
     for line in &branch_runs {
-        let after_dry = argv_after_dry_run(line);
-        assert!(
-            after_dry.contains("--target ${target}")
-                || after_dry.contains(&format!("--target {EXTRA_DISK_TARGET}")),
-            "extra-disk branch must pass extra-disk --target (unique remaining {UNIQUE_REMAINING}): {line}"
-        );
-        assert!(
-            after_dry.contains("--host-local ${hostLocal}")
-                || after_dry.contains(&format!("--host-local {EXTRA_DISK_HOST_LOCAL}")),
-            "extra-disk branch must pass extra-disk --host-local (unique remaining {UNIQUE_REMAINING}): {line}"
-        );
         assert!(
             !line.contains("--store")
                 || !line.contains("/mnt/hdd/projects/server/vendor/nix-store"),
@@ -180,8 +167,8 @@ fn extra_disk_surmount_deploy_host_dry_run_passes_target_and_host_local() {
         .split("rsync -a --delete")
         .nth(1)
         .expect("horizon rsync+ssh path missing");
-    let ssh_runs = run_deploy_host_lines(after_rsync);
-    assert_run_lines_pass_target_and_host_local(&ssh_runs, "laptop ssh extra-disk path");
+    let ssh_runs = run_switch_lines(after_rsync);
+    assert_run_switch_not_nested(&ssh_runs, "laptop ssh extra-disk path");
 
     assert!(
         !driver.contains("require-sigs"),
@@ -213,19 +200,8 @@ fn extra_disk_surmount_deploy_host_dry_run_passes_target_and_host_local() {
                     && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
                 "forbidden extra-disk checkout flake ref in helper: {helper}"
             );
-            let helper_runs = run_deploy_host_lines(&helper);
-            assert_run_lines_pass_target_and_host_local(&helper_runs, "extra-disk helper");
-            for line in &helper_runs {
-                let after_dry = argv_after_dry_run(line);
-                assert!(
-                    after_dry.contains(&format!("--target {EXTRA_DISK_TARGET}")),
-                    "extra-disk helper must pass --target {EXTRA_DISK_TARGET} (unique remaining {UNIQUE_REMAINING}): {line}"
-                );
-                assert!(
-                    after_dry.contains(&format!("--host-local {EXTRA_DISK_HOST_LOCAL}")),
-                    "extra-disk helper must pass --host-local {EXTRA_DISK_HOST_LOCAL} (unique remaining {UNIQUE_REMAINING}): {line}"
-                );
-            }
+            let helper_runs = run_switch_lines(&helper);
+            assert_run_switch_not_nested(&helper_runs, "extra-disk helper");
         }
         None => {}
     }

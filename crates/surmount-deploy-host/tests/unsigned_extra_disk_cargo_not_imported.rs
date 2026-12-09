@@ -72,8 +72,8 @@ fn laptop_deploy_dry_run_must_not_import_unsigned_extra_disk_cargo() {
         "forbidden extra-disk checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
     );
     assert!(
-        driver.contains("run .#surmount-deploy-host") || driver.contains("run .#deploy-dry-run"),
-        "extra-disk --store must still run a real dry-run that builds the closure and does not switch: {driver}"
+        driver.contains("run .#deploy-rs-switch"),
+        "unsigned-cargo dest-contract extra-disk inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),

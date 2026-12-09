@@ -102,8 +102,8 @@ fn horizon_dry_run_ssh_uses_occupancy_identity_file() {
     let body = write_text_indented_body(src);
     let branch = rsync_ssh_branch(body);
     assert!(
-        branch.contains("run .#surmount-deploy-host"),
-        "rsync/ssh branch must still extra-disk --store run .#surmount-deploy-host; unique remaining {UNIQUE_REMAINING}"
+        branch.contains("run .#deploy-rs-switch"),
+        "rsync/ssh branch must still extra-disk --store run .#deploy-rs-switch; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         branch.contains("--dry-run"),

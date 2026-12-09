@@ -15,16 +15,18 @@
 //!
 //! Cause: extra-disk `nix --store extra-disk run .#deploy-dry-run` builds the
 //! horizon writeTextFile driver, then that driver execs a second
-//! `nix --store extra-disk run .#surmount-deploy-host`. Nested extra-disk
+//! `nix --store extra-disk run .#deploy-rs-switch`. Nested extra-disk
 //! `--store` chowns extra-disk store and fails Invalid argument even as root.
-//! Splora 3081120 EXIT=0 used one extra-disk `--store` client running
-//! `.#surmount-deploy-host`, not a nested second `--store`.
+//! Current recipe law extra-disk inner is one extra-disk `--store` client
+//! running `.#deploy-rs-switch`, with `-- --dry-run` on the dry-run path, not
+//! a nested second `--store` and not nested `.#deploy-dry-run`. Laptop
+//! `nix run .#deploy` stays the old miss.
 //!
 //! Extra-disk branch dest: exec parent nix `/proc/$PPID/exe` when it is a nix
-//! ELF to `run .#surmount-deploy-host -- --dry-run` WITHOUT a second
+//! ELF to `run .#deploy-rs-switch -- --dry-run` WITHOUT a second
 //! `--store extra-disk` if that parent already has extra-disk store. Laptop
 //! `nix run .#deploy-dry-run` stays the writeTextFile: rsync source-only then
-//! ssh extra-disk `--store` run .#surmount-deploy-host. Do not exec extra-disk
+//! ssh extra-disk `--store` run .#deploy-rs-switch. Do not exec extra-disk
 //! nix-2.36.0 as a host ELF. Do not exec extra-disk ld-linux. Do not glob
 //! extra-disk glibc. Do not set `require-sigs` false. Do not wrap
 //! `pkgs.openssh`. Do not use flake ref `path:/mnt/hdd/projects/server`.
@@ -40,6 +42,8 @@ const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 const LD_LINUX: &str = "ld-linux-x86-64.so.2";
 const GLIBC_GLOB: &str = "*-glibc-2.44*/lib";
 const COREUTILS_ID: &str = "${pkgs.coreutils}/bin/id";
+const RUN_SWITCH: &str = "run .#deploy-rs-switch";
+const NESTED_DEPLOY_DRY_RUN: &str = "run .#deploy-dry-run";
 
 fn driver_text() -> &'static str {
     include_str!("../../../nix/deploy-dry-run-horizon.nix")
@@ -98,16 +102,16 @@ fn horizon_deploy_dry_run_must_not_nest_extra_disk_store() {
     let branch_execs = exec_lines(branch);
     assert!(
         !branch_execs.is_empty(),
-        "extra-disk branch must still exec parent nix `run .#surmount-deploy-host -- --dry-run` without a second extra-disk --store; unique remaining {UNIQUE_REMAINING}"
+        "extra-disk branch must still exec parent nix `{RUN_SWITCH} -- --dry-run` without a second extra-disk --store; unique remaining {UNIQUE_REMAINING}"
     );
     for line in &branch_execs {
         assert!(
-            line.contains("run .#surmount-deploy-host"),
-            "extra-disk branch exec must run .#surmount-deploy-host, not nested .#deploy-dry-run ({UNIQUE_REMAINING}): {line}"
+            line.contains(RUN_SWITCH),
+            "extra-disk branch exec must {RUN_SWITCH}, not nested {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING}): {line}"
         );
         assert!(
-            !line.contains("run .#deploy-dry-run"),
-            "extra-disk branch must not exec nested .#deploy-dry-run ({UNIQUE_REMAINING}): {line}"
+            !line.contains(NESTED_DEPLOY_DRY_RUN),
+            "extra-disk branch must not exec nested {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING}): {line}"
         );
         assert!(
             !line.contains(LD_LINUX),
@@ -142,8 +146,12 @@ fn horizon_deploy_dry_run_must_not_nest_extra_disk_store() {
         .expect("horizon rsync+ssh path missing");
     assert!(
         after_rsync.contains(&format!("--store {EXTRA_DISK_STORE}"))
-            && after_rsync.contains("run .#surmount-deploy-host"),
-        "laptop nix run .#deploy-dry-run stays rsync then ssh extra-disk --store run .#surmount-deploy-host: {after_rsync}"
+            && after_rsync.contains(RUN_SWITCH),
+        "laptop nix run .#deploy-dry-run stays rsync then ssh extra-disk --store {RUN_SWITCH}: {after_rsync}"
+    );
+    assert!(
+        !after_rsync.contains(NESTED_DEPLOY_DRY_RUN),
+        "laptop rsync/ssh path must not nest {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING}): {after_rsync}"
     );
 
     assert!(
