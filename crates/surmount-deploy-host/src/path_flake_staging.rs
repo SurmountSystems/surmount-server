@@ -1,10 +1,10 @@
 //! `path:` flakes copy the directory into the Nix store, including
-//! gitignored `vendor/`. Extra-disk `vendor/nix-store` must not be
+//! gitignored `vendor/`. Vendor `vendor/nix-store` must not be
 //! ingested into `/nix/store`.
 //!
 //! A `git+file:` ref would honor `.gitignore` `/vendor/` and would also
 //! drop gitignored `host-local/`. Staging keeps host-local and strips
-//! vendor. The staging directory is not the extra-disk checkout and not
+//! vendor. The staging directory is not the vendor checkout and not
 //! `/root/surmount-server` (that tree still has a leftover vendor store).
 
 use std::path::{Path, PathBuf};
@@ -13,37 +13,37 @@ use crate::local_on_target::MAIL_HOST_BUILD_CHECKOUT;
 use crate::paths::shell_quote;
 
 /// Vendor-free tree the mail-host `path:` flake reads after the guard.
-/// Not extra-disk. Not `/root/surmount-server`. Extra-disk same-host
-/// dry-run uses [`extra_disk_path_flake_dest`] instead: `/root` is not
+/// Not vendor. Not `/root/surmount-server`. Vendor same-host
+/// dry-run uses [`vendor_path_flake_dest`] instead: `/root` is not
 /// writable in that sandbox.
 pub const PATH_FLAKE_STAGING_DIR: &str = "/root/surmount-path-flake";
 
-/// Vendor-free extra-disk dest. Inside `.grok-scratch` so rsync must
+/// Vendor-free vendor dest. Inside `.grok-scratch` so rsync must
 /// exclude that directory or dest-in-source recurses.
-pub const EXTRA_DISK_PATH_FLAKE_DEST: &str = "/mnt/hdd/projects/server/.grok-scratch/path-flake";
+pub const VENDOR_PATH_FLAKE_DEST: &str = "/mnt/hdd/projects/server/.grok-scratch/path-flake";
 
 const DIR_VAR: &str = "surmount_path_flake_dir";
 
-/// Extra-disk same-host dest. Not [`PATH_FLAKE_STAGING_DIR`].
-pub fn extra_disk_path_flake_dest() -> PathBuf {
-    PathBuf::from(EXTRA_DISK_PATH_FLAKE_DEST)
+/// Vendor same-host dest. Not [`PATH_FLAKE_STAGING_DIR`].
+pub fn vendor_path_flake_dest() -> PathBuf {
+    PathBuf::from(VENDOR_PATH_FLAKE_DEST)
 }
 
-/// Inner `path:` ref after the extra-disk guard. Not the extra-disk
+/// Inner `path:` ref after the vendor guard. Not the vendor
 /// checkout (WIDTH_EVAL) and not `/root/surmount-path-flake`.
-pub fn extra_disk_path_flake_ref() -> String {
-    format!("path:{EXTRA_DISK_PATH_FLAKE_DEST}#mail-vps")
+pub fn vendor_path_flake_ref() -> String {
+    format!("path:{VENDOR_PATH_FLAKE_DEST}#mail-vps")
 }
 
-/// Extra-disk same-host rsync must not pass `--chown`. Archive `-a`
+/// Vendor same-host rsync must not pass `--chown`. Archive `-a`
 /// still needs `--no-owner --no-group` in the guard.
-pub fn extra_disk_rsync_chown_args() -> Vec<String> {
+pub fn vendor_rsync_chown_args() -> Vec<String> {
     Vec::new()
 }
 
-/// Extra-disk same-host rsync excludes. `.grok-scratch` holds dest and
-/// leftover mode-0600 files. `vendor/` is extra-disk `vendor/nix-store`.
-pub fn extra_disk_rsync_exclude_args() -> Vec<String> {
+/// Vendor same-host rsync excludes. `.grok-scratch` holds dest and
+/// leftover mode-0600 files. `vendor/` is vendor `vendor/nix-store`.
+pub fn vendor_rsync_exclude_args() -> Vec<String> {
     vec![
         "--exclude".into(),
         ".git/".into(),
@@ -96,25 +96,25 @@ pub fn extra_disk_rsync_exclude_args() -> Vec<String> {
     ]
 }
 
-/// Readable vendor-free tree inner nix fetches after the extra-disk guard.
-pub fn extra_disk_source_tree_for_inner_nix() -> PathBuf {
-    extra_disk_path_flake_dest()
+/// Readable vendor-free tree inner nix fetches after the vendor guard.
+pub fn vendor_source_tree_for_inner_nix() -> PathBuf {
+    vendor_path_flake_dest()
 }
 
-fn is_extra_disk_checkout(dir: &str) -> bool {
+fn is_vendor_checkout(dir: &str) -> bool {
     dir.trim().trim_end_matches('/') == MAIL_HOST_BUILD_CHECKOUT
 }
 
 fn staging_dir_for(dir: &str) -> &'static str {
-    if is_extra_disk_checkout(dir) {
-        EXTRA_DISK_PATH_FLAKE_DEST
+    if is_vendor_checkout(dir) {
+        VENDOR_PATH_FLAKE_DEST
     } else {
         PATH_FLAKE_STAGING_DIR
     }
 }
 
-fn rsync_archive_flags(extra_disk: bool) -> &'static str {
-    if extra_disk {
+fn rsync_archive_flags(vendor: bool) -> &'static str {
+    if vendor {
         "-a --no-owner --no-group"
     } else {
         "-a"
@@ -151,13 +151,13 @@ pub fn nix_flake_ref_using_dir_var(attr: &str) -> String {
 }
 
 /// Bash that copies `dir` to the path-flake dest without `vendor/` when
-/// that directory contains `vendor/nix-store`. Extra-disk checkout dest
-/// is [`EXTRA_DISK_PATH_FLAKE_DEST`]. Host-local stays.
+/// that directory contains `vendor/nix-store`. Vendor checkout dest
+/// is [`VENDOR_PATH_FLAKE_DEST`]. Host-local stays.
 pub fn vendor_guard_bash(dir: &str) -> String {
     let dir_q = shell_quote(dir);
-    let extra_disk = is_extra_disk_checkout(dir);
+    let vendor = is_vendor_checkout(dir);
     let staging_q = shell_quote(staging_dir_for(dir));
-    let archive = rsync_archive_flags(extra_disk);
+    let archive = rsync_archive_flags(vendor);
     let excludes = rsync_exclude_cli();
     format!(
         r#"{DIR_VAR}={dir_q}
@@ -212,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn guard_rsyncs_to_staging_and_does_not_rm_extra_disk_vendor() {
+    fn guard_rsyncs_to_staging_and_does_not_rm_vendor() {
         let bash = vendor_guard_bash("/mnt/hdd/projects/server");
         assert!(
             bash.contains("surmount_path_flake_dir=/mnt/hdd/projects/server"),
@@ -232,11 +232,11 @@ mod tests {
         );
         assert!(
             bash.contains("rm -rf -- /mnt/hdd/projects/server/.grok-scratch/path-flake/vendor"),
-            "strip leftover vendor only under extra-disk staging: {bash}"
+            "strip leftover vendor only under vendor staging: {bash}"
         );
         assert!(
             !bash.contains("/root/surmount-path-flake"),
-            "extra-disk same-host must not rsync into /root/surmount-path-flake: {bash}"
+            "vendor same-host must not rsync into /root/surmount-path-flake: {bash}"
         );
         assert!(
             bash.contains("--exclude .grok-scratch"),
@@ -244,15 +244,15 @@ mod tests {
         );
         assert!(
             bash.contains("--no-owner") && bash.contains("--no-group"),
-            "extra-disk rsync must not preserve owner/group: {bash}"
+            "vendor rsync must not preserve owner/group: {bash}"
         );
         assert!(
             !bash.contains("--chown"),
-            "extra-disk rsync must not pass --chown: {bash}"
+            "vendor rsync must not pass --chown: {bash}"
         );
         assert!(
             !bash.contains("rm -rf -- /mnt/hdd/projects/server/vendor"),
-            "must not delete extra-disk vendor: {bash}"
+            "must not delete vendor: {bash}"
         );
         assert!(
             !bash.contains("rm -rf -- /root/surmount-server/vendor"),
@@ -260,10 +260,10 @@ mod tests {
         );
         assert_eq!(PATH_FLAKE_STAGING_DIR, "/root/surmount-path-flake");
         assert_eq!(
-            extra_disk_path_flake_dest().as_os_str(),
-            EXTRA_DISK_PATH_FLAKE_DEST
+            vendor_path_flake_dest().as_os_str(),
+            VENDOR_PATH_FLAKE_DEST
         );
-        assert!(extra_disk_rsync_chown_args().is_empty());
+        assert!(vendor_rsync_chown_args().is_empty());
     }
 
     #[test]

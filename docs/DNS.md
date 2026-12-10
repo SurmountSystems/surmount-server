@@ -109,7 +109,7 @@ once published. Stalwart selectors `stalwart` and `stalwart-rsa` stay.
 
 ## Mail records on every domain we send or receive through
 
-Operator direction **2026-08-20**. Standing law. Dual-pin:
+Operator direction **2026-08-20**. Standing law. See also:
 [../AGENTS.md](../AGENTS.md), [SECURITY.md](SECURITY.md),
 [COMPACTION-PIN.md](COMPACTION-PIN.md).
 
@@ -210,7 +210,7 @@ digest type is 1, even if it is the only DS, and even if a DNSKEY
 exists. Unmatched DS (no DNSKEY) stays FAIL. Unsigned with no DS stays
 INFO.
 
-Dual-pin: [OPS.md](OPS.md), [../RESIDUAL.md](../RESIDUAL.md),
+See also: [OPS.md](OPS.md), [../RESIDUAL.md](../RESIDUAL.md),
 [../AGENTS.md](../AGENTS.md).
 
 ---
@@ -727,7 +727,7 @@ when `surmount.managementUi.mtaStsMode` is `testing` or `enforce` (env
 the policy over **HTTPS** on that host. Enable **testing** only after
 `mta-sts` is on the production Let's Encrypt leaf (laptop DNS-01; host ACME
 off). Primary public MX is this host (2026-08-20). Stay **testing**.
-Do **not** `enforce` until the operator asks. Dual-pin: [EDGE_AND_TLS.md](EDGE_AND_TLS.md),
+Do **not** `enforce` until the operator asks. See also: [EDGE_AND_TLS.md](EDGE_AND_TLS.md),
 [OPS.md](OPS.md).
 
 **Certificate hostnames (not a storage area network):** intended
@@ -796,7 +796,7 @@ quantum risk, without lying about what classical DKIM can do:
 | Post-quantum | **Neither** RSA-4096 nor Ed25519 is post-quantum | Larger RSA does **not** buy meaningful quantum resistance (Shor). Do not claim PQ from RSA-4096 |
 | Residual | When IETF and major receivers support PQ (or hybrid) mail auth, Surmount tracks it | Separate from **D1** TLS hybrid KEX (`prefer-post-quantum`) and **D2** PQConnect |
 
-Living dual-pin: [SECURITY.md](SECURITY.md), [OPS.md](OPS.md),
+Living reference: [SECURITY.md](SECURITY.md), [OPS.md](OPS.md),
 [RESIDUAL.md](../RESIDUAL.md) B6, [operator-direction.md](operator-direction.md)
 (2026-08-11).
 

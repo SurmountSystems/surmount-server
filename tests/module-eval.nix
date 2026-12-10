@@ -2306,7 +2306,7 @@ let
     assert builtins.any (r: lib.hasInfix "/root/.config/btop/btop.conf" r) rules;
     "t37-btop-local-config-ok";
 
-  # Host btop disk usage follows fstab (NixOS fileSystems). Extra disks
+  # Host btop disk usage follows fstab (NixOS fileSystems). Additional disks
   # persist in private host-local, not in this public eval.
   t37b-btop-use-fstab-true =
     let

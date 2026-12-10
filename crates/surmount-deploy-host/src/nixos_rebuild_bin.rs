@@ -33,7 +33,7 @@ pub fn build_line_in_store(flake_q: &str, store_uri: Option<&str>) -> String {
         Some(uri) if !uri.is_empty() => {
             format!(
                 "{} ",
-                crate::nix_store_flags::extra_disk_store_nix_options(uri)
+                crate::nix_store_flags::vendor_store_nix_options(uri)
             )
         }
         _ => String::new(),
@@ -83,17 +83,17 @@ mod tests {
             )
         );
         assert!(build.starts_with("nice -n 19 nix build "));
-        let extra_disk_store = "local:///mnt/hdd/projects/server/vendor/nix-store";
-        let with_store = build_line_in_store("path:/tmp/repo#mail-vps", Some(extra_disk_store));
-        let extra_disk_opts =
-            crate::nix_store_flags::extra_disk_store_nix_options(extra_disk_store);
-        assert!(with_store.contains(&extra_disk_opts), "{with_store}");
+        let vendor_store = "local:///mnt/hdd/projects/server/vendor/nix-store";
+        let with_store = build_line_in_store("path:/tmp/repo#mail-vps", Some(vendor_store));
+        let vendor_opts =
+            crate::nix_store_flags::vendor_store_nix_options(vendor_store);
+        assert!(with_store.contains(&vendor_opts), "{with_store}");
         let opts_at = with_store
-            .find(&extra_disk_opts)
-            .expect("extra_disk_store_nix_options in with_store");
+            .find(&vendor_opts)
+            .expect("vendor_store_nix_options in with_store");
         assert!(
-            with_store[opts_at + extra_disk_opts.len()..].starts_with(" build "),
-            "build subcommand must follow extra-disk store options: {with_store}"
+            with_store[opts_at + vendor_opts.len()..].starts_with(" build "),
+            "build subcommand must follow vendor store options: {with_store}"
         );
         assert!(with_store.contains("--keep-going"), "{with_store}");
         assert!(with_store.contains("--no-link"), "{with_store}");

@@ -1,12 +1,12 @@
-//! Extra-disk / horizon `nix run .#deploy-dry-run` wrap must exec pinned
+//! Vendor / horizon `nix run .#deploy-dry-run` wrap must exec pinned
 //! Nix 2.36.0 that can load `libnixutil.so.2.36.0`.
 //!
-//! Unique remaining this dest-contract would have caught (quoted extra-disk
+//! Unique remaining this dest-contract would have caught (quoted vendor
 //! `nix run .#deploy-dry-run`, store `/mnt/hdd/projects/server/vendor/nix-store`,
 //! CWD `/mnt/hdd/projects/server`, flake `.`):
 //!
 //! 1. EXIT=127 START=`2026-12-08T05:10:29Z` END=`05:10:36Z`
-//!    interpolating extra-disk nix-2.36.0 ELF without its lib dir:
+//!    interpolating vendor nix-2.36.0 ELF without its lib dir:
 //!    `error while loading shared libraries: libnixutil.so.2.36.0`
 //! 2. EXIT=126 START=`2026-12-08T05:13:35Z` END=`05:13:42Z`
 //!    `exec: nix: cannot execute: Is a directory` (checkout `nix/`)
@@ -21,7 +21,7 @@ const UNIQUE_REMAINING_EXIT2: &str =
     "deploy-dry-run: /run/current-system/sw/bin/nix missing or not executable";
 const LIBNIXUTIL: &str = "libnixutil.so.2.36.0";
 const CURRENT_SYSTEM_NIX: &str = "/run/current-system/sw/bin/nix";
-const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 const CHECKOUT_NIX_DIR_EXEC: &str = "exec: nix: cannot execute: Is a directory";
 
@@ -86,7 +86,7 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_236_lib_not_exec_checkout_nix_dir
         if bare_nix {
             assert!(
                 path_wraps_pinned_nix_bin_before_exec(driver),
-                "bare `exec nix` without wrapping extra-disk nix-2.36.0/bin first on PATH resolves to checkout nix/ ({CHECKOUT_NIX_DIR_EXEC}): {line}"
+                "bare `exec nix` without wrapping vendor nix-2.36.0/bin first on PATH resolves to checkout nix/ ({CHECKOUT_NIX_DIR_EXEC}): {line}"
             );
         }
         assert!(
@@ -96,7 +96,7 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_236_lib_not_exec_checkout_nix_dir
     }
     assert!(
         path_wraps_pinned_nix_bin_before_exec(driver),
-        "wrap PATH must put extra-disk nix-2.36.0/bin first so `nix` is the ELF, not checkout nix/ ({CHECKOUT_NIX_DIR_EXEC}): {driver}"
+        "wrap PATH must put vendor nix-2.36.0/bin first so `nix` is the ELF, not checkout nix/ ({CHECKOUT_NIX_DIR_EXEC}): {driver}"
     );
     assert!(
         !driver.contains("PATH=\".:") && !driver.contains("PATH=.:"),
@@ -113,14 +113,14 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_236_lib_not_exec_checkout_nix_dir
         "wrap PATH is pinned Nix 2.36, not live 26.05 {CURRENT_SYSTEM_NIX}: {driver}"
     );
 
-    // EXIT=127: extra-disk nix-2.36.0 must load libnixutil.so.2.36.0.
+    // EXIT=127: vendor nix-2.36.0 must load libnixutil.so.2.36.0.
     assert!(
         driver.contains(LIBNIXUTIL),
-        "driver must name {LIBNIXUTIL} so extra-disk nix-2.36.0 can load it (EXIT=127): {driver}"
+        "driver must name {LIBNIXUTIL} so vendor nix-2.36.0 can load it (EXIT=127): {driver}"
     );
     assert!(
         lib_dir_on_dynamic_loader(driver),
-        "interpolating or execing extra-disk nix-2.36.0 without its lib dir is EXIT=127; wrap must put that lib dir on LD_LIBRARY_PATH: {driver}"
+        "interpolating or execing vendor nix-2.36.0 without its lib dir is EXIT=127; wrap must put that lib dir on LD_LIBRARY_PATH: {driver}"
     );
     assert!(
         !interpolates_store_nix_elf_without_lib(driver),
@@ -129,8 +129,8 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_236_lib_not_exec_checkout_nix_dir
 
     // Adjacent unsigned-cargo dest-contract must stay green.
     assert!(
-        driver.contains(&format!("--store {EXTRA_DISK_STORE}")),
-        "horizon driver must pass extra-disk --store on surmount-1: {driver}"
+        driver.contains(&format!("--store {VENDOR_STORE}")),
+        "horizon driver must pass vendor --store on surmount-1: {driver}"
     );
     assert!(
         !driver.contains("require-sigs"),
@@ -143,13 +143,13 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_236_lib_not_exec_checkout_nix_dir
     assert!(
         !driver.contains("packages.surmount-deploy-host")
             && !driver.contains("surmount-just-recipe-apps"),
-        "horizon driver must not realize the crane farm (unsigned extra-disk cargo): {driver}"
+        "horizon driver must not realize the crane farm (unsigned vendor cargo): {driver}"
     );
     let forbidden_checkout_ref = format!("{FORBIDDEN_PATH_FLAKE}\"");
     assert!(
         !driver.contains(&forbidden_checkout_ref)
             && !driver.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-        "forbidden extra-disk checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
+        "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
     );
     if let Some(bin_path) = make_bin_path_slice(driver) {
         assert!(
@@ -167,11 +167,11 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_236_lib_not_exec_checkout_nix_dir
     );
     assert!(
         driver.contains("run .#deploy-rs-switch"),
-        "pinned-nix-lib dest-contract extra-disk inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
+        "pinned-nix-lib dest-contract vendor inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),
-        "extra-disk dry-run stays 32 jobs: {driver}"
+        "vendor dry-run stays 32 jobs: {driver}"
     );
     assert!(
         driver.contains("program = \"${program}\""),

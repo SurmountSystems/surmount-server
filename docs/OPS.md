@@ -236,7 +236,7 @@ just free-stalwart-public-443 -- --live --restart
 | Hermetic | crate `surmount-stalwart-ops` tests in `checks.*.ci` |
 
 Upstream recovery admin: [Recovery mode](https://stalw.art/docs/configuration/recovery-mode/)
-(accessed: 2026-08-11). Dual-pin: [SECRETS.md](SECRETS.md).
+(accessed: 2026-08-11). See also: [SECRETS.md](SECRETS.md).
 
 **Hygiene (preferred):** after a permanent API key works, strip the recovery pin:
 
@@ -346,7 +346,7 @@ just bootstrap-stalwart-token -- --password-file ~/.config/surmount/admin-pass -
 
 Upstream create docs: [Creating objects](https://stalw.art/docs/management/cli/create/)
 and [Account](https://stalw.art/docs/ref/object/account/) (accessed: 2026-08-11).
-Dual-pin: [SECRETS.md](SECRETS.md) bootstrap honesty.
+See also: [SECRETS.md](SECRETS.md) bootstrap honesty.
 
 ### Add Stalwart admin token (Domain A -> B)
 
@@ -820,9 +820,9 @@ milliseconds (`update_ms = 1000`). Canonical file is
 `/etc/xdg/btop/btop.conf`. Activation also links
 `/root/.config/btop/btop.conf` (and the same path under any defined
 normal user's home) so `just btop` loads it without extra flags.
-Disk usage follows fstab (`use_fstab = true`). Persist extra disks with
+Disk usage follows fstab (`use_fstab = true`). Persist additional disks with
 NixOS `fileSystems` (that is how NixOS writes `/etc/fstab`), not by
-listing every mount. The extra disk is LABEL=hdd at `/mnt/hdd` via
+listing every mount. The additional disk is LABEL=hdd at `/mnt/hdd` via
 private host-local `fileSystems` (`/dev/disk/by-label/hdd`, ext4,
 `nofail`). Public sample eval does not import that overlay.
 `disks_filter` stays empty. Targeted eval: `just test-btop-eval`.
@@ -1239,7 +1239,7 @@ reboot. Do not open another ticket to re-argue the Stopped badge.
 
 Do not invent unlocked tracks while implementing this (no MX flip, no
 DMARC `p=reject`, no live Vaultwarden / ban, no Q-AUTH-1 redesign, no
-reboot unless asked). Law dual-pin: [AGENTS.md](../AGENTS.md) section
+reboot unless asked). Law reference: [AGENTS.md](../AGENTS.md) section
 **Mention is in scope; remote builder and niceness**.
 
 ### Production networking assumption (operator 2026-08-02 + P1)
@@ -1658,7 +1658,7 @@ surmount.managementUi = {
       Prefer running secrets-prompt on the laptop (no-echo paste). When one
       `namecheap.env` is installed to Domain B for ACME, set **`ClientIp` to
       the VPS**. Whitelist **both** laptop and VPS when practical so zone
-      tools from the laptop still work. Full dual-pin:
+      tools from the laptop still work. Full reference:
       [SECRETS.md](SECRETS.md) *Laptop intake vs Namecheap ClientIp*.
 
       `SettleSeconds` is optional block-after-set for propagation (product
@@ -2348,7 +2348,7 @@ curl -s https://www.example.test/ | grep -F 'Grok OSS'
 
 **Interim only** if Nostr material is not ready the same day: temporary
 network restriction on services :443 or non-public console bind for
-**hours-not-weeks**. That is ops bridge, not product end state. Dual-pin
+**hours-not-weeks**. That is ops bridge, not product end state. See also:
 residual if used. Product end state remains B4 Nostr on the public edge.
 
 Closing B4 in residual requires **live proof** above, not docs alone.

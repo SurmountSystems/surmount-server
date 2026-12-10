@@ -15,7 +15,7 @@
 //! PATH ssh wrap is not product.
 //!
 //! Do not set `require-sigs` false. Do not wrap `pkgs.openssh`. Do not
-//! nest extra-disk `--store`. Do not use flake ref
+//! nest vendor `--store`. Do not use flake ref
 //! `path:/mnt/hdd/projects/server`.
 
 const UNIQUE_REMAINING: &str = concat!(
@@ -103,7 +103,7 @@ fn horizon_dry_run_ssh_uses_occupancy_identity_file() {
     let branch = rsync_ssh_branch(body);
     assert!(
         branch.contains("run .#deploy-rs-switch"),
-        "rsync/ssh branch must still extra-disk --store run .#deploy-rs-switch; unique remaining {UNIQUE_REMAINING}"
+        "rsync/ssh branch must still vendor --store run .#deploy-rs-switch; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         branch.contains("--dry-run"),

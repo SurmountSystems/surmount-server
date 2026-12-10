@@ -1,5 +1,5 @@
 # Contract: every just recipe is one nix run line, or a dependency list,
-# except deploy and deploy-dry-run, which are thin SSH to extra-disk
+# except deploy and deploy-dry-run, which are thin SSH to vendor
 # --store run .#deploy-rs-switch. A laptop nix run of those two names
 # fails this file.
 { lib }:
@@ -193,14 +193,14 @@ let
               || !(lib.hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" cmd)
               || !(lib.hasInfix "run .#deploy-rs-switch" cmd)
               || lib.hasInfix ".grok-scratch" cmd
-              || lib.hasInfix "extra-disk-deploy-dry-run-systemd.sh" cmd
-              || lib.hasInfix "script/extra-disk-deploy.sh" cmd
+              || lib.hasInfix "vendor-deploy-dry-run-systemd.sh" cmd
+              || lib.hasInfix "script/vendor-deploy.sh" cmd
             then
-              "recipe ${h.name} must be thin SSH to extra-disk --store run .#deploy-rs-switch, not grok-scratch and not a laptop Nix client: ${cmd}"
+              "recipe ${h.name} must be thin SSH to vendor --store run .#deploy-rs-switch, not grok-scratch and not a laptop Nix client: ${cmd}"
             else if lib.hasInfix "nix run .#" cmd then
               "recipe ${h.name} must not be a laptop nix run: ${cmd}"
             else if h.name == "deploy-dry-run" && !(lib.hasInfix "--dry-run" cmd) then
-              "recipe deploy-dry-run extra-disk inner must pass --dry-run: ${cmd}"
+              "recipe deploy-dry-run vendor inner must pass --dry-run: ${cmd}"
             else
               null;
           bodyProblem =
@@ -317,8 +317,8 @@ let
         [ ]
     )
     ++ (
-      if builtins.pathExists ../script/extra-disk-deploy.sh then
-        [ "naive script/extra-disk-deploy.sh must not be the product helper" ]
+      if builtins.pathExists ../script/vendor-deploy.sh then
+        [ "naive script/vendor-deploy.sh must not be the product helper" ]
       else
         [ ]
     );

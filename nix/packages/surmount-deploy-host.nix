@@ -15,7 +15,7 @@
   craneLib,
   pkg-config,
   git,
-  # Inner nix 2.36.0 pin (nix/packages/deploy-host-nix.nix). Extra-disk
+  # Inner nix 2.36.0 pin (nix/packages/deploy-host-nix.nix). Vendor
   # `--store` wrap PATH copies this derivation. Not Determinate 3.24.2.
   deployHostNix,
 }:
@@ -30,7 +30,7 @@ let
       (craneLib'.filterCargoSources path type)
       || (builtins.match ".*authorized_keys$" path != null)
       || (builtins.match ".*\\.(nix|toml|txt|md)$" path != null)
-      # dest-contract unsigned_extra_disk_cargo_not_imported include_str of
+      # dest-contract unsigned_vendor_cargo_not_imported include_str of
       # repo justfile. filterCargoSources drops files with no suffix.
       || (type == "regular" && builtins.baseNameOf path == "justfile");
   };
@@ -43,7 +43,7 @@ let
     nativeBuildInputs = [
       pkg-config
       (pkgs.callPackage ./surmount-deploy-host-crane-ssh.nix { })
-      # Extra-disk `--store` crane cargo-test PATH. Inner nix flake lock
+      # Vendor `--store` crane cargo-test PATH. Inner nix flake lock
       # execs git. Crate builder only. Not wrap makeBinPath.
       git
     ];
@@ -78,20 +78,20 @@ pkgs.symlinkJoin {
   # Those closures include git-minimal built with release-26.11 rustc
   # 1.99.1. ssh and ss stay on the operator or target PATH.
   # rsync, curl, jq, gnutar, and bash do not take that rustc.
-  # Extra-disk `--store` local-exec needs pkgs.bash: `/run/current-system`
+  # Vendor `--store` local-exec needs pkgs.bash: `/run/current-system`
   # points at the live NVMe store, which that chroot hides.
-  # Extra-disk `--store` wrap bash needs pkgs.coreutils for mkdir,
+  # Vendor `--store` wrap bash needs pkgs.coreutils for mkdir,
   # pkgs.gnused for gccarch sed on /etc/nix/nix.conf, pkgs.gnugrep
   # for the bind-mount error check, pkgs.util-linux for mount, and
   # pkgs.systemd for gccarch systemctl restart nix-daemon.
   # coreutils does not provide sed or grep. gnused does not provide
-  # mount. util-linux does not provide systemctl. Extra-disk `--store`
+  # mount. util-linux does not provide systemctl. Vendor `--store`
   # hides live NVMe util-linux and systemd.
   # just vendor requires nix, jq, and tar on PATH. The mail host
   # current-system does not install jq.
-  # Extra-disk `--store` remounts /nix/store, so ${pin.storeDir}/bin is
+  # Vendor `--store` remounts /nix/store, so ${pin.storeDir}/bin is
   # not a derivation input and cannot exec nix. deployHostNix is
-  # nix/packages/deploy-host-nix.nix (2.36.0 pin). Extra-disk copies
+  # nix/packages/deploy-host-nix.nix (2.36.0 pin). Vendor copies
   # that derivation. $out/bin/deploy-host is this wrap, so
   # update-flakes and audit-remote can exec deploy-host. Same wrap as
   # deploy-dry-run (just-recipe-apps linkFarm).

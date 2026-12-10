@@ -456,8 +456,8 @@ let
         && hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" line
         && hasInfix "run .#deploy-rs-switch" line
         && !(hasInfix ".grok-scratch" line)
-        && !(hasInfix "extra-disk-deploy-dry-run-systemd.sh" line)
-        && !(hasInfix "script/extra-disk-deploy.sh" line)
+        && !(hasInfix "vendor-deploy-dry-run-systemd.sh" line)
+        && !(hasInfix "script/vendor-deploy.sh" line)
       ) commands;
       hasDry = builtins.any (line: hasInfix "--dry-run" line) commands;
     in
@@ -466,15 +466,15 @@ let
     else if hasLaptopRun then
       throw "deploy-dry-run recipe must not be a laptop nix run of .#deploy-dry-run"
     else if !hasSshHelper then
-      throw "deploy-dry-run recipe must be thin SSH to extra-disk --store run .#deploy-rs-switch"
+      throw "deploy-dry-run recipe must be thin SSH to vendor --store run .#deploy-rs-switch"
     else if !hasDry then
-      throw "deploy-dry-run extra-disk inner must pass --dry-run"
+      throw "deploy-dry-run vendor inner must pass --dry-run"
     else if hasInfix "nix-instantiate" firstCommand then
       throw "deploy-dry-run recipe starts with nix-instantiate"
     else if bodyHasInstantiate then
       throw "deploy-dry-run recipe calls nix-instantiate"
-    else if builtins.pathExists ../script/extra-disk-deploy.sh then
-      throw "naive script/extra-disk-deploy.sh must not be the product helper"
+    else if builtins.pathExists ../script/vendor-deploy.sh then
+      throw "naive script/vendor-deploy.sh must not be the product helper"
     else
       "recipe-skips-instantiate";
 
@@ -482,12 +482,12 @@ let
   # fetched rustc 1.85.0 / glibc 2.40-66 / python3-minimal onto laptop
   # /nix/store from the binary cache, copied bootstrap .drv paths over
   # ssh-ng to nixbuilder@surmount-1, then unique remaining unsigned
-  # extra-disk cargo-1.100.1 4w7i8bjh / auditable-cargo builder failed.
-  # Extra-disk `--store` run .#deploy-rs-switch -- --dry-run is the path.
-  # A green extra-disk surmount-deploy-host --dry-run is not this check.
+  # vendor cargo-1.100.1 4w7i8bjh / auditable-cargo builder failed.
+  # Vendor `--store` run .#deploy-rs-switch -- --dry-run is the path.
+  # A green vendor surmount-deploy-host --dry-run is not this check.
   # Bounded hasInfix on justfile recipe lines, deploy-dry-run-horizon.nix
   # lines, and deploy-app.nix lines. Do not character-walk flake.nix.
-  # flake apps.deploy-rs-switch / extraDiskDryRun live in
+  # flake apps.deploy-rs-switch / vendorDryRun live in
   # tests/deploy-rs-rollback.nix (line match).
   checkHorizonDeployRsLaptopCopy =
     let
@@ -505,28 +505,28 @@ let
         + suffix
       )
     else if !anyHas "run .#deploy-rs-switch" justLines then
-      throw ("justfile extra-disk inner must run .#deploy-rs-switch: " + suffix)
+      throw ("justfile vendor inner must run .#deploy-rs-switch: " + suffix)
     else if !anyHas "--store /mnt/hdd/projects/server/vendor/nix-store" justLines then
-      throw ("justfile extra-disk inner must pass extra-disk --store: " + suffix)
+      throw ("justfile vendor inner must pass vendor --store: " + suffix)
     else if anyHas "deploy-rs.packages" driverLines then
       throw (
-        "horizon extra-disk SSH driver interpolates deploy-rs.packages (laptop binary-cache rustc 1.85 / glibc 2.40 / python3-minimal): "
+        "horizon vendor SSH driver interpolates deploy-rs.packages (laptop binary-cache rustc 1.85 / glibc 2.40 / python3-minimal): "
         + suffix
       )
     else if anyHas "python3-minimal" driverLines || anyHas "python3.14" driverLines then
-      throw ("horizon extra-disk SSH driver must not realize python3-minimal / python3.14: " + suffix)
+      throw ("horizon vendor SSH driver must not realize python3-minimal / python3.14: " + suffix)
     else if anyHas "cache.nixos.org" driverLines then
-      throw ("horizon extra-disk SSH driver must not fetch the binary cache onto laptop /nix/store: " + suffix)
+      throw ("horizon vendor SSH driver must not fetch the binary cache onto laptop /nix/store: " + suffix)
     else if anyHas "ssh-ng://" driverLines then
-      throw ("horizon extra-disk SSH driver must not copy bootstrap paths over ssh-ng to nixbuilder@surmount-1: " + suffix)
+      throw ("horizon vendor SSH driver must not copy bootstrap paths over ssh-ng to nixbuilder@surmount-1: " + suffix)
     else if anyHas "require-sigs" driverLines then
       throw ("do not set require-sigs false: " + suffix)
     else if !anyHas "run .#deploy-rs-switch" driverLines then
-      throw ("horizon extra-disk inner must run .#deploy-rs-switch -- --dry-run: " + suffix)
+      throw ("horizon vendor inner must run .#deploy-rs-switch -- --dry-run: " + suffix)
     else if !anyHas "--store /mnt/hdd/projects/server/vendor/nix-store" driverLines then
-      throw ("horizon extra-disk inner must pass extra-disk --store: " + suffix)
+      throw ("horizon vendor inner must pass vendor --store: " + suffix)
     else if !anyHas "--dry-run" driverLines then
-      throw ("horizon extra-disk dry-run inner must pass --dry-run: " + suffix)
+      throw ("horizon vendor dry-run inner must pass --dry-run: " + suffix)
     else if !anyHas "--dry-activate" appLines then
       throw (
         "deploy-app.nix must map approved --dry-run to deploy-rs --dry-activate (clap has no --dry-run): "
@@ -537,15 +537,15 @@ let
     else
       "horizon-deploy-rs-laptop-copy-ok";
 
-  # Extra-disk `run .#deploy-rs-switch -- --dry-run` unique remaining
+  # Vendor `run .#deploy-rs-switch -- --dry-run` unique remaining
   # START=2026-12-09T04:24:14Z END=2026-12-09T04:51:43Z EXIT=1:
   # Could not find executable 'ssh'; failed SSH to surmount-1; Copy
   # exited with status 1. Bounded hasInfix on dest-contract lines and
   # deploy-app.nix lines. Do not character-walk flake.nix.
-  checkExtraDiskDeployRsMissingSsh =
+  checkVendorDeployRsMissingSsh =
     let
       destLines = splitLines (
-        builtins.readFile ../crates/surmount-deploy-host/tests/extra_disk_wrap_dropped_ssh_must_not_copy_onto_nvme.rs
+        builtins.readFile ../crates/surmount-deploy-host/tests/vendor_wrap_dropped_ssh_must_not_copy_onto_nvme.rs
       );
       appLines = splitLines (builtins.readFile ../nix/deploy-app.nix);
       uniqueRemaining = "Could not find executable 'ssh'";
@@ -579,7 +579,7 @@ let
       throw ("dest-contract unique remaining strings missing: " + suffix)
     else if !anyHas "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" appCommandLines then
       throw (
-        "deploy-app.nix must gate extra-disk dry-activate skip of copy --to ssh:// onto NVMe: "
+        "deploy-app.nix must gate vendor dry-activate skip of copy --to ssh:// onto NVMe: "
         + suffix
       )
     else if !anyHas "ssh://" appCommandLines || !anyHas "ssh-ng://" appCommandLines then
@@ -595,22 +595,22 @@ let
     else if anyHas "require-sigs" appCommandLines then
       throw ("do not set require-sigs false: " + suffix)
     else if anyHas "path:/mnt/hdd/projects/server" appCommandLines then
-      throw ("forbidden extra-disk checkout flake ref: " + suffix)
+      throw ("forbidden vendor checkout flake ref: " + suffix)
     else if !hasInfix uniqueRemaining uniqueRemaining then
       throw "dest-contract unique remaining Could not find executable ssh missing"
     else
-      "extra-disk-deploy-rs-no-nvme-copy-ok";
+      "vendor-deploy-rs-no-nvme-copy-ok";
 
-  # Extra-disk real wrap unique remaining Could not find executable
+  # Vendor real wrap unique remaining Could not find executable
   # 'ssh' on the non-dry path; stubbed nix copy --to ssh:// as the only
   # dry-run success; wrap still execs /run/current-system/sw/bin/ssh for
   # non-dry confirm; wrap execs without --checksigs. Bounded hasInfix on
   # dest-contract lines and deploy-app.nix command lines. Do not
   # character-walk flake.nix.
-  checkExtraDiskFrozenSshChecksigs =
+  checkVendorFrozenSshChecksigs =
     let
       destLines = splitLines (
-        builtins.readFile ../crates/surmount-deploy-host/tests/extra_disk_non_dry_wrap_must_exec_frozen_ssh_and_checksigs.rs
+        builtins.readFile ../crates/surmount-deploy-host/tests/vendor_non_dry_wrap_must_exec_frozen_ssh_and_checksigs.rs
       );
       appLines = splitLines (builtins.readFile ../nix/deploy-app.nix);
       uniqueRemaining = "Could not find executable 'ssh'";
@@ -658,7 +658,7 @@ let
         + suffix
       )
     else if !anyHas "readlink -f" appCommandLines then
-      throw ("wrap must readlink -f live ssh before extra-disk --store bind: " + suffix)
+      throw ("wrap must readlink -f live ssh before vendor --store bind: " + suffix)
     else if anyHas "pkgs.openssh" appCommandLines then
       throw ("do not put pkgs.openssh on wrap command text: " + suffix)
     else if anyHas "nsenter" appCommandLines then
@@ -668,11 +668,11 @@ let
     else if anyHas "secret-key-files" appCommandLines then
       throw ("never secret-key-files: " + suffix)
     else if anyHas "path:/mnt/hdd/projects/server" appCommandLines then
-      throw ("forbidden extra-disk checkout flake ref: " + suffix)
+      throw ("forbidden vendor checkout flake ref: " + suffix)
     else if !hasInfix uniqueRemaining uniqueRemaining then
       throw "dest-contract unique remaining Could not find executable ssh missing"
     else
-      "extra-disk-frozen-ssh-checksigs-ok";
+      "vendor-frozen-ssh-checksigs-ok";
 
   # Operator just deploy EXIT=2 unique remaining: unexpected argument
   # 'just-deploy'. Dummy bash $0 after bash -lc SCRIPT reached deploy-rs
@@ -726,7 +726,7 @@ let
     else if anyHas "require-sigs" justCommandLines then
       throw ("do not set require-sigs false: " + uniqueRemaining)
     else if anyHas "path:/mnt/hdd/projects/server" justCommandLines then
-      throw ("forbidden extra-disk checkout flake ref: " + uniqueRemaining)
+      throw ("forbidden vendor checkout flake ref: " + uniqueRemaining)
     else if !hasInfix uniqueRemaining uniqueRemaining then
       throw "dest-contract unique remaining unexpected argument just-deploy missing"
     else
@@ -740,19 +740,19 @@ let
       recipeStatus = checkJustDryRunRecipe;
       innerNixStatus = (import ./mail-host-inner-nix.nix).ok;
       laptopCopyStatus = checkHorizonDeployRsLaptopCopy;
-      extraDiskSshStatus = (import ./extra-disk-deploy-rs-must-find-ssh.nix).ok;
-      extraDiskNvmeStatus = checkExtraDiskDeployRsMissingSsh;
-      extraDiskSshIdentityStatus =
-        (import ./extra-disk-deploy-rs-already-root-skips-ssh.nix).ok;
+      vendorSshStatus = (import ./vendor-deploy-rs-must-find-ssh.nix).ok;
+      vendorNvmeStatus = checkVendorDeployRsMissingSsh;
+      vendorSshIdentityStatus =
+        (import ./vendor-deploy-rs-already-root-skips-ssh.nix).ok;
       dummyArgvStatus = checkJustDeployDummyArgv;
-      frozenSshChecksigsStatus = checkExtraDiskFrozenSshChecksigs;
+      frozenSshChecksigsStatus = checkVendorFrozenSshChecksigs;
       parts = [
         recipeStatus
         innerNixStatus
         laptopCopyStatus
-        extraDiskSshStatus
-        extraDiskNvmeStatus
-        extraDiskSshIdentityStatus
+        vendorSshStatus
+        vendorNvmeStatus
+        vendorSshIdentityStatus
         dummyArgvStatus
         frozenSshChecksigsStatus
         (mustThrow "bad-deploy-program-set" (checkDeployProgram badProgramSet))
@@ -778,11 +778,11 @@ let
       recipeStatus == "recipe-skips-instantiate"
       && innerNixStatus == "inner-nix-236-not-determinate"
       && laptopCopyStatus == "horizon-deploy-rs-laptop-copy-ok"
-      && extraDiskSshStatus == "extra-disk-deploy-rs-finds-ssh"
-      && extraDiskNvmeStatus == "extra-disk-deploy-rs-no-nvme-copy-ok"
-      && extraDiskSshIdentityStatus == "extra-disk-deploy-rs-already-root-skips-ssh"
+      && vendorSshStatus == "vendor-deploy-rs-finds-ssh"
+      && vendorNvmeStatus == "vendor-deploy-rs-no-nvme-copy-ok"
+      && vendorSshIdentityStatus == "vendor-deploy-rs-already-root-skips-ssh"
       && dummyArgvStatus == "just-deploy-argv-ok"
-      && frozenSshChecksigsStatus == "extra-disk-frozen-ssh-checksigs-ok"
+      && frozenSshChecksigsStatus == "vendor-frozen-ssh-checksigs-ok"
     then
       builtins.concatStringsSep " " parts
     else

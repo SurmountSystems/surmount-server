@@ -1,6 +1,6 @@
-//! Extra-disk `--store` flags for inner nix.
+//! Vendor `--store` flags for inner nix.
 //!
-//! A chroot extra-disk store has no nix.conf that skips setgroups. Inner
+//! A chroot vendor store has no nix.conf that skips setgroups. Inner
 //! `nix config` and sibling `nix --store` rewrites must enable nix-command
 //! and flakes on the argv, and must pass
 //! `--option require-drop-supplementary-groups false`. Host `/etc/nix/nix.conf`
@@ -8,16 +8,16 @@
 
 use crate::paths::shell_quote;
 
-/// Feature set extra-disk `--store` must enable when the store has no nix.conf.
+/// Feature set vendor `--store` must enable when the store has no nix.conf.
 pub const NIX_COMMAND_FLAKES: &str = "nix-command flakes";
 
-/// Extra-disk CA bundle. Host `/etc/ssl/certs/ca-certificates.crt` is a
-/// symlink into NVMe nss-cacert. Extra-disk `--store` overlays `/nix/store`,
-/// so that host path dangles. This path is on extra-disk checkout, not NVMe.
-pub const EXTRA_DISK_SSL_CERT_FILE: &str = "/mnt/hdd/projects/server/.grok-scratch/ca-bundle.crt";
+/// Vendor CA bundle. Host `/etc/ssl/certs/ca-certificates.crt` is a
+/// symlink into NVMe nss-cacert. Vendor `--store` overlays `/nix/store`,
+/// so that host path dangles. This path is on vendor checkout, not NVMe.
+pub const VENDOR_SSL_CERT_FILE: &str = "/mnt/hdd/projects/server/.grok-scratch/ca-bundle.crt";
 
-/// Argv inserted before the nix subcommand for extra-disk `--store`.
-pub fn extra_disk_store_nix_argv(store_uri: &str) -> Vec<String> {
+/// Argv inserted before the nix subcommand for vendor `--store`.
+pub fn vendor_store_nix_argv(store_uri: &str) -> Vec<String> {
     vec![
         "--store".to_string(),
         store_uri.to_string(),
@@ -31,18 +31,18 @@ pub fn extra_disk_store_nix_argv(store_uri: &str) -> Vec<String> {
         "false".to_string(),
         "--option".to_string(),
         "ssl-cert-file".to_string(),
-        EXTRA_DISK_SSL_CERT_FILE.to_string(),
+        VENDOR_SSL_CERT_FILE.to_string(),
     ]
 }
 
 /// Shell options after `nix` and before the subcommand. No trailing space.
 /// Empty `build-users-group` is quoted `''` so the shell keeps the token.
-pub fn extra_disk_store_nix_options(store_uri: &str) -> String {
+pub fn vendor_store_nix_options(store_uri: &str) -> String {
     format!(
         "--store {} --option build-users-group '' --extra-experimental-features '{}' --option require-drop-supplementary-groups false --option ssl-cert-file {}",
         shell_quote(store_uri),
         NIX_COMMAND_FLAKES,
-        shell_quote(EXTRA_DISK_SSL_CERT_FILE)
+        shell_quote(VENDOR_SSL_CERT_FILE)
     )
 }
 
@@ -55,7 +55,7 @@ pub fn nix_store_on_config_show(script: &str, store_uri: Option<&str>) -> String
     let Some(uri) = store_uri.filter(|uri| !uri.is_empty()) else {
         return script.to_string();
     };
-    let flagged = format!("$(nix {} config show", extra_disk_store_nix_options(uri));
+    let flagged = format!("$(nix {} config show", vendor_store_nix_options(uri));
     script.replace("$(nix config show", &flagged)
 }
 
@@ -71,7 +71,7 @@ pub fn vendor_chroot_store_nix_args(store: &str) -> Vec<String> {
         "false".to_string(),
         "--option".to_string(),
         "ssl-cert-file".to_string(),
-        EXTRA_DISK_SSL_CERT_FILE.to_string(),
+        VENDOR_SSL_CERT_FILE.to_string(),
     ]
 }
 
@@ -80,7 +80,7 @@ mod tests {
     use super::*;
     use crate::nixos_rebuild_bin::build_line_in_store;
 
-    const EXTRA_DISK_STORE: &str = "local:///mnt/hdd/projects/server/vendor/nix-store";
+    const VENDOR_STORE: &str = "local:///mnt/hdd/projects/server/vendor/nix-store";
 
     fn argv_enables_nix_command(args: &[String]) -> bool {
         args.windows(2).any(|w| {
@@ -95,7 +95,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_disk_store_config_show_rewrite_enables_nix_command() {
+    fn vendor_store_config_show_rewrite_enables_nix_command() {
         let script = concat!(
             r#"deploy_host_show_jobs=$(nix config show max-jobs 2>/dev/null || true)"#,
             "\n",
@@ -103,7 +103,7 @@ mod tests {
             "\n",
             r#"deploy_host_daemon_features=$(nix config show system-features 2>/dev/null || true)"#,
         );
-        let got = nix_store_on_config_show(script, Some(EXTRA_DISK_STORE));
+        let got = nix_store_on_config_show(script, Some(VENDOR_STORE));
         assert!(
             !got.contains("$(nix config show"),
             "bare $(nix config show must be rewritten: {got}"
@@ -114,13 +114,13 @@ mod tests {
                 store_lines += 1;
                 assert!(
                     shell_enables_nix_command(line),
-                    "extra-disk --store nix config show must enable nix-command under a store with no nix.conf: {line}"
+                    "vendor --store nix config show must enable nix-command under a store with no nix.conf: {line}"
                 );
             }
         }
         assert_eq!(store_lines, 3, "{got}");
         assert!(
-            got.contains(&format!("--store {EXTRA_DISK_STORE}")),
+            got.contains(&format!("--store {VENDOR_STORE}")),
             "{got}"
         );
         assert!(got.contains("--option build-users-group ''"), "{got}");
@@ -129,11 +129,11 @@ mod tests {
     }
 
     #[test]
-    fn extra_disk_store_nix_argv_enables_nix_command() {
-        let args = extra_disk_store_nix_argv(EXTRA_DISK_STORE);
+    fn vendor_store_nix_argv_enables_nix_command() {
+        let args = vendor_store_nix_argv(VENDOR_STORE);
         assert!(
             args.windows(2)
-                .any(|w| w[0] == "--store" && w[1] == EXTRA_DISK_STORE),
+                .any(|w| w[0] == "--store" && w[1] == VENDOR_STORE),
             "{args:?}"
         );
         assert!(
@@ -143,20 +143,20 @@ mod tests {
         );
         assert!(
             argv_enables_nix_command(&args),
-            "extra-disk --store argv must enable nix-command under a store with no nix.conf: {args:?}"
+            "vendor --store argv must enable nix-command under a store with no nix.conf: {args:?}"
         );
     }
 
     #[test]
-    fn extra_disk_store_build_line_enables_nix_command() {
-        let with_store = build_line_in_store("path:/tmp/repo#mail-vps", Some(EXTRA_DISK_STORE));
+    fn vendor_store_build_line_enables_nix_command() {
+        let with_store = build_line_in_store("path:/tmp/repo#mail-vps", Some(VENDOR_STORE));
         assert!(
-            with_store.contains(&format!("--store {EXTRA_DISK_STORE}")),
+            with_store.contains(&format!("--store {VENDOR_STORE}")),
             "{with_store}"
         );
         assert!(
             shell_enables_nix_command(&with_store),
-            "extra-disk --store nix build must enable nix-command: {with_store}"
+            "vendor --store nix build must enable nix-command: {with_store}"
         );
         assert!(
             with_store.contains("--option build-users-group ''"),

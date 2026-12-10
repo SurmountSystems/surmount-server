@@ -30,7 +30,7 @@ pub fn pinned_nix_executable() -> Option<PathBuf> {
     nix_236_in_store(&vendor_store()).or_else(|| nix_236_in_store(Path::new("/nix/store")))
 }
 
-/// Extra-disk physical store. Same root `pinned_nix_executable` scans.
+/// Vendor physical store. Same root `pinned_nix_executable` scans.
 /// Do not invent a second store root for git or other wrap PATH tools.
 pub(crate) fn vendor_store() -> PathBuf {
     discover_repo_root()

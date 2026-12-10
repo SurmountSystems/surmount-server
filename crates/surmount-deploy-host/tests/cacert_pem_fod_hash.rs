@@ -1,8 +1,8 @@
-//! Extra-disk `cacert.pem` FOD specified hash must match unique remaining
+//! Vendor `cacert.pem` FOD specified hash must match unique remaining
 //! recapture `got`. Fail closed if specified is still the stale pin while
 //! unique remaining is the quoted `got`.
 //!
-//! Unique remaining this dest-contract would have caught (quoted extra-disk
+//! Unique remaining this dest-contract would have caught (quoted vendor
 //! recapture START=`2026-12-08T19:19:58Z` END=`2026-12-08T21:55:02Z` EXIT=1):
 //!
 //! ```text
@@ -60,7 +60,7 @@ fn cacert_pem_fod_specified_hash_matches_quoted_recapture_got() {
     );
     assert!(
         PIN.contains(&got_assignment),
-        "cacert.pem fetchurl sha256 must be the quoted extra-disk recapture got {QUOTED_GOT}; unique remaining {UNIQUE_REMAINING}"
+        "cacert.pem fetchurl sha256 must be the quoted vendor recapture got {QUOTED_GOT}; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !PIN.contains("require-sigs"),
@@ -72,6 +72,6 @@ fn cacert_pem_fod_specified_hash_matches_quoted_recapture_got() {
     );
     assert!(
         !PIN.contains("path:/mnt/hdd/projects/server"),
-        "forbidden extra-disk checkout flake ref path:/mnt/hdd/projects/server"
+        "forbidden vendor checkout flake ref path:/mnt/hdd/projects/server"
     );
 }

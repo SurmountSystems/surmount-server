@@ -114,30 +114,30 @@ fn run_update_flakes() -> Result<(), ToolError> {
     Ok(())
 }
 
-/// Extra-disk chroot store the flake-lock spawn must pass to `--store`.
+/// Vendor chroot store the flake-lock spawn must pass to `--store`.
 /// `outer_vendor_store_uri` wins when this process already runs under
-/// that store. Fallback is the extra-disk checkout path, not NVMe
+/// that store. Fallback is the vendor checkout path, not NVMe
 /// `/nix/store`.
-const EXTRA_DISK_VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 
 /// `nix flake lock --update-input` using the 2.36.0 pin, not PATH `nix`.
-/// Extra-disk inner nix has no nix.conf. Argv reuses
-/// `extra_disk_store_nix_argv` including `--store` extra-disk
+/// Vendor inner nix has no nix.conf. Argv reuses
+/// `vendor_store_nix_argv` including `--store`
 /// `vendor/nix-store` and empty `build-users-group`, then
 /// `--extra-experimental-features` with one token `nix-command flakes`
 /// before `flake lock --update-input`. A root client without those
 /// options chowns `/nix/store` and gets Invalid argument.
 /// Inner nix execs `git`. Wrap PATH git is NVMe-absolute and dangles
 /// after GC. Prefer `resolve_tool("git")` when that path is a file.
-/// If git is not a file on wrap PATH, look up extra-disk vendor store
-/// git the same way `pinned_nix_executable` finds extra-disk nix.
+/// If git is not a file on wrap PATH, look up vendor store
+/// git the same way `pinned_nix_executable` finds vendor nix.
 /// That directory is prepended onto `child_path()`.
 pub fn flake_lock_update_input_command(dir: &Path, input: &str) -> Command {
     let program = crate::tool_path::resolve_tool("nix");
     let mut cmd = Command::new(&program);
     let store = crate::paths::outer_vendor_store_uri()
-        .unwrap_or_else(|| EXTRA_DISK_VENDOR_NIX_STORE.to_string());
-    cmd.args(crate::nix_store_flags::extra_disk_store_nix_argv(&store));
+        .unwrap_or_else(|| VENDOR_NIX_STORE.to_string());
+    cmd.args(crate::nix_store_flags::vendor_store_nix_argv(&store));
     cmd.args([
         "--extra-experimental-features",
         crate::nix_store_flags::NIX_COMMAND_FLAKES,

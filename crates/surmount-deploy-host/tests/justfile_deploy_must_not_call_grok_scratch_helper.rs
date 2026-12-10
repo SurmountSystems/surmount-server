@@ -1,19 +1,19 @@
 //! Horizon `just deploy` and `just deploy-dry-run` are thin SSH to the
-//! extra-disk checkout. The inner command is extra-disk `--store`
+//! vendor checkout. The inner command is vendor `--store`
 //! `run .#deploy-rs-switch`. They must not call `.grok-scratch` and must
-//! not call a naive `script/extra-disk-deploy.sh`.
+//! not call a naive `script/vendor-deploy.sh`.
 //!
 //! Unique remaining this dest-contract would have caught (quoted Operator
 //! 2026-12-09 after dest-contracts named both grok-scratch and
 //! IN_TREE_HELPER):
 //!
 //! ```text
-//! ssh ... root@surmount-1 -- /mnt/hdd/projects/server/.grok-scratch/extra-disk-deploy-dry-run-systemd.sh --dry-run "$@"
+//! ssh ... root@surmount-1 -- /mnt/hdd/projects/server/.grok-scratch/vendor-deploy-dry-run-systemd.sh --dry-run "$@"
 //! ```
 //!
 //! GREEN is impossible while justfile command lines contain that grok-scratch
 //! helper. GREEN is impossible while justfile still `nix run .#deploy` as
-//! that app. GREEN is impossible while `script/extra-disk-deploy.sh` is the
+//! that app. GREEN is impossible while `script/vendor-deploy.sh` is the
 //! product helper. Realize of deploy-rs belongs in `nix/deploy-app.nix`.
 //! Do not set `require-sigs` false. Do not wrap `pkgs.openssh`. Do not use
 //! flake ref `path:/mnt/hdd/projects/server`. Agents still must not run
@@ -21,15 +21,15 @@
 
 const UNIQUE_REMAINING: &str = concat!(
     "ssh ... root@surmount-1 -- ",
-    "/mnt/hdd/projects/server/.grok-scratch/extra-disk-deploy-dry-run-systemd.sh --dry-run \"$@\""
+    "/mnt/hdd/projects/server/.grok-scratch/vendor-deploy-dry-run-systemd.sh --dry-run \"$@\""
 );
 
-const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 const CHECKOUT: &str = "/mnt/hdd/projects/server";
 const RUN_SWITCH: &str = "run .#deploy-rs-switch";
 const GROK_SCRATCH: &str = ".grok-scratch";
-const SCRATCH_HELPER: &str = "extra-disk-deploy-dry-run-systemd.sh";
-const IN_TREE_HELPER: &str = "script/extra-disk-deploy.sh";
+const SCRATCH_HELPER: &str = "vendor-deploy-dry-run-systemd.sh";
+const IN_TREE_HELPER: &str = "script/vendor-deploy.sh";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 
 fn just_text() -> &'static str {
@@ -95,10 +95,10 @@ fn recipe_body(just: &str, name: &str) -> String {
 }
 
 fn in_tree_naive_helper() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../script/extra-disk-deploy.sh")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../script/vendor-deploy.sh")
 }
 
-fn body_is_thin_ssh_extra_disk_switch(body: &str) -> bool {
+fn body_is_thin_ssh_vendor_switch(body: &str) -> bool {
     let cmd = command_text(body);
     cmd.contains("ssh")
         && cmd.contains("IdentityFile")
@@ -106,7 +106,7 @@ fn body_is_thin_ssh_extra_disk_switch(body: &str) -> bool {
         && cmd.contains("BatchMode=yes")
         && cmd.contains("IdentitiesOnly=yes")
         && cmd.contains(CHECKOUT)
-        && cmd.contains(&format!("--store {EXTRA_DISK_STORE}"))
+        && cmd.contains(&format!("--store {VENDOR_STORE}"))
         && cmd.contains(RUN_SWITCH)
         && cmd.contains("max-jobs 32")
         && cmd.contains("cores 32")
@@ -135,7 +135,7 @@ fn justfile_deploy_must_not_call_grok_scratch_helper() {
         UNIQUE_REMAINING,
         concat!(
             "ssh ... root@surmount-1 -- ",
-            "/mnt/hdd/projects/server/.grok-scratch/extra-disk-deploy-dry-run-systemd.sh --dry-run \"$@\""
+            "/mnt/hdd/projects/server/.grok-scratch/vendor-deploy-dry-run-systemd.sh --dry-run \"$@\""
         )
     );
 
@@ -143,7 +143,7 @@ fn justfile_deploy_must_not_call_grok_scratch_helper() {
         just_cmd.contains(GROK_SCRATCH)
             || deploy_cmd.contains(GROK_SCRATCH)
             || {
-                let sample = "    ssh root@surmount-1 -- /mnt/hdd/projects/server/.grok-scratch/extra-disk-deploy-dry-run-systemd.sh --dry-run \"$@\"\n";
+                let sample = "    ssh root@surmount-1 -- /mnt/hdd/projects/server/.grok-scratch/vendor-deploy-dry-run-systemd.sh --dry-run \"$@\"\n";
                 command_text(sample).contains(GROK_SCRATCH)
             },
         "detector must see grok-scratch on a command line; unique remaining {UNIQUE_REMAINING}"
@@ -176,12 +176,12 @@ fn justfile_deploy_must_not_call_grok_scratch_helper() {
     );
 
     assert!(
-        body_is_thin_ssh_extra_disk_switch(&deploy),
-        "just deploy must be thin SSH to extra-disk `--store {EXTRA_DISK_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        body_is_thin_ssh_vendor_switch(&deploy),
+        "just deploy must be thin SSH to vendor `--store {VENDOR_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
     assert!(
-        body_is_thin_ssh_extra_disk_switch(&dry),
-        "just deploy-dry-run must be thin SSH to extra-disk `--store {EXTRA_DISK_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {dry}"
+        body_is_thin_ssh_vendor_switch(&dry),
+        "just deploy-dry-run must be thin SSH to vendor `--store {VENDOR_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {dry}"
     );
     assert!(
         dry_cmd.contains("--dry-run"),

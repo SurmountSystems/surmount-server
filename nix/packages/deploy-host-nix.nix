@@ -39,7 +39,7 @@ pkgs.stdenvNoCC.mkDerivation {
   dontBuild = true;
   preferLocalBuild = true;
   allowSubstitutes = false;
-  # Extra-disk `--store` sandbox `/nix/store` is extra-disk chroot and
+  # Vendor `--store` sandbox `/nix/store` is vendor chroot and
   # cannot see NVMe 4pzvkzvv. Copy bin/nix from unpacked $src /
   # $sourceRoot first (pkgs.nix prefix, or tarball source root
   # nix-2.36.0-x86_64-linux including store/*-nix-2.36.0). Then string

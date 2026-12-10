@@ -483,7 +483,7 @@ One `just deploy-dry-run` transcript is the full failure list. Fix every
 builder-failed root from that transcript before the next dry-run. Do not
 fix one root and rerun while other roots from the same transcript remain.
 
-Dual-pin [../AGENTS.md](../AGENTS.md) and [COMPACTION-PIN.md](COMPACTION-PIN.md).
+See also [../AGENTS.md](../AGENTS.md) and [COMPACTION-PIN.md](COMPACTION-PIN.md).
 
 Operator 2026-11-07, later the same day, always remember. Handwritten C
 is forbidden in this repo. That includes a `.c` or `.h` file, and C

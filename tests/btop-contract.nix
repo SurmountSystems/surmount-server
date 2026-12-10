@@ -1,7 +1,7 @@
 # Targeted btop.conf contract (not the 14-minute module-eval suite).
 # Impure flake pin so `just test-btop-eval` can nix-eval this file.
 # Named contract: shipped conf has use_fstab = true so disk usage
-# follows /etc/fstab (NixOS fileSystems). Extra disks persist with
+# follows /etc/fstab (NixOS fileSystems). Additional disks persist with
 # fileSystems, not by listing every mount. This public eval does not
 # import private host-local, so /mnt/hdd is absent here. Never embeds
 # host SKUs, addresses, or disk capacity.

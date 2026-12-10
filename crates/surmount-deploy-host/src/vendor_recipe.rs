@@ -324,7 +324,7 @@ fn half_jobs() -> Result<String, ToolError> {
     Ok((cores / 2).max(1).to_string())
 }
 
-/// Extra-disk wrap PATH can dangle. Pin or `resolve_tool("nix")` still counts.
+/// Vendor wrap PATH can dangle. Pin or `resolve_tool("nix")` still counts.
 pub fn vendor_nix_is_present() -> bool {
     if crate::pinned_nix::pinned_nix_executable().is_some() {
         return true;
@@ -336,11 +336,11 @@ pub fn vendor_nix_is_present() -> bool {
     path_has_command("nix")
 }
 
-/// Extra-disk chroot store has no nix.conf. Empty `build-users-group`
+/// Vendor chroot store has no nix.conf. Empty `build-users-group`
 /// stops a root client from chowning `vendor/nix-store/nix/store`.
 /// `Ctx::nix` still supplies the physical `--store`.
-fn apply_extra_disk_store_nix_options_except_store(cmd: &mut Command) {
-    let extra = crate::nix_store_flags::extra_disk_store_nix_argv("");
+fn apply_vendor_store_nix_options_except_store(cmd: &mut Command) {
+    let extra = crate::nix_store_flags::vendor_store_nix_argv("");
     let mut skip_next = false;
     for arg in extra {
         if skip_next {
@@ -356,7 +356,7 @@ fn apply_extra_disk_store_nix_options_except_store(cmd: &mut Command) {
 }
 
 /// `just vendor` inner nix. Program is `resolve_tool("nix")`, not PATH `nix`.
-/// Argv includes extra-disk store nix options from `nix_store_flags`
+/// Argv includes vendor store nix options from `nix_store_flags`
 /// (`--option build-users-group` empty, `--extra-experimental-features`
 /// as one token `nix-command flakes`).
 pub fn vendor_nix_command() -> Command {
@@ -364,7 +364,7 @@ pub fn vendor_nix_command() -> Command {
     let mut cmd = Command::new(&program);
     cmd.env("PATH", crate::tool_path::child_path());
     crate::tool_path::apply_nix_library_path(&mut cmd, &program);
-    apply_extra_disk_store_nix_options_except_store(&mut cmd);
+    apply_vendor_store_nix_options_except_store(&mut cmd);
     cmd
 }
 

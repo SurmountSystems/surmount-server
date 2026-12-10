@@ -1,5 +1,5 @@
 //! Horizon rsync/ssh branch of `nix/deploy-dry-run-horizon.nix` must
-//! not pass an empty extra argument to extra-disk `.#deploy-rs-switch`.
+//! not pass an empty extra argument to vendor `.#deploy-rs-switch`.
 //!
 //! Unique remaining this dest-contract would have caught (quoted horizon
 //! `just deploy-dry-run` START=`2026-12-08T08:07:07Z` END=`2026-12-08T08:07:48Z`
@@ -14,7 +14,7 @@
 //! quoted word. Guard printf behind `[ "$#" -gt 0 ]`.
 //!
 //! Do not set `require-sigs` false. Do not wrap `pkgs.openssh`. Do not
-//! nest extra-disk `--store`. Do not use flake ref
+//! nest vendor `--store`. Do not use flake ref
 //! `path:/mnt/hdd/projects/server`.
 
 const UNIQUE_REMAINING: &str = "deploy-host: unknown argument:  (try --help)";
@@ -39,7 +39,7 @@ fn horizon_dry_run_empty_printf_q_must_not_pass_empty_arg() {
     let branch = rsync_ssh_branch(src);
     assert!(
         branch.contains("run .#deploy-rs-switch"),
-        "rsync/ssh branch must still extra-disk --store run .#deploy-rs-switch; unique remaining {UNIQUE_REMAINING}"
+        "rsync/ssh branch must still vendor --store run .#deploy-rs-switch; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         branch.contains("--dry-run"),

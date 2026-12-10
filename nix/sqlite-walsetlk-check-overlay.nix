@@ -1,8 +1,8 @@
-# Extra-disk sqlite-3.54.1 must not run serial testrunner.tcl mdevtest.
+# Vendor sqlite-3.54.1 must not run serial testrunner.tcl mdevtest.
 # SAMPLE=`2026-12-09T03:08:12Z` mpstat idle 99.39 percent for about 4.5
 # hours on tclsh testrunner.tcl mdevtest ~walsetlk. TSTRNNR_OPTS=~walsetlk
 # still starts that runner. One core utilization is a de facto failure
-# mode. Operator 2026-12-09: extra-disk sqlite-3.54.1 must not run that
+# mode. Operator 2026-12-09: vendor sqlite-3.54.1 must not run that
 # checkPhase. Prefer doCheck = false. Do not weaken substituter trust.
 #
 # Earlier recapture START=`2026-12-08T22:00:03Z` END=`2026-12-08T22:16:39Z`

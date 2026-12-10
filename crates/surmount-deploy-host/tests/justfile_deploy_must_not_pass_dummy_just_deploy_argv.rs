@@ -25,7 +25,7 @@
 //! `just deploy`.
 
 const UNIQUE_REMAINING: &str = "unexpected argument 'just-deploy'";
-const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 const RUN_SWITCH: &str = "run .#deploy-rs-switch";
 const SWITCH_DASH_DASH: &str = "run .#deploy-rs-switch --";
 const DUMMY_DEPLOY: &str = "just-deploy";
@@ -99,14 +99,14 @@ fn dry_run_immediately_after_switch_dash_dash(text: &str) -> bool {
     command_text(text).contains("run .#deploy-rs-switch -- --dry-run")
 }
 
-fn body_is_thin_ssh_to_extra_disk_switch(body: &str) -> bool {
+fn body_is_thin_ssh_to_vendor_switch(body: &str) -> bool {
     let cmd = command_text(body);
     cmd.contains("ssh")
         && cmd.contains("IdentityFile")
         && cmd.contains("id_ed25519")
         && cmd.contains("BatchMode=yes")
         && cmd.contains("IdentitiesOnly=yes")
-        && cmd.contains(&format!("--store {EXTRA_DISK_STORE}"))
+        && cmd.contains(&format!("--store {VENDOR_STORE}"))
         && cmd.contains(RUN_SWITCH)
         && cmd.contains("max-jobs 32")
         && cmd.contains("cores 32")
@@ -201,12 +201,12 @@ fn justfile_deploy_must_not_pass_dummy_just_deploy_argv() {
     );
 
     assert!(
-        body_is_thin_ssh_to_extra_disk_switch(&deploy),
-        "just deploy must be one quoted extra-disk SSH `bash -lc` of `--store {EXTRA_DISK_STORE}` `{RUN_SWITCH}` with no dummy $0; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        body_is_thin_ssh_to_vendor_switch(&deploy),
+        "just deploy must be one quoted vendor SSH `bash -lc` of `--store {VENDOR_STORE}` `{RUN_SWITCH}` with no dummy $0; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
     assert!(
-        body_is_thin_ssh_to_extra_disk_switch(&dry),
-        "just deploy-dry-run must be one quoted extra-disk SSH `bash -lc` of `--store {EXTRA_DISK_STORE}` `{RUN_SWITCH}` with no dummy $0; unique remaining {UNIQUE_REMAINING}: {dry}"
+        body_is_thin_ssh_to_vendor_switch(&dry),
+        "just deploy-dry-run must be one quoted vendor SSH `bash -lc` of `--store {VENDOR_STORE}` `{RUN_SWITCH}` with no dummy $0; unique remaining {UNIQUE_REMAINING}: {dry}"
     );
     assert!(
         dry_run_immediately_after_switch_dash_dash(&dry_cmd),

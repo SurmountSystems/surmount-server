@@ -1,4 +1,4 @@
-//! Extra-disk `--store` inner nix 2.36.0 has no nix.conf. `update-flakes`
+//! Vendor `--store` inner nix 2.36.0 has no nix.conf. `update-flakes`
 //! `nix flake lock --update-input` must pass `--extra-experimental-features`
 //! with nix-command and flakes on argv.
 

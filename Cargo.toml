@@ -10,7 +10,7 @@ members = [
   "crates/surmount-domain-audit",
   "crates/surmount-diskstation",
   "crates/surmount-e2e",
-  "crates/surmount-extra-disk-store",
+  "crates/surmount-vendor-store",
   "crates/surmount-host-cutover",
   "crates/surmount-host-logs",
   "crates/surmount-host-probe",

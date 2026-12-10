@@ -42,19 +42,19 @@ pub use error::ToolError;
 pub use flake_system::flake_system_command;
 pub use keys::{check_host_local, count_authorized_key_lines};
 pub use local_on_target::{
-    ExecHere, LOCAL_SHELL, already_root_on_target, extra_disk_root_local_exec, hostname_from_files,
+    ExecHere, LOCAL_SHELL, already_root_on_target, vendor_root_local_exec, hostname_from_files,
     nix_build_dir, remote_exec_argv, remote_exec_argv_for_checkout, rsync_dest, rsync_invokes_ssh,
     same_host_checkout_skips_tree_copy,
 };
 pub use nix_store_flags::{
-    extra_disk_store_nix_argv, extra_disk_store_nix_options, nix_store_on_config_show,
+    vendor_store_nix_argv, vendor_store_nix_options, nix_store_on_config_show,
     vendor_chroot_store_nix_args,
 };
 pub use nixos_rebuild_bin::build_line_in_store;
 pub use path_flake_staging::{
-    EXTRA_DISK_PATH_FLAKE_DEST, PATH_FLAKE_STAGING_DIR, extra_disk_path_flake_dest,
-    extra_disk_path_flake_ref, extra_disk_rsync_chown_args, extra_disk_rsync_exclude_args,
-    extra_disk_source_tree_for_inner_nix, has_vendor_nix_store, path_colon_parts,
+    VENDOR_PATH_FLAKE_DEST, PATH_FLAKE_STAGING_DIR, vendor_path_flake_dest,
+    vendor_path_flake_ref, vendor_rsync_chown_args, vendor_rsync_exclude_args,
+    vendor_source_tree_for_inner_nix, has_vendor_nix_store, path_colon_parts,
     vendor_guard_bash,
 };
 pub use paths::{

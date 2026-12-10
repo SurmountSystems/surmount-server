@@ -44,7 +44,7 @@ Product detail lives under `docs/`. This file is standing law only.
   (accessed: 2026-09-07). Do **not** say **production leaf**. Say the
   Let's Encrypt certificate this host presents, and the names on that
   certificate. Decoder-ring nicknames for that PEM pair are forbidden
-  in chat to the operator. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+  in chat to the operator. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 - **Production public HTTPS = Let's Encrypt production.** Operator has been
   clear: production uses **Let's Encrypt** (the real, browser-trusted
   directory). Do **not** talk as if production certs might be some other CA
@@ -88,13 +88,13 @@ Product detail lives under `docs/`. This file is standing law only.
   short names 2026-10-05: `just deploy-dry-run` is required agent work;
   agents may run one `just check-remote` at a time. Agents must not run
   real `just deploy` unless the operator overrides. Horizon `just deploy`
-  is thin SSH to extra-disk cwd `/mnt/hdd/projects/server` plus extra-disk
+  is thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor
   `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`
   without `--dry-run`. That is a real switch. Laptop `nix run .#deploy` is
   the old miss, not current recipe law. `just deploy-host` without
   `--dry-run` runs surmount-deploy-host and activates the host. That is a
   different real switch. Agents must not run either. `just deploy-dry-run`
-  is the same extra-disk client with `--dry-run`. `just deploy-host -- --dry-run`
+  is the same vendor client with `--dry-run`. `just deploy-host -- --dry-run`
   stays the dry-run. `just deploy-host` has no default target), hypervisor,
   Namecheap **hosted DNSSEC Status** click, or the operator using a TUI they asked to sit in.
   Turning a switch on in the private overlay on horizon
@@ -285,7 +285,7 @@ Delete the attribute or the call. Do not leave the Python derivation
 in the mail-host build closure. Do not replace that program with
 handwritten C, a Meson program body, or a new Python program.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Existing Rust or C, and every dry-run root together (operator 2026-11-07)
 
@@ -308,7 +308,7 @@ transcript before the next dry-run. Do not fix one root, rerun, and
 leave the other roots from the same transcript for a later pass.
 Dependents of a failed root are not extra roots.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Handwritten C is forbidden (operator 2026-11-07)
 
@@ -321,7 +321,7 @@ class of unauditable code. Upstream projects that are written in C may
 remain as dependencies. Do not replace removed C with new C. Remove
 every `.c` and `.h` file we added.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## No Python script and no C program inside Nix (operator 2026-11-08)
 
@@ -345,7 +345,7 @@ own upstream build system. Our Nix files do not contain that program
 text. Operator 2026-11-08 stopped the Meson-in-Nix and C-in-Nix
 patching line.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## systemd meson.build may drop python3 (operator 2026-11-20)
 
@@ -379,7 +379,7 @@ Every other package still must not carry a Meson program body in a
 Nix file we own. The section above still forbids that. This subsection
 does not weaken that forbid.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Edge and security (operator direction 2026-07-30)
 
@@ -426,7 +426,7 @@ lock. It does not upgrade the Stalwart binary and it does not open that
 data directory. The binary in `nix/packages/stalwart-mail.nix` is the
 upstream tarball. The living pin is 0.16.27. This leftover step 0 switch
 is 0.16.26 to 0.16.27, an in-place binary swap. No store migrate this
-switch. Stalwart 1.x is a separate future plan. Dual-pin
+switch. Stalwart 1.x is a separate future plan. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) section 3, section 5, and
 *Stalwart 0.16.27 is an in-place binary swap (operator 2026-12-09)*.
 
@@ -451,7 +451,7 @@ A remote shell that mangles quotes is not a reason to encode. If the
 command cannot be sent as readable text, do not send it. Write the
 script to a file the operator can open, or do not run it.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## How agents work here
 
@@ -534,12 +534,12 @@ surmount-1 is the builder again. One `just check-remote` at a time.
 `just deploy` stays operator-owned. Do not invent a new "stay off the
 guest" order from that old window.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## GitHub tracking and git-flow branches (operator 2026-09-08)
 
 A peer is collaborating on this project. Chat-only "noted" is a process
-miss. Dual-pin this section and [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md)
+miss. Add references between this section and [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md)
 in the same turn. Host overlay: `~/.grok/AGENTS.md` (git-flow on every
 collaborating project). Plan skill: `~/.agents/skills/plan/SKILL.md`.
 
@@ -577,7 +577,7 @@ request. That is not nagging. That is the loop.
 
 Public-repo hygiene still applies: no secrets in issues or PR bodies.
 
-## "Always remember" is dual-pin law (operator 2026-08-27)
+## "Always remember" is reference law (operator 2026-08-27)
 
 When the operator says **always remember**, that is not a chat promise.
 Write it in **both** this file **and** [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md)
@@ -588,21 +588,21 @@ file for that reason. See *New file git add, and the builder is back (operator 2
 
 ## Todo the blocked slice, keep going (operator 2026-12-06)
 
-When a slice is blocked (exclusive extra-disk Nix client still live,
+When a slice is blocked (exclusive vendor Nix client still live,
 operator-owned `just deploy`, secrets, a D-state process that will not
 die yet), write that leftover on the session goal board as a named todo
 the same turn.
 
 Keep doing every unblocked slice up to that gate. Horizon source edits,
-lock pins, docs, and dual-pins do not wait on extra-disk I/O.
+lock pins, docs, and references do not wait on vendor I/O.
 
 Do not idle until the blocked slice unblocks. Do not drop the blocked
 slice from the board.
 
-This does not license a second extra-disk Nix client. This does not
+This does not license a second vendor Nix client. This does not
 license real `just deploy`.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Unique remaining is a land signal (operator 2026-12-06)
 
@@ -618,7 +618,7 @@ Occupancy is one SSH sample. An L2 that sits on host initializing for
 about 15 minutes with zero tools is ended and replaced. After HTTP 401,
 replace on written facts. Do not resume the dead session.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Number parallel items, and name the machine (operator 2026-11-03)
 
@@ -642,7 +642,7 @@ sentence needs that directory, name horizon or surmount-1 and the path
 in the same sentence. The flag name `--host-local` stays, because that
 is the deploy argument.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Deploy dry-run is agent work (operator 2026-09-02)
 
@@ -663,14 +663,14 @@ target and host-local flags. `just deploy-host` has no default target.
 
 This **narrows** 2026-08-25: dry-run is required agent work. Agents
 must not run real `just deploy` unless the operator overrides.
-Horizon `just deploy` is thin SSH to extra-disk cwd `/mnt/hdd/projects/server`
-plus extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store`
+Horizon `just deploy` is thin SSH to vendor cwd `/mnt/hdd/projects/server`
+plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store`
 `nix run .#deploy-rs-switch` without `--dry-run`. That is a real switch.
 Laptop `nix run .#deploy` is the old miss, not current recipe law.
 `just deploy-host` with those target flags and no `--dry-run` runs
 surmount-deploy-host and activates the host. That is a different real
 switch. Agents must not run either. `just deploy-dry-run` is the same
-extra-disk client with `--dry-run`. `just deploy-host -- --dry-run` stays
+vendor client with `--dry-run`. `just deploy-host -- --dry-run` stays
 the dry-run. Laptop cargo and `BUILD_LOCAL` stay forbidden. Agents may
 run one `just check-remote` at a time. Prove-the-gate leftover law
 stays: do not list a leftover unless the agent cannot do it.
@@ -682,18 +682,18 @@ just deploy until that dry-run passes. Stopping to ask the operator to
 deploy, or ending the task before a green dry-run, wastes the
 operator's time. The agent runs the dry-run. Agents must not run real
 `just deploy` unless the operator overrides. Horizon `just deploy` is
-thin SSH to extra-disk cwd `/mnt/hdd/projects/server` plus extra-disk
+thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor
 `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`
 without `--dry-run`. That is a real switch. Laptop `nix run .#deploy` is
 the old miss, not current recipe law. `just deploy-host` without
 `--dry-run` runs surmount-deploy-host and activates the host. That is a
 different real switch. Agents must not run either. `just deploy-dry-run`
-is the same extra-disk client with `--dry-run`. `just deploy-host -- --dry-run`
+is the same vendor client with `--dry-run`. `just deploy-host -- --dry-run`
 stays the dry-run.
 
 See *A green dry-run is not a successful deploy (operator 2026-11-25)*.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## A green dry-run is not a successful deploy (operator 2026-11-25)
 
@@ -713,7 +713,7 @@ problem. Do not resume a deploy-until-green loop. The section *Do not
 stop before a passing dry-run (operator 2026-11-09)* stays. This
 section does not weaken it.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Dry-runs expose flaws and compile in parallel (operator 2026-11-25)
 
@@ -741,7 +741,7 @@ audit` stay one pair. The audit command remains `just audit-remote` on
 surmount-1. Do not point cargo at crates.io to skip the menhera
 cooldown.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Parallel dry-run, niceness stays (operator 2026-11-25)
 
@@ -755,7 +755,7 @@ The proof is a process list during the compile with more than one of
 rustc, cc1, cc1plus, or ninja, and a busy-CPU count from that same
 sample.
 
-Horizon `just deploy-dry-run` is thin SSH plus extra-disk
+Horizon `just deploy-dry-run` is thin SSH plus vendor
 `--store /mnt/hdd/projects/server/vendor/nix-store`
 `nix run .#deploy-rs-switch -- --dry-run`. It is not laptop
 `nix run .#deploy-dry-run`. It must not
@@ -792,7 +792,7 @@ audit-remote` is the command. paste RUSTSEC-2024-0436 and heapless
 0.8.0 are fixed or the report stops and names them. The ignore does
 not go back.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Rebuilds must hit the cache (operator 2026-11-09)
 
@@ -802,7 +802,7 @@ changed. If the same package builds again with no input change, the
 cache is broken and that is a bug to fix. Do not treat a full rebuild
 of an unchanged package as normal.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Trim dependencies to this host (operator 2026-11-09)
 
@@ -810,7 +810,7 @@ Drop dependencies the mail host configuration does not need. The
 machine is surmount-1. Keep what that configuration uses. Do not add a
 package only because nixpkgs pulls it by default.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Cargo update and cargo audit are one pair (operator 2026-10-10)
 
@@ -822,7 +822,7 @@ Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 - Use the menhera cooldown index already configured for cargo. Do not point cargo at crates.io to skip the wait.
 - When the operator asks for either command, the agent runs the pair. Do not hand `cargo update` back because menhera is only on the laptop. The laptop-cargo forbid still covers tests, clippy, and rustc. It does not split this pair.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## This update pass (operator direction, this session)
 
@@ -834,19 +834,19 @@ Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 4. The Nix binary this host builds with is 2.36. The channel is current release-26.11. Rust is 1.100.1. Channel Nix 2.35 does not replace the 2.36 pin. The 1.100.0 ceiling does not stay.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Source-only transfer, fetch on the extra disk (operator 2026-11-16)
+## Source-only transfer, fetch in the vendor tree (operator 2026-11-16)
 
-When testing, transfer only source from horizon to surmount-1. Vendor and fetch dependencies only on the extra disk, checkout `/mnt/hdd/projects/server`. Do not upload `vendor/`, `target/`, the cargo registry, or a Nix store from horizon. The builder's network fetches dependencies onto that disk. Horizon `cargo update` writes the lock only. Builds, audits, and tests run on surmount-1.
+When testing, transfer only source from horizon to surmount-1. Vendor and fetch dependencies only in the vendor tree, checkout `/mnt/hdd/projects/server`. Do not upload `vendor/`, `target/`, the cargo registry, or a Nix store from horizon. The builder's network fetches dependencies onto that disk. Horizon `cargo update` writes the lock only. Builds, audits, and tests run on surmount-1.
 
 `just check-remote` and `nix build` on horizon are the laptop Nix client. That client copies the closure back and uses horizon's network. Do not run them for this mail-host check. SSH to surmount-1 and run the build there. The SSH channel carries the log, not the store. Dependencies are fetched by surmount-1 onto `/mnt/hdd`.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)
+## Vendored builds in the vendor tree, and 32 jobs (operator 2026-11-16)
 
-Builds for this repo run on surmount-1 from the vendored trees on the extra disk. The checkout is `/mnt/hdd/projects/server`. The Nix store for those builds is `/mnt/hdd/projects/server/vendor/nix-store`. Flake inputs are `/mnt/hdd/projects/server/vendor/inputs`. Fixed-output sources are `/mnt/hdd/projects/server/vendor/sources`.
+Builds for this repo run on surmount-1 from the vendor tree. The checkout is `/mnt/hdd/projects/server`. The Nix store for those builds is `/mnt/hdd/projects/server/vendor/nix-store`. Flake inputs are `/mnt/hdd/projects/server/vendor/inputs`. Fixed-output sources are `/mnt/hdd/projects/server/vendor/sources`.
 
 Do not download a NixOS channel tarball for this work. Do not run `just check-remote` or `nix build` on horizon. Horizon copies source only.
 
@@ -864,43 +864,43 @@ Builds still use the vendored store `/mnt/hdd/projects/server/vendor/nix-store`.
 
 The main session is L1. L1 spawns an L2. The L2 spawns an L3 for the reads, the remote checks, and the edits. L1 does not do that work. Carry out the operator's instruction. Do not debate it in chat.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Vendor on the extra disk, NVMe stays the live store (operator 2026-12-06)
+## Vendor tree, NVMe stays the live store (operator 2026-12-06)
 
 Operator 2026-12-06, always remember.
 
-Extra-disk vendor, fetch, audit, and dry-run work uses `/mnt/hdd/projects/server/vendor/nix-store`.
+Vendor, fetch, audit, and dry-run work uses `/mnt/hdd/projects/server/vendor/nix-store`.
 
 The default `/nix/store` on surmount-1 is NVMe. Filling that live store during this pass is a bug.
 
-`just vendor`, `just audit-remote`, and `just deploy-dry-run` on surmount-1 for this pass pass `--store` extra-disk, or the recipe equivalent. Leaving `NIX_STORE` unset is a miss.
+`just vendor`, `just audit-remote`, and `just deploy-dry-run` on surmount-1 for this pass pass the vendor `--store`, or the recipe equivalent. Leaving `NIX_STORE` unset is a miss.
 
-The flake ref `path:/mnt/hdd/projects/server` is forbidden, because that copy lands `vendor/nix-store` onto NVMe. WIDTH_EVAL copies the extra-disk `vendor/nix-store` onto NVMe when that flake ref is used. Do not use `path:/mnt/hdd/projects/server`.
+The flake ref `path:/mnt/hdd/projects/server` is forbidden, because that copy lands `vendor/nix-store` onto NVMe. WIDTH_EVAL copies the vendor `vendor/nix-store` onto NVMe when that flake ref is used. Do not use `path:/mnt/hdd/projects/server`.
 
-As versions update, run the Nix pin check (inner 2.36.0, rustc 1.100.1 at nixpkgs-rust `90fcc98f209dfeaaa598e945beb07f767fb5a383`), then the cargo update plus `just audit-remote` pair, then extra-disk vendor. Build or run the extra-disk-store helper before starting that Nix client.
+As versions update, run the Nix pin check (inner 2.36.0, rustc 1.100.1 at nixpkgs-rust `90fcc98f209dfeaaa598e945beb07f767fb5a383`), then the cargo update plus `just audit-remote` pair, then vendor. Build or run the vendor-store helper before starting that Nix client.
 
 Do not print guest disk capacity, SKU, RAM, or IPs. Use% of `/` versus `/mnt/hdd` is allowed as evidence.
 
-This subsection does not license real `just deploy`. This subsection does not license a second extra-disk Nix client.
+This subsection does not license real `just deploy`. This subsection does not license a second vendor Nix client.
 
-This subsection is additive. The sections *Source-only transfer, fetch on the extra disk (operator 2026-11-16)* and *Vendored builds on the extra disk, and 32 jobs (operator 2026-11-16)* stay.
+This subsection is additive. The sections *Source-only transfer, fetch in the vendor tree (operator 2026-11-16)* and *Vendored builds in the vendor tree, and 32 jobs (operator 2026-11-16)* stay.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Laptop dry-run must not copy unsigned extra-disk store (operator 2026-12-07)
+## Laptop dry-run must not copy unsigned vendor store (operator 2026-12-07)
 
 Operator 2026-12-07 unique remaining: `cannot add path '/nix/store/4w7i8bjhf4kmfbf54ll9ch42gzyjw962-cargo-1.100.1' because it lacks a signature by a trusted key`.
 
-`just deploy-dry-run` / `nix run .#deploy-dry-run` on horizon must not realize crane-built `surmount-deploy-host` / `surmount-just-recipe-apps` in a way that copies extra-disk or ssh-ng unsigned cargo onto laptop `/nix/store`. Extra-disk `--store` on surmount-1 is the product path. Do not set `require-sigs` false. Do not weaken substituter trust. A green extra-disk dry-run is not a successful `just deploy`. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+`just deploy-dry-run` / `nix run .#deploy-dry-run` on horizon must not realize crane-built `surmount-deploy-host` / `surmount-just-recipe-apps` in a way that copies vendor or ssh-ng unsigned cargo onto laptop `/nix/store`. Vendor `--store` on surmount-1 is the product path. Do not set `require-sigs` false. Do not weaken substituter trust. A green vendor dry-run is not a successful `just deploy`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Operator-pasted warnings are the job (operator 2026-12-08)
 
-Operator-pasted warnings are the job. Do not expand to other warnings in the same transcript. Do not delete `[patch.crates-io]` git sources to silence a Nix `fetchGit` HEAD-ref warning. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+Operator-pasted warnings are the job. Do not expand to other warnings in the same transcript. Do not delete `[patch.crates-io]` git sources to silence a Nix `fetchGit` HEAD-ref warning. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Dry-run must fail deploy-rs horizon-copy unsigned-cargo class (operator 2026-12-08)
 
-Operator 2026-12-08 unique remaining of the old laptop recipe `just deploy` (`nix run .#deploy`) after a green extra-disk `surmount-deploy-host --dry-run`. That laptop path is the old miss, not current recipe law:
+Operator 2026-12-08 unique remaining of the old laptop recipe `just deploy` (`nix run .#deploy`) after a green vendor `surmount-deploy-host --dry-run`. That laptop path is the old miss, not current recipe law:
 
 ```
 cannot add path '/nix/store/4w7i8bjhf4kmfbf54ll9ch42gzyjw962-cargo-1.100.1' because it lacks a signature by a trusted key
@@ -909,27 +909,27 @@ Cannot build '/nix/store/ndh915n4qfqpj12fbk3a2s2lxqgisd9j-auditable-cargo-1.100.
 
 That class includes laptop realize of deploy-rs against rustc 1.85.0 / glibc 2.40-66, fetching from the binary cache onto horizon `/nix/store` (python3-minimal-3.12.9 / python3.14), then copying bootstrap `.drv` paths to `ssh-ng://nixbuilder@surmount-1`.
 
-Horizon `apps.deploy` and `apps.deploy-dry-run` are extra-disk SSH drivers. Extra-disk-only `apps.deploy-rs-switch` is `nix/deploy-app.nix`. Extra-disk inner dry-run is extra-disk `--store` `run .#deploy-rs-switch -- --dry-run`. Extra-disk inner of `just deploy` is extra-disk `--store` `run .#deploy-rs-switch` without `--dry-run`. Agents still must not run real `just deploy`.
+Horizon `apps.deploy` and `apps.deploy-dry-run` are vendor SSH drivers. Vendor-only `apps.deploy-rs-switch` is `nix/deploy-app.nix`. Vendor inner dry-run is vendor `--store` `run .#deploy-rs-switch -- --dry-run`. Vendor inner of `just deploy` is vendor `--store` `run .#deploy-rs-switch` without `--dry-run`. Agents still must not run real `just deploy`.
 
-A green extra-disk `surmount-deploy-host --dry-run` is not proof `just deploy` will succeed. The dry-run must fail this deploy-rs / horizon-copy / unsigned-cargo class. Do not set `require-sigs` false. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+A green vendor `surmount-deploy-host --dry-run` is not proof `just deploy` will succeed. The dry-run must fail this deploy-rs / horizon-copy / unsigned-cargo class. Do not set `require-sigs` false. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## just deploy and just deploy-dry-run are the same extra-disk client (operator 2026-12-08)
+## just deploy and just deploy-dry-run are the same vendor client (operator 2026-12-08)
 
-Extra-disk dry-run of a different client is not evidence that `just deploy` is safe. `just deploy` and `just deploy-dry-run` are the same extra-disk client. The difference is `--dry-activate` versus real activate. Agents still must not run real `just deploy`. Horizon justfile recipes must not be laptop `nix run .#deploy` or `nix run .#deploy-dry-run`. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+Vendor dry-run of a different client is not evidence that `just deploy` is safe. `just deploy` and `just deploy-dry-run` are the same vendor client. The difference is `--dry-activate` versus real activate. Agents still must not run real `just deploy`. Horizon justfile recipes must not be laptop `nix run .#deploy` or `nix run .#deploy-dry-run`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Extra-disk helper is justfile thin SSH plus extra-disk nix --store run .#deploy-rs-switch (operator 2026-12-09)
+## Vendor helper is justfile thin SSH plus vendor nix --store run .#deploy-rs-switch (operator 2026-12-09)
 
-The extra-disk helper is horizon justfile thin SSH to extra-disk cwd `/mnt/hdd/projects/server` plus extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`. The dry-run recipe adds `--dry-run`. Realize belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/extra-disk-deploy.sh`. Horizon `just deploy` and `just deploy-dry-run` stay thin SSH to extra-disk checkout `/mnt/hdd/projects/server`. Inner command is extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store` `run .#deploy-rs-switch`, with `--dry-run` on the dry-run recipe (`nix/deploy-app.nix` maps `--dry-run` onto `--dry-activate`). 32 jobs, nice 19, idle ionice. Flake ref `.` from that cwd. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents still must not run real `just deploy`. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+The vendor helper is horizon justfile thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`. The dry-run recipe adds `--dry-run`. Realize belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/vendor-deploy.sh`. Horizon `just deploy` and `just deploy-dry-run` stay thin SSH to vendor checkout `/mnt/hdd/projects/server`. Inner command is vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `run .#deploy-rs-switch`, with `--dry-run` on the dry-run recipe (`nix/deploy-app.nix` maps `--dry-run` onto `--dry-activate`). 32 jobs, nice 19, idle ionice. Flake ref `.` from that cwd. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents still must not run real `just deploy`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Extra-disk sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)
+## Vendor sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)
 
-Operator 2026-12-09. Extra-disk sqlite-3.54.1 must not run serial
+Operator 2026-12-09. Vendor sqlite-3.54.1 must not run serial
 `testrunner.tcl mdevtest` as checkPhase. Quoted SAMPLE=`2026-12-09T03:08:12Z`
 mpstat idle 99.39 percent for about 4.5 hours on
 `tclsh testrunner.tcl mdevtest ~walsetlk`. `TSTRNNR_OPTS=~walsetlk` still
 starts that runner. One core utilization is a de facto failure mode.
-Extra-disk sqlite overlay `nix/sqlite-walsetlk-check-overlay.nix` sets
-`doCheck = false`. Do not wait out sqlite tests. Dual-pin
+Vendor sqlite overlay `nix/sqlite-walsetlk-check-overlay.nix` sets
+`doCheck = false`. Do not wait out sqlite tests. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Live root on generation ida79kq8 is bash until leftover step 0 (operator 2026-12-09)
@@ -941,7 +941,7 @@ hits any remote shell. Keep justfile lines 75 through 82 argv shape.
 
 Init-incompatible on dry-activate with systemd interface 2 on both sides
 is a dry-run artifact. Reboot leftover after leftover step 0 is kernel
-6.18.57 to 6.18.66 and systemd 260.5 to 262.2. Dual-pin
+6.18.57 to 6.18.66 and systemd 260.5 to 262.2. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Stalwart 0.16.27 is an in-place binary swap (operator 2026-12-09)
@@ -949,20 +949,20 @@ is a dry-run artifact. Reboot leftover after leftover step 0 is kernel
 Stalwart 0.16.26 to 0.16.27 is an in-place binary swap
 (`nix/packages/stalwart-mail.nix` version 0.16.27). No store migrate this
 switch. Stalwart 1.x is a separate future plan. Do not delete, replace, or
-reimport the live Stalwart data directory. Dual-pin
+reimport the live Stalwart data directory. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) section 3, section 5, and
 this heading.
 
 ## Remaining tracker is GitHub issue 48 (operator 2026-12-09)
 
-Remaining tracker is GitHub issue 48. Do not mint a second issue. Dual-pin
+Remaining tracker is GitHub issue 48. Do not mint a second issue. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## sshguard stays default single-address (operator 2026-12-09)
 
 sshguard stays default single-address. The Operator changes source
 address. Do not set `IPV4_SUBNET` or `IPV6_SUBNET`. fail2ban stays off.
-Port 22 stays open. Do not name a VPN product. Dual-pin
+Port 22 stays open. Do not name a VPN product. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## deploy-rs --checksigs and wrap fail-closed test -r (operator 2026-12-09)
@@ -979,7 +979,7 @@ secret. Agents run dest-contract as nixbuilder and cannot touch
 `/root/keys`. Wrap fail-closed `test -r` before any copy.
 
 Dest-contract cannot touch `/root/keys`. Throwaway key in a nixbuilder
-temp dir. Extra-disk bind replaces only `/nix/store`. Dual-pin
+temp dir. Vendor bind replaces only `/nix/store`. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Secrets are host files; host-local is not secrets (operator 2026-12-09)
@@ -987,7 +987,7 @@ temp dir. Extra-disk bind replaces only `/nix/store`. Dual-pin
 Secrets are host files on surmount-1 referenced by path, never git or
 `/nix/store` (`modules/secrets.nix`). host-local is private config
 (hostname, addressing, public SSH keys, one hashed password), not secrets.
-This plan must not add host-local to horizon's store. Dual-pin
+This plan must not add host-local to horizon's store. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Leftover step 0 is current HEAD plus the trust line (operator 2026-12-09)
@@ -1000,12 +1000,12 @@ the restart list, and recapture. Agents do not run leftover step 0.
 
 1. The Operator generates the key.
 2. The Operator copies the public line to horizon and commits it.
-3. Agents HEAD-bundle re-sync extra-disk.
-4. The Operator runs `git clone --no-local` of extra-disk into a 0700
+3. Agents HEAD-bundle re-sync vendor.
+4. The Operator runs `git clone --no-local` of vendor into a 0700
    `/root` tree.
 5. The Operator runs `cp -a` of host-local into that tree.
 6. The Operator quotes `df -h /nix/store` (kept out of issue 48 comments)
-   against extra-disk `nix path-info -S`.
+   against vendor `nix path-info -S`.
 7. The Operator runs `nixos-rebuild dry-activate --flake
    'path:<absolute tree>#mail-vps'`. That dry-activate builds the full
    closure into live `/nix/store`, so NVMe use happens there. The switch
@@ -1022,11 +1022,11 @@ deploy-rs automatic rollback.
 After leftover step 0, later deploys are `just deploy-dry-run` then real
 `just deploy`, signed and with `--checksigs` on. Agents still must not run
 real `just deploy` unless the Operator overrides. A green dry-run is not a
-successful deploy. Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+successful deploy. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Extra-disk re-sync ownership gate (operator 2026-12-09)
+## Vendor re-sync ownership gate (operator 2026-12-09)
 
-Extra-disk ownership is every path under `/mnt/hdd/projects/server` except
+Vendor ownership is every path under `/mnt/hdd/projects/server` except
 pruned `vendor/` and `host-local/`, owned by nixbuilder, so nixbuilder runs
 git there with no dubious-ownership warning and no `safe.directory`.
 
@@ -1062,7 +1062,7 @@ Stop and re-plan if anything is outside this checkout's tracked, untracked,
 or `.git` files. Stop and re-plan if any symlink target points outside
 `/mnt/hdd/projects/server`. Stop and re-plan if the hard-link list prints
 anything (`chown` would also re-own the same file at a sibling repo's
-`.git/objects` or the extra-disk store). Stop and re-plan if the name list
+`.git/objects` or the vendor store). Stop and re-plan if the name list
 shows `host-local/`, `keys`, `*.sec`, `*.key`, `*.pem`, age or sops key
 files, or anything copied from `/root`. `hosts.txt` is expected and
 allowed.
@@ -1079,7 +1079,7 @@ dir, `.git`, `Cargo.lock`, `Cargo.toml`, and `hosts.txt`. Run
 `git -C /mnt/hdd/projects/server status` with no dubious-ownership warning
 and no `safe.directory`.
 
-Extra-disk re-sync is a horizon `git bundle` of HEAD, extra-disk `git
+Vendor re-sync is a horizon `git bundle` of HEAD, vendor `git
 fetch`, then `git checkout --force --detach` to that HEAD. Before that
 checkout, save any uncommitted tracked diff under
 `/home/hunter/.agents/reports/` first and quote that path.
@@ -1087,7 +1087,7 @@ checkout, save any uncommitted tracked diff under
 Quote untracked names after `git checkout --force --detach`. On the
 f29be35 re-sync those names are seven named scratch paths plus one
 dest-contract file that becomes tracked at f29be35
-(`crates/surmount-deploy-host/tests/extra_disk_non_dry_wrap_must_exec_frozen_ssh_and_checksigs.rs`).
+(`crates/surmount-deploy-host/tests/vendor_non_dry_wrap_must_exec_frozen_ssh_and_checksigs.rs`).
 That dest-contract file never gets `rm`'d. If it is untracked after
 checkout, stop and re-plan. If any untracked name after checkout is not
 one of the seven named scratch paths, stop and re-plan.
@@ -1103,7 +1103,7 @@ removing the five cache paths, quote `git ls-files .cargo` still showing
 
 `home/` is a stray mirror. Nested `secrets/` and `host-local/` under
 `home/hunter/Projects/surmount/surmount-server/` are not the real
-extra-disk `host-local/`. Before `rm -rf home/`, quote
+vendor `host-local/`. Before `rm -rf home/`, quote
 `find home -type f -not -path '*/.git/*' | wc -l` equals 0, and
 `find home/hunter/Projects/surmount/surmount-server/secrets home/hunter/Projects/surmount/surmount-server/host-local -mindepth 1 | wc -l`
 equals 0. If either count is not 0, stop and re-plan.
@@ -1111,23 +1111,23 @@ equals 0. If either count is not 0, stop and re-plan.
 Never touch top-level `vendor/` or `host-local/`. Never `git clean`.
 Never `git clean -x`. Never `chown` or `sudo`.
 
-Proofs after re-sync: extra-disk `git rev-parse HEAD` equals horizon
+Proofs after re-sync: vendor `git rev-parse HEAD` equals horizon
 HEAD; `git status --short | wc -l` equals 0;
 `grep -c '"surmount-builder-1:' hosts/mail-vps/configuration.nix`
 equals 1 when that line is on HEAD.
 
-Never `path:/mnt/hdd/projects/server`. Extra-disk `--store` stays
+Never `path:/mnt/hdd/projects/server`. Vendor `--store` stays
 `/mnt/hdd/projects/server/vendor/nix-store`. Those two meanings stay
 distinct: never `chown` the whole `vendor/` tree; Nix still uses
-`vendor/nix-store` as `--store`. One extra-disk Nix client. Do
-not start extra-disk Nix from this dual-pin work. Dual-pin
+`vendor/nix-store` as `--store`. One vendor Nix client. Do
+not start vendor Nix from this reference work. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Fmt runs before clippy (operator 2026-10-12)
 
 Cargo fmt and nixfmt finish before clippy. `just check` is `fmt`, then `clippy`, then `test`. In `checks.*.ci`, `management-ui-clippy`, `e2e-clippy`, and each wave1 `*-clippy` depend on `management-ui-fmt` and `nix-fmt-check`. Do not list clippy before fmt. Do not let the CI aggregate start clippy beside fmt.
 
-Dual-pin [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Mention is in scope; remote builder and niceness (operator 2026-08-17)
 
@@ -1143,13 +1143,13 @@ not cancel that slice. Agents never reboot. Keep the Eternal Terminal
 window. Agents may run one `just check-remote` at a time, then named
 eval and `just deploy-dry-run`, and report those results. Agents must
 not run real `just deploy` unless the operator overrides. Horizon
-`just deploy` is thin SSH to extra-disk cwd `/mnt/hdd/projects/server`
-plus extra-disk `--store /mnt/hdd/projects/server/vendor/nix-store`
+`just deploy` is thin SSH to vendor cwd `/mnt/hdd/projects/server`
+plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store`
 `nix run .#deploy-rs-switch` without `--dry-run`. That is a real switch.
 Laptop `nix run .#deploy` is the old miss, not current recipe law.
 `just deploy-host` without `--dry-run` runs surmount-deploy-host and
 activates the host. That is a different real switch. Agents must not
-run either. `just deploy-dry-run` is the same extra-disk client with
+run either. `just deploy-dry-run` is the same vendor client with
 `--dry-run`. `just deploy-host -- --dry-run` stays the dry-run.
 `just deploy-host` has no default target.
 
@@ -1238,7 +1238,7 @@ We were wrong to treat the first outage as an unexplained Stopped and to
 ask SHC to restore reachability without a reboot. **Agents never reboot.**
 Do **not** open another ticket to re-argue the Stopped badge.
 
-Ops dual-pin: [docs/OPS.md](docs/OPS.md) section **Remote Nix builder and niced
+Ops reference: [docs/OPS.md](docs/OPS.md) section **Remote Nix builder and niced
 Lake**.
 
 ## Measure hardware before Nix job knobs (operator 2026-08-18)
@@ -1270,7 +1270,7 @@ laptop `nix-daemon` need `/etc/nix/machines` plus
 `builders = @/etc/nix/machines`. A sudo password on that install is a
 local laptop prompt, not proof the laptop is remote. Do **not** publish
 guest RAM, disk, SKU, or IP numbers in git. CPU model plus physical vs
-logical may go in the local implement report only. Dual-pin:
+logical may go in the local implement report only. See also:
 [docs/OPS.md](docs/OPS.md) **Remote Nix builder**.
 
 Assume nothing. Run `inxi` (or `lscpu` / `nproc`) **on the machine you
@@ -1278,4 +1278,4 @@ mean**. Remote mail-host specs go over SSH as `nixbuilder` **without
 sudo** (`just host-inxi`, or `nix shell nixpkgs#inxi -c inxi ...`
 until `pkgs.inxi` is on the guest PATH after deploy). Never treat the
 laptop as the remote. Do **not** set guest `max-jobs` to raw guest
-`nproc`. Dual-pin: [docs/OPS.md](docs/OPS.md) **Host hardware probe**.
+`nproc`. See also: [docs/OPS.md](docs/OPS.md) **Host hardware probe**.

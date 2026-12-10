@@ -1,20 +1,20 @@
-# Horizon `nix run .#deploy` and `nix run .#deploy-dry-run` are extra-disk
+# Horizon `nix run .#deploy` and `nix run .#deploy-dry-run` are vendor
 # SSH drivers. They must not interpolate a deploy-rs store path on the
-# laptop default store. Extra-disk `--store` on surmount-1 is the product
-# path. Extra-disk inner is run .#deploy-rs-switch, with -- --dry-run when
-# extraDiskDryRun is true. Do not wrap openssh. Do not weaken substituter
-# trust. Do not exec extra-disk nix-2.36.0 as a host ELF against live
-# glibc 2.42 (GLIBC_2.43 / GLIBC_2.44 from extra-disk libcurl/libsqlite).
-# Wrap PATH puts extra-disk nix-2.36.0/bin first. LD_LIBRARY_PATH is
-# extra-disk nix-2.36.0 lib so libnixutil.so.2.36.0 loads for child
-# processes. Do not glob extra-disk glibc. Do not exec extra-disk dynamic
-# loader. Extra-disk --store is root via the proven systemd helper class,
+# laptop default store. Vendor `--store` on surmount-1 is the product
+# path. Vendor inner is run .#deploy-rs-switch, with -- --dry-run when
+# vendorDryRun is true. Do not wrap openssh. Do not weaken substituter
+# trust. Do not exec vendor nix-2.36.0 as a host ELF against live
+# glibc 2.42 (GLIBC_2.43 / GLIBC_2.44 from vendor libcurl/libsqlite).
+# Wrap PATH puts vendor nix-2.36.0/bin first. LD_LIBRARY_PATH is
+# vendor nix-2.36.0 lib so libnixutil.so.2.36.0 loads for child
+# processes. Do not glob vendor glibc. Do not exec vendor dynamic
+# loader. Vendor --store is root via the proven systemd helper class,
 # not nixbuilder. Host nix is command -v nix before PATH wrap, or /proc
-# parent exe/cmdline, not current-system hardcoded, not extra-disk
-# nix-2.36.0. Extra-disk `nix run` PATH has neither `id` nor `nix`. Wrap
+# parent exe/cmdline, not current-system hardcoded, not vendor
+# nix-2.36.0. Vendor `nix run` PATH has neither `id` nor `nix`. Wrap
 # PATH needs pkgs.coreutils (makeBinPath). Use coreutils `id`, not PATH
 # `id`.
-{ pkgs, extraDiskDryRun ? true }:
+{ pkgs, vendorDryRun ? true }:
 let
   extraStore = "/mnt/hdd/projects/server/vendor/nix-store";
   checkout = "/mnt/hdd/projects/server";
@@ -22,7 +22,7 @@ let
   hostLocal = "/root/surmount-server/host-local";
   wrapPath = pkgs.lib.makeBinPath [ pkgs.coreutils ];
   program = pkgs.writeTextFile {
-    name = if extraDiskDryRun then "deploy-dry-run-extra-disk" else "deploy-extra-disk";
+    name = if vendorDryRun then "deploy-dry-run-vendor" else "deploy-vendor";
     executable = true;
     text = ''
       #!${pkgs.runtimeShell}
@@ -34,17 +34,17 @@ let
       case "$joined" in
         *"--store /mnt/hdd/projects/server/vendor/nix-store"*) ;;
         *)
-          echo "deploy-dry-run: extra-disk --store missing from argv" >&2
+          echo "deploy-dry-run: vendor --store missing from argv" >&2
           exit 2
           ;;
       esac
       case "$joined" in
         *"path:/mnt/hdd/projects/server/"*)
-          echo "deploy-dry-run: forbidden extra-disk checkout flake ref" >&2
+          echo "deploy-dry-run: forbidden vendor checkout flake ref" >&2
           exit 2
           ;;
       esac
-      is_extra_disk_nix() {
+      is_vendor_nix() {
         case "$1" in
           */vendor/nix-store/*-nix-2.36.0/bin/nix|*-nix-2.36.0/bin/nix)
             return 0
@@ -53,7 +53,7 @@ let
         return 1
       }
       accept_host_nix() {
-        if [ -n "$1" ] && [ -x "$1" ] && ! is_extra_disk_nix "$1"; then
+        if [ -n "$1" ] && [ -x "$1" ] && ! is_vendor_nix "$1"; then
           case "$1" in
             */nix)
               saved_nix="$1"
@@ -65,12 +65,12 @@ let
       }
       if [ -d "$store/nix/store" ]; then
         saved_nix=$(command -v nix || true)
-        if is_extra_disk_nix "$saved_nix"; then
+        if is_vendor_nix "$saved_nix"; then
           saved_nix=""
         fi
         if [ "$(${pkgs.coreutils}/bin/id -u )" -ne 0 ]; then
           echo 'error: changing ownership of "/mnt/hdd/projects/server/vendor/nix-store/nix/store": Invalid argument' >&2
-          echo "deploy-dry-run: extra-disk --store must run as root, not nixbuilder" >&2
+          echo "deploy-dry-run: vendor --store must run as root, not nixbuilder" >&2
           exit 1
         fi
         nix_bin=""
@@ -84,7 +84,7 @@ let
           fi
         done
         if [ -z "$nix_bin" ] || [ ! -x "$nix_bin" ] || [ -z "$nix_prefix" ] || [ ! -e "$nix_prefix/lib/libnixutil.so.2.36.0" ]; then
-          echo "deploy-dry-run: extra-disk nix-2.36.0 with libnixutil.so.2.36.0 not found" >&2
+          echo "deploy-dry-run: vendor nix-2.36.0 with libnixutil.so.2.36.0 not found" >&2
           exit 2
         fi
         export PATH="$nix_prefix/bin:$PATH"
@@ -135,11 +135,11 @@ let
           done
         fi
         if ! accept_host_nix "$saved_nix"; then
-          echo "deploy-dry-run: extra-disk nix-2.36.0 as a host ELF against live glibc is GLIBC_2.43; host nix from /proc missing" >&2
+          echo "deploy-dry-run: vendor nix-2.36.0 as a host ELF against live glibc is GLIBC_2.43; host nix from /proc missing" >&2
           echo "/mnt/hdd/projects/server/vendor/nix-store/nix/store/08ysi4hnvbx2v52vhhdhyq4gjscwn1xj-nix-2.36.0/bin/nix: /nix/store/mh9x87p1lbvvs094jpj7kyacf1r1br09-glibc-2.42-103/lib/libc.so.6: version \`GLIBC_2.43' not found" >&2
           exit 1
         fi
-        extra_disk_in_outer=0
+        vendor_in_outer=0
         walk="''${PPID:-}"
         n=0
         parent_nix=""
@@ -149,7 +149,7 @@ let
             cmd=$(${pkgs.coreutils}/bin/tr '\0' ' ' < "/proc/$walk/cmdline" || true)
             case "$cmd" in
               *"--store /mnt/hdd/projects/server/vendor/nix-store"*)
-                extra_disk_in_outer=1
+                vendor_in_outer=1
                 ;;
             esac
           fi
@@ -168,18 +168,18 @@ let
           fi
           walk="$next"
         done
-        if [ "$extra_disk_in_outer" -ne 1 ]; then
-          echo "deploy-dry-run: extra-disk --store missing from argv" >&2
+        if [ "$vendor_in_outer" -ne 1 ]; then
+          echo "deploy-dry-run: vendor --store missing from argv" >&2
           exit 2
         fi
         if [ -n "$parent_nix" ]; then
           saved_nix="$parent_nix"
         fi
         unset LD_LIBRARY_PATH
-        # Nested extra-disk --store chowns extra-disk store (Invalid argument)
-        # even as root. Parent already has extra-disk store: exec parent nix
-        # without a second --store extra-disk.
-        # Checkout chown to extra-disk Nix user (root). Leave vendor/ alone.
+        # Nested vendor --store chowns vendor store (Invalid argument)
+        # even as root. Parent already has vendor store: exec parent nix
+        # without a second --store vendor.
+        # Checkout chown to vendor Nix user (root). Leave vendor/ alone.
         # rsync -a leaves uid 1000; libgit2 error code 7 on git+file of checkout.
         ${pkgs.coreutils}/bin/chown root:root "$checkout"
         for ent in "$checkout"/.[!.]* "$checkout"/*; do
@@ -193,7 +193,7 @@ let
           esac
           ${pkgs.coreutils}/bin/chown -R root:root "$ent"
         done
-        exec "$saved_nix" --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch${if extraDiskDryRun then " -- --dry-run" else ""} "$@"
+        exec "$saved_nix" --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch${if vendorDryRun then " -- --dry-run" else ""} "$@"
       fi
       rsync -a --delete \
         -e "ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes" \
@@ -213,7 +213,7 @@ let
         remote_args=$(printf '%q ' "$@")
       fi
       exec ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes "${target}" \
-        "cd ${checkout} && ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 run .#deploy-rs-switch${if extraDiskDryRun then " -- --dry-run" else ""} $remote_args"
+        "cd ${checkout} && ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 run .#deploy-rs-switch${if vendorDryRun then " -- --dry-run" else ""} $remote_args"
     '';
   };
 in

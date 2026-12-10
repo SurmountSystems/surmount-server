@@ -81,9 +81,9 @@ assert !(hasInfix "nix run .#deploy-dry-run -- \"$@\"" justfile);
 assert hasInfix "run .#deploy-rs-switch" justfile;
 assert hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" justfile;
 assert !(hasInfix ".grok-scratch" justfile);
-assert !(hasInfix "extra-disk-deploy-dry-run-systemd.sh" justfile);
-assert !(hasInfix "script/extra-disk-deploy.sh" justfile);
-assert !(builtins.pathExists ../script/extra-disk-deploy.sh);
+assert !(hasInfix "vendor-deploy-dry-run-systemd.sh" justfile);
+assert !(hasInfix "script/vendor-deploy.sh" justfile);
+assert !(builtins.pathExists ../script/vendor-deploy.sh);
 assert hasInfix "IdentityFile" justfile;
 {
   ok = "inner-nix-236-not-determinate";

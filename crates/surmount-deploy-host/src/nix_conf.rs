@@ -381,9 +381,9 @@ deploy_host_bind_already() {
   findmnt -n -o SOURCE -T "$1" 2>/dev/null | grep -F -- "$deploy_host_run_nix_conf" >/dev/null 2>&1
 }
 
-# Extra-disk --store overlays /nix/store, so readlink -f /etc/nix/nix.conf
+# Vendor --store overlays /nix/store, so readlink -f /etc/nix/nix.conf
 # fails when that symlink ends in the live NVMe store. Prefer a readable
-# extra-disk nix.conf or NIX_CONF_DIR over skipping gccarch. Host
+# vendor nix.conf or NIX_CONF_DIR over skipping gccarch. Host
 # /etc/nix/nix.conf still wins when it resolves to a regular file.
 deploy_host_resolve_nix_conf() {
   resolved=

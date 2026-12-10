@@ -1,5 +1,5 @@
 # Targeted btop.conf update_ms contract (not the 14-minute module-eval suite).
-# Impure flake pin so a later extra-disk nix-eval can load this file.
+# Impure flake pin so a later vendor nix-eval can load this file.
 # Named contract: shipped conf has update_ms = 1000 so host btop starts
 # at one-second refresh without a flag. Also asserts pkgs.btop is on
 # PATH when surmount.enable, and that activation links the conf for

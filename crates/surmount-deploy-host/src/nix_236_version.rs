@@ -1,8 +1,8 @@
 //! Probe whether a nix binary prints upstream 2.36.0.
 //!
-//! Extra-disk `--store` inner nix has no nix.conf. `--version` must pass
-//! `extra_disk_store_nix_argv` (nix-command flakes as one token,
-//! `require-drop-supplementary-groups false`, extra-disk ssl-cert-file).
+//! Vendor `--store` inner nix has no nix.conf. `--version` must pass
+//! `vendor_store_nix_argv` (nix-command flakes as one token,
+//! `require-drop-supplementary-groups false`, vendor ssl-cert-file).
 //! A wrap script may need PATH `sh` when `/bin/sh` dangles under that overlay.
 
 use std::fs;
@@ -11,11 +11,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::nix_store_flags::extra_disk_store_nix_argv;
+use crate::nix_store_flags::vendor_store_nix_argv;
 
 pub(crate) const PINNED_VERSION: &str = "2.36.0";
 
-const EXTRA_DISK_STORE_URI: &str = "local:///mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_STORE_URI: &str = "local:///mnt/hdd/projects/server/vendor/nix-store";
 
 pub(crate) fn nix_236_version_ok(nix: &Path) -> bool {
     if direct_version_ok(nix, false) {
@@ -34,26 +34,26 @@ pub(crate) fn nix_236_version_ok(nix: &Path) -> bool {
     sh_version_ok(&sh, nix, true)
 }
 
-fn extra_disk_store_uri() -> String {
-    crate::paths::outer_vendor_store_uri().unwrap_or_else(|| EXTRA_DISK_STORE_URI.to_string())
+fn vendor_store_uri() -> String {
+    crate::paths::outer_vendor_store_uri().unwrap_or_else(|| VENDOR_STORE_URI.to_string())
 }
 
-fn direct_version_ok(nix: &Path, extra_disk_flags: bool) -> bool {
+fn direct_version_ok(nix: &Path, vendor_flags: bool) -> bool {
     let mut cmd = Command::new(nix);
     cmd.env_remove("NIX_LOG_FD");
-    if extra_disk_flags {
-        cmd.args(extra_disk_store_nix_argv(&extra_disk_store_uri()));
+    if vendor_flags {
+        cmd.args(vendor_store_nix_argv(&vendor_store_uri()));
     }
     cmd.arg("--version");
     output_is_236(&mut cmd)
 }
 
-fn sh_version_ok(sh: &Path, nix: &Path, extra_disk_flags: bool) -> bool {
+fn sh_version_ok(sh: &Path, nix: &Path, vendor_flags: bool) -> bool {
     let mut cmd = Command::new(sh);
     cmd.env_remove("NIX_LOG_FD");
     cmd.arg(nix);
-    if extra_disk_flags {
-        cmd.args(extra_disk_store_nix_argv(&extra_disk_store_uri()));
+    if vendor_flags {
+        cmd.args(vendor_store_nix_argv(&vendor_store_uri()));
     }
     cmd.arg("--version");
     output_is_236(&mut cmd)

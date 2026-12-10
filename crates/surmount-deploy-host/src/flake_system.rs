@@ -1,7 +1,7 @@
-//! Extra-disk inner nix has no nix.conf. `nix eval builtins.currentSystem`
+//! Vendor inner nix has no nix.conf. `nix eval builtins.currentSystem`
 //! needs `--extra-experimental-features` with one token `nix-command flakes`.
-//! Program is `resolve_tool("nix")`. Argv reuses `extra_disk_store_nix_argv`
-//! including `--store` extra-disk `vendor/nix-store` and empty
+//! Program is `resolve_tool("nix")`. Argv reuses `vendor_store_nix_argv`
+//! including `--store` `vendor/nix-store` and empty
 //! `build-users-group`. Wrap PATH-only `nix` dangles after NVMe GC.
 
 use std::env;
@@ -9,23 +9,23 @@ use std::process::Command;
 
 use crate::error::ToolError;
 
-/// Extra-disk chroot store the eval spawn must pass to `--store`.
+/// Vendor chroot store the eval spawn must pass to `--store`.
 /// `outer_vendor_store_uri` wins when this process already runs under
-/// that store. Fallback is the extra-disk checkout path, not NVMe
+/// that store. Fallback is the vendor checkout path, not NVMe
 /// `/nix/store`.
-const EXTRA_DISK_VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 
 /// `nix eval --impure --raw --expr builtins.currentSystem` using the
-/// 2.36.0 pin, not PATH `nix`. Extra-disk inner nix has no nix.conf.
-/// Argv reuses `extra_disk_store_nix_argv` including `--store`, then
+/// 2.36.0 pin, not PATH `nix`. Vendor inner nix has no nix.conf.
+/// Argv reuses `vendor_store_nix_argv` including `--store`, then
 /// `--extra-experimental-features` with one token `nix-command flakes`
 /// before `eval`.
 pub fn flake_system_command() -> Command {
     let program = crate::tool_path::resolve_tool("nix");
     let mut cmd = Command::new(&program);
     let store = crate::paths::outer_vendor_store_uri()
-        .unwrap_or_else(|| EXTRA_DISK_VENDOR_NIX_STORE.to_string());
-    cmd.args(crate::nix_store_flags::extra_disk_store_nix_argv(&store));
+        .unwrap_or_else(|| VENDOR_NIX_STORE.to_string());
+    cmd.args(crate::nix_store_flags::vendor_store_nix_argv(&store));
     cmd.args([
         "--extra-experimental-features",
         crate::nix_store_flags::NIX_COMMAND_FLAKES,

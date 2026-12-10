@@ -1,9 +1,9 @@
 //! `update-flakes` flake-lock spawn uses `resolve_tool("nix")`, not PATH-only
-//! `Command::new("nix")`. Extra-disk `--store` wrap PATH can dangle after
-//! NVMe GC. Inner nix is the 2.36.0 pin. A root extra-disk client that
+//! `Command::new("nix")`. Vendor `--store` wrap PATH can dangle after
+//! NVMe GC. Inner nix is the 2.36.0 pin. A root vendor client that
 //! talks to default NVMe `/nix/store` chowns that directory and gets
-//! Invalid argument. Argv must reuse `extra_disk_store_nix_argv`
-//! including `--store` extra-disk `vendor/nix-store` and empty
+//! Invalid argument. Argv must reuse `vendor_store_nix_argv`
+//! including `--store` `vendor/nix-store` and empty
 //! `build-users-group`. Inner nix flake lock execs `git`. Spawn PATH
 //! must contain a live git. Wrap PATH NVMe git is not that live git.
 //! Adding `pkgs.git` to wrap `makeBinPath` is the same dangling class.
@@ -11,10 +11,10 @@
 use std::path::Path;
 
 use surmount_deploy_host::{
-    extra_disk_store_nix_argv, flake_lock_update_input_command, resolve_tool,
+    vendor_store_nix_argv, flake_lock_update_input_command, resolve_tool,
 };
 
-const EXTRA_DISK_VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 
 #[test]
 fn update_one_flake_lock_spawn_uses_resolve_tool_not_bare_nix() {
@@ -46,8 +46,8 @@ fn update_one_flake_lock_spawn_uses_resolve_tool_not_bare_nix() {
         "flake-lock command builder must call resolve_tool: {helper}"
     );
     assert!(
-        helper.contains("extra_disk_store_nix_argv"),
-        "flake-lock command builder must reuse extra_disk_store_nix_argv: {helper}"
+        helper.contains("vendor_store_nix_argv"),
+        "flake-lock command builder must reuse vendor_store_nix_argv: {helper}"
     );
     assert!(
         !helper.contains("except_store"),
@@ -73,13 +73,13 @@ fn update_one_flake_lock_spawn_uses_resolve_tool_not_bare_nix() {
     );
     assert!(
         helper.contains("git_from_vendor_store") || helper.contains("child_path_with_git"),
-        "flake-lock command builder must look up extra-disk vendor store git onto PATH: {helper}"
+        "flake-lock command builder must look up vendor store git onto PATH: {helper}"
     );
 
     let wrap = include_str!("../../../nix/packages/surmount-deploy-host.nix");
     assert!(
         !wrap.contains("pkgs.git"),
-        "do not wrap pkgs.git as the extra-disk GC fix: wrap PATH NVMe git dangles"
+        "do not wrap pkgs.git as the vendor GC fix: wrap PATH NVMe git dangles"
     );
     assert!(!wrap.contains("pkgs.openssh"), "do not wrap pkgs.openssh");
 
@@ -91,14 +91,14 @@ fn update_one_flake_lock_spawn_uses_resolve_tool_not_bare_nix() {
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let extra = extra_disk_store_nix_argv(EXTRA_DISK_VENDOR_NIX_STORE);
+    let extra = vendor_store_nix_argv(VENDOR_NIX_STORE);
     assert!(
         args.windows(2).any(|w| {
             w[0] == "--store"
                 && w[1].contains("/mnt/hdd/projects/server")
                 && w[1].contains("vendor/nix-store")
         }),
-        "flake-lock argv must pass --store extra-disk vendor/nix-store: {args:?}"
+        "flake-lock argv must pass --store vendor/nix-store: {args:?}"
     );
     assert!(
         args.windows(3)
@@ -119,7 +119,7 @@ fn update_one_flake_lock_spawn_uses_resolve_tool_not_bare_nix() {
     assert!(
         args.windows(extra.len())
             .any(|window| window == extra.as_slice()),
-        "flake-lock argv must include extra_disk_store_nix_argv including --store: {args:?}"
+        "flake-lock argv must include vendor_store_nix_argv including --store: {args:?}"
     );
 
     let path = cmd

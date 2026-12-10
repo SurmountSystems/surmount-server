@@ -1,8 +1,8 @@
 //! `just audit-remote` `nix_build_command` spawns a live file.
 //! If `resolve_tool("nice")` is a file, the program is that nice, argv
 //! `-n 19`, then `resolve_tool("nix")`. If nice is not a file, the
-//! program is `resolve_tool("nix")`. Extra-disk `--store` wrap PATH can
-//! dangle after NVMe GC. Inner argv includes extra-disk `--store`,
+//! program is `resolve_tool("nix")`. Vendor `--store` wrap PATH can
+//! dangle after NVMe GC. Inner argv includes vendor `--store`,
 //! empty `build-users-group`, and extra-experimental-features as one
 //! token `nix-command flakes`. Jobs stay 32. `--ignore` stays absent.
 //! A spawn os error 2 from this command must name the program path.
@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use surmount_deploy_host::{
-    extra_disk_store_nix_argv, missing_program_message, nix_build_args, nix_build_command,
+    vendor_store_nix_argv, missing_program_message, nix_build_args, nix_build_command,
     pinned_nix_executable, resolve_tool, spawn_failure_message, spawn_nix_build_command,
     try_nix_build_command,
 };
 
-const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 
 #[test]
 fn nix_build_command_uses_resolve_tool_for_nice_and_nix() {
@@ -49,8 +49,8 @@ fn nix_build_command_uses_resolve_tool_for_nice_and_nix() {
         "nix_build_command must not pass bare string nix as the exec target: {func}"
     );
     assert!(
-        func.contains("extra_disk_store_nix_argv"),
-        "nix_build_command inner nix argv must include extra_disk_store_nix_argv: {func}"
+        func.contains("vendor_store_nix_argv"),
+        "nix_build_command inner nix argv must include vendor_store_nix_argv: {func}"
     );
     assert!(
         func.contains("--extra-experimental-features")
@@ -127,16 +127,16 @@ fn nix_build_command_uses_resolve_tool_for_nice_and_nix() {
             );
         }
     }
-    let extra = extra_disk_store_nix_argv(EXTRA_DISK_STORE);
+    let extra = vendor_store_nix_argv(VENDOR_STORE);
     assert!(
         cmd_args.windows(extra.len()).any(|w| w == extra.as_slice()),
-        "inner nix argv must include extra_disk_store_nix_argv: {cmd_args:?}"
+        "inner nix argv must include vendor_store_nix_argv: {cmd_args:?}"
     );
     assert!(
         cmd_args
             .windows(2)
-            .any(|w| w[0] == "--store" && w[1] == EXTRA_DISK_STORE),
-        "inner nix argv must pass extra-disk --store: {cmd_args:?}"
+            .any(|w| w[0] == "--store" && w[1] == VENDOR_STORE),
+        "inner nix argv must pass vendor --store: {cmd_args:?}"
     );
     assert!(
         cmd_args

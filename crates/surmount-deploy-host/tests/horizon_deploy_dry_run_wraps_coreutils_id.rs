@@ -1,10 +1,10 @@
-//! Extra-disk `nix run .#deploy-dry-run` wrap PATH needs `pkgs.coreutils`
+//! Vendor `nix run .#deploy-dry-run` wrap PATH needs `pkgs.coreutils`
 //! (`makeBinPath` / writeTextFile path). Bare PATH `id` is forbidden.
-//! Extra-disk `--store` as root still fail-closed (chown Invalid argument)
-//! using coreutils `id`, not PATH `id`. Host nix for extra-disk `--store`
+//! Vendor `--store` as root still fail-closed (chown Invalid argument)
+//! using coreutils `id`, not PATH `id`. Host nix for vendor `--store`
 //! must not be empty after `nix run` with a PATH that has no nix.
 //!
-//! Unique remaining this dest-contract would have caught (quoted extra-disk
+//! Unique remaining this dest-contract would have caught (quoted vendor
 //! `nix run .#deploy-dry-run`, store `/mnt/hdd/projects/server/vendor/nix-store`,
 //! CWD `/mnt/hdd/projects/server`, flake `.`, NIX_STORE unset):
 //!
@@ -12,32 +12,32 @@
 //!
 //! ```text
 //! this derivation will be built:
-//!   /nix/store/b5a677a5ls9nkg58dh0hiw53sdnf8pw1-deploy-dry-run-extra-disk.drv
-//! building '/nix/store/b5a677a5ls9nkg58dh0hiw53sdnf8pw1-deploy-dry-run-extra-disk.drv'...
-//! /nix/store/7c2657iab68p3sqs6zlwkm7gsm8k9f20-deploy-dry-run-extra-disk: line 21: id: command not found
-//! /nix/store/7c2657iab68p3sqs6zlwkm7gsm8k9f20-deploy-dry-run-extra-disk: line 21: [: : integer expected
-//! deploy-dry-run: host nix for extra-disk --store missing
+//!   /nix/store/b5a677a5ls9nkg58dh0hiw53sdnf8pw1-deploy-dry-run-vendor.drv
+//! building '/nix/store/b5a677a5ls9nkg58dh0hiw53sdnf8pw1-deploy-dry-run-vendor.drv'...
+//! /nix/store/7c2657iab68p3sqs6zlwkm7gsm8k9f20-deploy-dry-run-vendor: line 21: id: command not found
+//! /nix/store/7c2657iab68p3sqs6zlwkm7gsm8k9f20-deploy-dry-run-vendor: line 21: [: : integer expected
+//! deploy-dry-run: host nix for vendor --store missing
 //! ```
 //!
-//! Do not require `/run/current-system/sw/bin/nix`. Do not exec extra-disk
-//! `ld-linux-x86-64.so.2`. Do not glob extra-disk `*-glibc-2.44*/lib`. PATH
-//! wrap extra-disk nix-2.36.0/bin first. `LD_LIBRARY_PATH` extra-disk
-//! nix-2.36.0 lib (`libnixutil.so.2.36.0`). Exec extra-disk nix-2.36.0 after
+//! Do not require `/run/current-system/sw/bin/nix`. Do not exec vendor
+//! `ld-linux-x86-64.so.2`. Do not glob vendor `*-glibc-2.44*/lib`. PATH
+//! wrap vendor nix-2.36.0/bin first. `LD_LIBRARY_PATH` vendor
+//! nix-2.36.0 lib (`libnixutil.so.2.36.0`). Exec vendor nix-2.36.0 after
 //! that wrap, or a host nix found without current-system. Do not set
 //! `require-sigs` false. Do not wrap `pkgs.openssh`. Do not use flake ref
 //! `path:/mnt/hdd/projects/server`.
 
 const UNIQUE_REMAINING: &str = concat!(
     "this derivation will be built:\n",
-    "  /nix/store/b5a677a5ls9nkg58dh0hiw53sdnf8pw1-deploy-dry-run-extra-disk.drv\n",
-    "building '/nix/store/b5a677a5ls9nkg58dh0hiw53sdnf8pw1-deploy-dry-run-extra-disk.drv'...\n",
-    "/nix/store/7c2657iab68p3sqs6zlwkm7gsm8k9f20-deploy-dry-run-extra-disk: line 21: id: command not found\n",
-    "/nix/store/7c2657iab68p3sqs6zlwkm7gsm8k9f20-deploy-dry-run-extra-disk: line 21: [: : integer expected\n",
-    "deploy-dry-run: host nix for extra-disk --store missing"
+    "  /nix/store/b5a677a5ls9nkg58dh0hiw53sdnf8pw1-deploy-dry-run-vendor.drv\n",
+    "building '/nix/store/b5a677a5ls9nkg58dh0hiw53sdnf8pw1-deploy-dry-run-vendor.drv'...\n",
+    "/nix/store/7c2657iab68p3sqs6zlwkm7gsm8k9f20-deploy-dry-run-vendor: line 21: id: command not found\n",
+    "/nix/store/7c2657iab68p3sqs6zlwkm7gsm8k9f20-deploy-dry-run-vendor: line 21: [: : integer expected\n",
+    "deploy-dry-run: host nix for vendor --store missing"
 );
 
 const UNIQUE_REMAINING_ID: &str = "id: command not found";
-const UNIQUE_REMAINING_HOST_NIX: &str = "deploy-dry-run: host nix for extra-disk --store missing";
+const UNIQUE_REMAINING_HOST_NIX: &str = "deploy-dry-run: host nix for vendor --store missing";
 const UNIQUE_REMAINING_CHOWN: &str = concat!(
     "error: changing ownership of ",
     "\"/mnt/hdd/projects/server/vendor/nix-store/nix/store\": Invalid argument"
@@ -47,7 +47,7 @@ const CURRENT_SYSTEM_NIX: &str = "/run/current-system/sw/bin/nix";
 const LD_LINUX: &str = "ld-linux-x86-64.so.2";
 const GLIBC_GLOB: &str = "*-glibc-2.44*/lib";
 const LIBNIXUTIL: &str = "libnixutil.so.2.36.0";
-const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 
 fn driver_text() -> &'static str {
@@ -117,16 +117,16 @@ fn uses_coreutils_id(driver: &str) -> bool {
     body.contains(COREUTILS_ID) && body.contains("id -u")
 }
 
-fn finds_host_nix_without_current_system_or_execs_wrapped_extra_disk_nix(driver: &str) -> bool {
+fn finds_host_nix_without_current_system_or_execs_wrapped_vendor_nix(driver: &str) -> bool {
     let body = non_comment_lines(driver).join("\n");
     let parent = body.contains("/proc/")
         && (body.contains("/exe") || body.contains("PPID") || body.contains("$PPID"));
-    let extra_disk_exec = body.contains("nix_bin")
+    let vendor_exec = body.contains("nix_bin")
         && (body.contains("saved_nix=\"$nix_bin\"")
             || body.contains("saved_nix=$nix_bin")
             || body.contains("exec \"$nix_bin\"")
             || body.contains("exec $nix_bin"));
-    parent || extra_disk_exec
+    parent || vendor_exec
 }
 
 fn make_bin_path_has_coreutils(driver: &str) -> bool {
@@ -158,16 +158,16 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
     );
     assert!(
         uses_coreutils_id(driver),
-        "extra-disk --store as root still fail-closed ({UNIQUE_REMAINING_CHOWN}) using coreutils `id`, not PATH `id`; unique remaining {UNIQUE_REMAINING}: {driver}"
+        "vendor --store as root still fail-closed ({UNIQUE_REMAINING_CHOWN}) using coreutils `id`, not PATH `id`; unique remaining {UNIQUE_REMAINING}: {driver}"
     );
     assert!(
         driver.contains(UNIQUE_REMAINING_CHOWN),
-        "non-root extra-disk --store must still quote {UNIQUE_REMAINING_CHOWN}: {driver}"
+        "non-root vendor --store must still quote {UNIQUE_REMAINING_CHOWN}: {driver}"
     );
 
     assert!(
-        finds_host_nix_without_current_system_or_execs_wrapped_extra_disk_nix(driver),
-        "host nix for extra-disk --store must not be empty after nix run with a PATH that has no nix; exec extra-disk nix-2.36.0 after PATH wrap plus LD_LIBRARY_PATH, or find host nix without current-system; unique remaining {UNIQUE_REMAINING_HOST_NIX}: {driver}"
+        finds_host_nix_without_current_system_or_execs_wrapped_vendor_nix(driver),
+        "host nix for vendor --store must not be empty after nix run with a PATH that has no nix; exec vendor nix-2.36.0 after PATH wrap plus LD_LIBRARY_PATH, or find host nix without current-system; unique remaining {UNIQUE_REMAINING_HOST_NIX}: {driver}"
     );
     assert!(
         !driver.contains(CURRENT_SYSTEM_NIX),
@@ -177,30 +177,30 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
     let execs = exec_lines(driver);
     assert!(
         !execs.is_empty(),
-        "horizon driver must still exec extra-disk --store dry-run; unique remaining {UNIQUE_REMAINING}"
+        "horizon driver must still exec vendor --store dry-run; unique remaining {UNIQUE_REMAINING}"
     );
     for line in &execs {
         assert!(
             !line.contains(LD_LINUX),
-            "do not exec extra-disk {LD_LINUX}: {line}"
+            "do not exec vendor {LD_LINUX}: {line}"
         );
         assert!(
             !line.contains("--library-path"),
-            "do not exec extra-disk ld-linux --library-path: {line}"
+            "do not exec vendor ld-linux --library-path: {line}"
         );
     }
     let body = non_comment_lines(driver).join("\n");
     assert!(
         !body.contains(LD_LINUX),
-        "driver must not name extra-disk {LD_LINUX}: {driver}"
+        "driver must not name vendor {LD_LINUX}: {driver}"
     );
     assert!(
         !body.contains(GLIBC_GLOB) && !body.contains("*-glibc-2.44"),
-        "driver must not glob extra-disk {GLIBC_GLOB}: {driver}"
+        "driver must not glob vendor {GLIBC_GLOB}: {driver}"
     );
     assert!(
         path_wraps_pinned_nix_bin_before_exec(driver),
-        "wrap PATH must put extra-disk nix-2.36.0/bin first: {driver}"
+        "wrap PATH must put vendor nix-2.36.0/bin first: {driver}"
     );
     assert!(
         driver.contains(LIBNIXUTIL),
@@ -208,12 +208,12 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
     );
     assert!(
         nix_lib_on_dynamic_loader(driver),
-        "PATH wrap must put extra-disk nix-2.36.0 lib on LD_LIBRARY_PATH for {LIBNIXUTIL}: {driver}"
+        "PATH wrap must put vendor nix-2.36.0 lib on LD_LIBRARY_PATH for {LIBNIXUTIL}: {driver}"
     );
 
     assert!(
-        driver.contains(&format!("--store {EXTRA_DISK_STORE}")),
-        "horizon driver must pass extra-disk --store on surmount-1: {driver}"
+        driver.contains(&format!("--store {VENDOR_STORE}")),
+        "horizon driver must pass vendor --store on surmount-1: {driver}"
     );
     assert!(
         !driver.contains("require-sigs"),
@@ -226,13 +226,13 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
     assert!(
         !driver.contains("packages.surmount-deploy-host")
             && !driver.contains("surmount-just-recipe-apps"),
-        "horizon driver must not realize the crane farm (unsigned extra-disk cargo): {driver}"
+        "horizon driver must not realize the crane farm (unsigned vendor cargo): {driver}"
     );
     let forbidden_checkout_ref = format!("{FORBIDDEN_PATH_FLAKE}\"");
     assert!(
         !driver.contains(&forbidden_checkout_ref)
             && !driver.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-        "forbidden extra-disk checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
+        "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
     );
     if let Some(bin_path) = make_bin_path_slice(driver) {
         assert!(
@@ -254,11 +254,11 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
     );
     assert!(
         driver.contains("run .#deploy-rs-switch"),
-        "coreutils-id dest-contract extra-disk inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
+        "coreutils-id dest-contract vendor inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),
-        "extra-disk dry-run stays 32 jobs: {driver}"
+        "vendor dry-run stays 32 jobs: {driver}"
     );
     assert!(
         driver.contains("program = \"${program}\""),

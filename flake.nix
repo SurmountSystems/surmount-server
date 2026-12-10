@@ -423,9 +423,9 @@
         surmount-mail = self.nixosConfigurations.mail-vps;
       };
 
-      # Node schema for deploy-rs. Extra-disk-only apps.deploy-rs-switch is
+      # Node schema for deploy-rs. Vendor-only apps.deploy-rs-switch is
       # nix/deploy-app.nix. Horizon apps.deploy and apps.deploy-dry-run are
-      # extra-disk SSH drivers (nix/deploy-dry-run-horizon.nix).
+      # vendor SSH drivers (nix/deploy-dry-run-horizon.nix).
       deploy = import ./nix/deploy-node.nix { inherit self deploy-rs; };
 
       packages = forAllSystems (
@@ -799,27 +799,27 @@
         }
         // import ./nix/just-recipe-apps.nix { inherit self system; }
         // {
-          # Extra-disk-only deploy-rs switcher. Horizon nix run .#deploy
-          # must not interpolate this file (unsigned extra-disk cargo).
+          # Vendor-only deploy-rs switcher. Horizon nix run .#deploy
+          # must not interpolate this file (unsigned vendor cargo).
           deploy-rs-switch = import ./nix/deploy-app.nix {
             inherit system deploy-rs;
             pkgs = mkPkgsBare system;
           };
           # Horizon nix run must not realize deploy-rs or the crane farm
-          # (unsigned extra-disk cargo-1.100.1). Extra-disk --store on
-          # surmount-1. extraDiskDryRun = false is the real extra-disk
+          # (unsigned vendor cargo-1.100.1). Vendor --store on
+          # surmount-1. vendorDryRun = false is the real vendor
           # inner (run .#deploy-rs-switch without --dry-run). Agents must
           # not run real just deploy.
           deploy = import ./nix/deploy-dry-run-horizon.nix {
             pkgs = mkPkgsBare system;
-            extraDiskDryRun = false;
+            vendorDryRun = false;
           };
           deploy-dry-run =
             (import ./nix/deploy-dry-run-check.nix {
               inherit self system;
               app = import ./nix/deploy-dry-run-horizon.nix {
                 pkgs = mkPkgsBare system;
-                extraDiskDryRun = true;
+                vendorDryRun = true;
               };
             }).deploy-dry-run;
         }

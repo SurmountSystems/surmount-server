@@ -101,12 +101,12 @@ let
       "horizon apps.deploy must not interpolate nix/deploy-app.nix"
     else if !hasInfix "deploy-rs-switch = import ./nix/deploy-app.nix" flakeText then
       "flake apps.deploy-rs-switch must import nix/deploy-app.nix"
-    else if !hasInfix "extraDiskDryRun = false" flakeText then
-      "horizon apps.deploy extra-disk inner must set extraDiskDryRun = false"
+    else if !hasInfix "vendorDryRun = false" flakeText then
+      "horizon apps.deploy vendor inner must set vendorDryRun = false"
     else if !hasInfix "run .#deploy-rs-switch" horizonText then
-      "horizon extra-disk SSH driver must run .#deploy-rs-switch"
+      "horizon vendor SSH driver must run .#deploy-rs-switch"
     else if !hasInfix "--dry-run" horizonText then
-      "horizon extra-disk dry-run inner must pass --dry-run so dry-run realizes deploy-rs on extra-disk"
+      "horizon vendor dry-run inner must pass --dry-run so dry-run realizes deploy-rs on vendor"
     else if hasInfix ''"deploy"'' appsText then
       "nix run .#deploy must not be the surmount-deploy-host argv0 symlink"
     else if !hasInfix ''"deploy-dry-run"'' appsText then
@@ -123,18 +123,18 @@ let
       || !hasInfix "run .#deploy-rs-switch" justText
       || !hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" justText
       || hasInfix ".grok-scratch" justText
-      || hasInfix "extra-disk-deploy-dry-run-systemd.sh" justText
-      || hasInfix "script/extra-disk-deploy.sh" justText then
-      "just deploy recipes must be thin SSH to extra-disk --store run .#deploy-rs-switch"
-    else if builtins.pathExists ../script/extra-disk-deploy.sh then
-      "naive script/extra-disk-deploy.sh must not be the product helper"
+      || hasInfix "vendor-deploy-dry-run-systemd.sh" justText
+      || hasInfix "script/vendor-deploy.sh" justText then
+      "just deploy recipes must be thin SSH to vendor --store run .#deploy-rs-switch"
+    else if builtins.pathExists ../script/vendor-deploy.sh then
+      "naive script/vendor-deploy.sh must not be the product helper"
     else
       null;
 
   tokens = [
     "deploy-rs-rollback-ok"
     "deploy-app-references-deploy-rs"
-    "deploy-dry-run-realizes-deploy-rs-extra-disk"
+    "deploy-dry-run-realizes-deploy-rs-vendor"
   ];
 
   textOk = if sourceProblems == null then tokens else throw ("deploy-rs-rollback: " + sourceProblems);

@@ -47,8 +47,8 @@ for this dump is `/mnt/hdd/projects/server`, so the trees land on
 
 When testing, transfer only source from horizon to surmount-1. Do not
 upload `vendor/`, `target/`, the cargo registry, or a Nix store from
-horizon. Vendor and fetch dependencies on surmount-1, in the checkout
-`/mnt/hdd/projects/server` on the extra disk. The cargo lock write
+horizon. Vendor and fetch dependencies on surmount-1, in the vendor tree
+`/mnt/hdd/projects/server`. The cargo lock write
 inside `nix run .#update-software` is the lock step. Builds, audits,
 and tests run on surmount-1.
 `just check-remote` and `nix build` on horizon are the laptop Nix client. That client copies the closure back and uses horizon's network. Do not run them for this mail-host check. SSH to surmount-1 and run the build there. The SSH channel carries the log, not the store. Dependencies are fetched by surmount-1 onto `/mnt/hdd`.

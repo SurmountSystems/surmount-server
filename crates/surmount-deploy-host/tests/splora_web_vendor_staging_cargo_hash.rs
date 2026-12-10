@@ -1,8 +1,8 @@
-//! `splora-web` fetchCargoVendor `cargoHash` must match extra-disk unique
+//! `splora-web` fetchCargoVendor `cargoHash` must match vendor unique
 //! remaining vendor-staging `got`. Fail closed if specified is still the
 //! stale pin while unique remaining is the quoted `got`.
 //!
-//! Unique remaining this dest-contract would have caught (quoted extra-disk
+//! Unique remaining this dest-contract would have caught (quoted vendor
 //! recapture START=`2026-12-08T18:18:47Z` END=`2026-12-08T18:21:35Z` EXIT=1):
 //!
 //! ```text
@@ -56,7 +56,7 @@ fn splora_web_cargo_hash_matches_quoted_vendor_staging_got() {
     );
     assert!(
         PIN.contains(&got_assignment),
-        "splora-web cargoHash must be the quoted extra-disk vendor-staging got {QUOTED_GOT}; unique remaining {UNIQUE_REMAINING}"
+        "splora-web cargoHash must be the quoted vendor-staging got {QUOTED_GOT}; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !PIN.contains("require-sigs"),
@@ -68,6 +68,6 @@ fn splora_web_cargo_hash_matches_quoted_vendor_staging_got() {
     );
     assert!(
         !PIN.contains("path:/mnt/hdd/projects/server"),
-        "forbidden extra-disk checkout flake ref path:/mnt/hdd/projects/server"
+        "forbidden vendor checkout flake ref path:/mnt/hdd/projects/server"
     );
 }

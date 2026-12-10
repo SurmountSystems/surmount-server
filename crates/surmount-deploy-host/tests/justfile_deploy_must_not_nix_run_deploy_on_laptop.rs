@@ -1,11 +1,11 @@
 //! Horizon `just deploy` and `just deploy-dry-run` must be thin SSH to
-//! extra-disk `--store` `run .#deploy-rs-switch`. They must not be a
+//! vendor `--store` `run .#deploy-rs-switch`. They must not be a
 //! laptop Nix client that runs `nix run .#deploy` or
 //! `nix run .#deploy-dry-run`. GREEN is impossible while justfile
-//! command lines contain `.grok-scratch` or `script/extra-disk-deploy.sh`.
+//! command lines contain `.grok-scratch` or `script/vendor-deploy.sh`.
 //!
 //! Unique remaining this dest-contract would have caught (quoted Operator
-//! `just deploy` paste 2026-12-08 after a green extra-disk dry-run of a
+//! `just deploy` paste 2026-12-08 after a green vendor dry-run of a
 //! different client):
 //!
 //! ```text
@@ -17,9 +17,9 @@
 //! That class fetched from the binary cache onto horizon `/nix/store`,
 //! built `deploy-rs-1.0.0.drv` and `deploy-rs-mail-vps.drv` on the laptop,
 //! then copied bootstrap `.drv` paths to live ssh-ng nixbuilder on
-//! surmount-1. Extra-disk dry-run of a different client is not evidence
+//! surmount-1. Vendor dry-run of a different client is not evidence
 //! that `just deploy` is safe. `just deploy` and `just deploy-dry-run`
-//! are the same extra-disk client. The difference is `--dry-activate`
+//! are the same vendor client. The difference is `--dry-activate`
 //! versus real activate. Agents still must not run real `just deploy`.
 //! Do not set `require-sigs` false. Do not wrap `pkgs.openssh`. Do not
 //! use flake ref `path:/mnt/hdd/projects/server`.
@@ -31,11 +31,11 @@ const UNIQUE_REMAINING: &str = concat!(
 
 const LAPTOP_DEPLOY: &str = "nix run .#deploy -- \"$@\"";
 const LAPTOP_DEPLOY_DRY: &str = "nix run .#deploy-dry-run -- \"$@\"";
-const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 const RUN_SWITCH: &str = "run .#deploy-rs-switch";
 const GROK_SCRATCH: &str = ".grok-scratch";
-const SCRATCH_HELPER: &str = "extra-disk-deploy-dry-run-systemd.sh";
-const IN_TREE_HELPER: &str = "script/extra-disk-deploy.sh";
+const SCRATCH_HELPER: &str = "vendor-deploy-dry-run-systemd.sh";
+const IN_TREE_HELPER: &str = "script/vendor-deploy.sh";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 
 fn just_text() -> &'static str {
@@ -43,7 +43,7 @@ fn just_text() -> &'static str {
 }
 
 fn in_tree_naive_helper() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../script/extra-disk-deploy.sh")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../script/vendor-deploy.sh")
 }
 
 /// Recipe and helper dest-contracts scan command lines, not comments.
@@ -113,14 +113,14 @@ fn recipe_body(just: &str, name: &str) -> String {
     body.join("\n")
 }
 
-fn body_is_thin_ssh_to_extra_disk_switch(body: &str) -> bool {
+fn body_is_thin_ssh_to_vendor_switch(body: &str) -> bool {
     let cmd = command_text(body);
     cmd.contains("ssh")
         && cmd.contains("IdentityFile")
         && cmd.contains("id_ed25519")
         && cmd.contains("BatchMode=yes")
         && cmd.contains("IdentitiesOnly=yes")
-        && cmd.contains(&format!("--store {EXTRA_DISK_STORE}"))
+        && cmd.contains(&format!("--store {VENDOR_STORE}"))
         && cmd.contains(RUN_SWITCH)
         && cmd.contains("max-jobs 32")
         && cmd.contains("cores 32")
@@ -204,8 +204,8 @@ fn justfile_deploy_must_not_nix_run_deploy_on_laptop() {
         "GREEN is impossible while justfile contains `{SCRATCH_HELPER}` or `{IN_TREE_HELPER}`; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        body_is_thin_ssh_to_extra_disk_switch(&deploy),
-        "just deploy must be thin SSH to extra-disk `--store {EXTRA_DISK_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        body_is_thin_ssh_to_vendor_switch(&deploy),
+        "just deploy must be thin SSH to vendor `--store {VENDOR_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
     assert!(
         !deploy.contains("require-sigs"),
@@ -213,7 +213,7 @@ fn justfile_deploy_must_not_nix_run_deploy_on_laptop() {
     );
     assert!(
         !deploy.contains(FORBIDDEN_PATH_FLAKE),
-        "forbidden extra-disk checkout flake ref {FORBIDDEN_PATH_FLAKE}: {deploy}"
+        "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {deploy}"
     );
 
     let dry_cmd = command_text(&dry);
@@ -226,12 +226,12 @@ fn justfile_deploy_must_not_nix_run_deploy_on_laptop() {
         "justfile must not contain laptop client `{LAPTOP_DEPLOY_DRY}`; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        body_is_thin_ssh_to_extra_disk_switch(&dry),
-        "just deploy-dry-run must be thin SSH to extra-disk `--store {EXTRA_DISK_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {dry}"
+        body_is_thin_ssh_to_vendor_switch(&dry),
+        "just deploy-dry-run must be thin SSH to vendor `--store {VENDOR_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {dry}"
     );
     assert!(
         dry.contains("--dry-run"),
-        "just deploy-dry-run extra-disk inner must pass --dry-run; unique remaining {UNIQUE_REMAINING}: {dry}"
+        "just deploy-dry-run vendor inner must pass --dry-run; unique remaining {UNIQUE_REMAINING}: {dry}"
     );
     assert!(
         !dry.contains("require-sigs"),
@@ -239,7 +239,7 @@ fn justfile_deploy_must_not_nix_run_deploy_on_laptop() {
     );
     assert!(
         !dry.contains(FORBIDDEN_PATH_FLAKE),
-        "forbidden extra-disk checkout flake ref {FORBIDDEN_PATH_FLAKE}: {dry}"
+        "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {dry}"
     );
     assert!(
         !in_tree_naive_helper().is_file(),

@@ -13,7 +13,7 @@ product `script/*.sh` drivers.)
 **Prior:** 2026-08-18 (tls-key install mode was **0640**
 `surmount-ui:surmount-tls`; laptop renew stages tls-cert/tls-key.
 Prior 2026-08-12: session-secret EnvironmentFile shape +
-nostr-allowlist one-shot for public edge B4; dual-pin OPS/SECURITY)
+nostr-allowlist one-shot for public edge B4; referenced in OPS/SECURITY)
 **Operator direction:** [operator-direction.md](operator-direction.md)
 **Companions:** [hygiene.md](hygiene.md) (top rule), [SECURITY.md](SECURITY.md),
 [DATASTORES.md](DATASTORES.md), [glossary.md](glossary.md),
@@ -207,7 +207,7 @@ See section on disk below and
 | Age admin identity | yes (**workstation only**) | **never on VPS as admin**; install bridge **refuses** `kind=age-admin` unless `--allow-age-admin-install` | encrypt / recovery |
 | DiskStation AFP LAN password | yes (`kind=synology-afp`, host `DS1513` or `DS3018xs`; one item per NAS; host id is the label, not the AFP IPv4). Intake also writes GNOME NetworkPassword (`protocol=afp`, `server` = host id and `<id>.local`, never an IPv4) so Nautilus / raw gio remember | **never on VPS**; install bridge **always refuses** this kind | laptop `just diskstation-afp-mount -- --host DS1513` (optional `--afp-host` IPv4 / `--uri` for reach only); gio AFP |
 | SSH operator key / authorized_keys | SSH agent + host-local | host-local overlay (not public `hosts/`) | sshd / deploy lockout check |
-| Machine xAI console API key (grok-oss on surmount-1) | laptop L0 staging under `$GROK_HOME/l0-remote-console-key/<host>/` (never git) | `/home/grok/.grok/console.env` (`XAI_API_KEY`, mode **0600**) plus `/home/grok/.grok/machine-console-auth.toml` (`preferred_method = "api_key"` only; no key bytes) | guest grok-oss TUI. **Console API credits**, not included SuperGrok period limits, not SuperGrok dollar credits. Guest has no git and no GitHub SSH. Signed commits stay on the laptop. L0 workflow is grok-oss `remote-1`. Dual-pin [OPS.md](OPS.md) |
+| Machine xAI console API key (grok-oss on surmount-1) | laptop L0 staging under `$GROK_HOME/l0-remote-console-key/<host>/` (never git) | `/home/grok/.grok/console.env` (`XAI_API_KEY`, mode **0600**) plus `/home/grok/.grok/machine-console-auth.toml` (`preferred_method = "api_key"` only; no key bytes) | guest grok-oss TUI. **Console API credits**, not included SuperGrok period limits, not SuperGrok dollar credits. Guest has no git and no GitHub SSH. Signed commits stay on the laptop. L0 workflow is grok-oss `remote-1`. See also [OPS.md](OPS.md) |
 | LUKS unlock | separate | initrd (not Secret Service as sole unlock without explicit design) | disk |
 | Mail user passwords | domain C (human track/share) | Stalwart engine (hashes) | not deploy bridge v1 |
 | Edge hostnames / LE email | optional note only | **host-local public config** (not Domain B secret) | `managementUi.acme.domains` / email; render via host profile (section 1.0.2) |
@@ -255,7 +255,7 @@ required (ACME issues into Domain B).
 
 | Gate | Class | Automation target |
 |------|--------|-------------------|
-| 1. Stalwart admin token for free `:443` | **Secret** + **engine registration** | Domain A custody → Domain B file (`stalwart-token`) → `nix run .#free-stalwart-public-443`. **Must** be a value Stalwart **already accepts**. Installing or randomly generating the file is **not** engine registration. Live free-443 **401** = wrong/unknown admin credential. When password is **unknown**: `just fix-public-dashboard` (urandom recovery pin kind `stalwart-recovery-admin` + mint + free-443 dry-run). When admin password is known: `just bootstrap-stalwart-token` (CLI Basic auth + `create apikey`; WebUI optional). When you already hold the key string: `just add-stalwart-token`. Dual-pin: [OPS.md](OPS.md) *Fix public dashboard* + *Bootstrap Stalwart API token* + free-443 callout |
+| 1. Stalwart admin token for free `:443` | **Secret** + **engine registration** | Domain A custody → Domain B file (`stalwart-token`) → `nix run .#free-stalwart-public-443`. **Must** be a value Stalwart **already accepts**. Installing or randomly generating the file is **not** engine registration. Live free-443 **401** = wrong/unknown admin credential. When password is **unknown**: `just fix-public-dashboard` (urandom recovery pin kind `stalwart-recovery-admin` + mint + free-443 dry-run). When admin password is known: `just bootstrap-stalwart-token` (CLI Basic auth + `create apikey`; WebUI optional). When you already hold the key string: `just add-stalwart-token`. See also: [OPS.md](OPS.md) *Fix public dashboard* + *Bootstrap Stalwart API token* + free-443 callout |
 | 2. Edge hostname(s) for `acme.domains` | **Public config** | Private host-local / non-secret config map (not VW activation) |
 | 3. LE contact email | **Public-ish config** (PII-ish, not a high-value secret) | Same as hostnames: host-local / operator config |
 | 4. Namecheap API `namecheap.env` | **Secret** | Domain A → Domain B install (`kind=namecheap-api`); hook reads B only |
@@ -581,7 +581,7 @@ nix run .#secrets-install-host -- --from-staging /path/to/private-staging \
   `services.stalwart.recoveryAdminEnvFile` to the Domain B path only. Lower-level:
   `just stalwart-recovery-unlock`. Upstream recovery admin:
   [Recovery mode](https://stalw.art/docs/configuration/recovery-mode/)
-  (accessed: 2026-08-11). Dual-pin: [OPS.md](OPS.md) *Fix public dashboard*.
+  (accessed: 2026-08-11). See also: [OPS.md](OPS.md) *Fix public dashboard*.
 - **When you have the first admin password** (bootstrap log / recovery pin /
   known login): prefer **`just bootstrap-stalwart-token`**
   (`nix run .#bootstrap-stalwart-api-token`).

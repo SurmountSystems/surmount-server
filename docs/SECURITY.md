@@ -228,7 +228,7 @@ See [EDGE_AND_TLS.md](EDGE_AND_TLS.md) and open-choices.
   `SURMOUNT_E2E_BASE_URL`; exit 2 BLOCKED if unset; not CI cutover).
   PQConnect is a **separate** path-layer track (**D2**;
   not a substitute for D1). Research:
-  [research/pqconnect-and-pqc.md](research/pqconnect-and-pqc.md); dual-pin
+  [research/pqconnect-and-pqc.md](research/pqconnect-and-pqc.md); referenced in
   [EDGE_AND_TLS.md](EDGE_AND_TLS.md), [deploy-host-local.md](deploy-host-local.md).
 - **Mail auth classical dual-sign (operator direction 2026-08-11):** Day-1
   DKIM is **Ed25519 + RSA-4096** (selectors `stalwart` / `stalwart-rsa`).
@@ -258,7 +258,7 @@ See [EDGE_AND_TLS.md](EDGE_AND_TLS.md) and open-choices.
   DNSKEY exists. Static-site-only extra vhosts are not automatically
   mail domains. Public MX on registrar eforward is a **fail** for a
   claimed mailbox (`domain-audit`; `--live set-mx` is not a flip while
-  EmailType is FWD). Dual-pin: [DNS.md](DNS.md),
+  EmailType is FWD). See also: [DNS.md](DNS.md),
   [COMPACTION-PIN.md](COMPACTION-PIN.md), [../AGENTS.md](../AGENTS.md).
 - **Arti onion/hidden services (REQUIRED):** services must be reachable via
   Arti HS alongside clearnet; HS keys never in git; not a clearnet edge

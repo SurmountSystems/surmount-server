@@ -1,7 +1,7 @@
-//! Extra-disk sqlite-3.54.1 checkPhase must not be unique remaining of
-//! extra-disk `run .#deploy-rs-switch -- --dry-run`.
+//! Vendor sqlite-3.54.1 checkPhase must not be unique remaining of
+//! vendor `run .#deploy-rs-switch -- --dry-run`.
 //!
-//! Unique remaining this dest-contract would have caught (quoted extra-disk
+//! Unique remaining this dest-contract would have caught (quoted vendor
 //! recapture START=`2026-12-08T22:00:03Z` END=`2026-12-08T22:16:39Z` EXIT=1):
 //!
 //! ```text
@@ -18,7 +18,7 @@
 //!
 //! `TSTRNNR_OPTS=~walsetlk` still starts serial `testrunner.tcl mdevtest`.
 //! SAMPLE=`2026-12-09T03:08:12Z` idle 99.39 percent for about 4.5 hours.
-//! Extra-disk sqlite overlay must set `doCheck = false`. Do not set
+//! Vendor sqlite overlay must set `doCheck = false`. Do not set
 //! `require-sigs` false. Do not wrap `pkgs.openssh`. Do not use flake ref
 //! `path:/mnt/hdd/projects/server`.
 
@@ -41,7 +41,7 @@ fn non_comment_text(text: &str) -> String {
 }
 
 #[test]
-fn sqlite_3541_walsetlk_is_not_unique_remaining_of_extra_disk_deploy_rs_switch_dry_run() {
+fn sqlite_3541_walsetlk_is_not_unique_remaining_of_vendor_deploy_rs_switch_dry_run() {
     assert_eq!(
         UNIQUE_REMAINING,
         concat!("Cannot build '/nix/store/agyi37kfqn9x9ns6dlx0rvj65svcaa76-sqlite-3.54.1.drv'")
@@ -53,7 +53,7 @@ fn sqlite_3541_walsetlk_is_not_unique_remaining_of_extra_disk_deploy_rs_switch_d
 
     assert!(
         PIN.contains(IMPORT),
-        "pins overlay must import sqlite-walsetlk-check-overlay.nix so extra-disk sqlite-3.54.1 checkPhase is not unique remaining {UNIQUE_REMAINING}; quoted checkPhase fail {WALSETLK_FAIL}"
+        "pins overlay must import sqlite-walsetlk-check-overlay.nix so vendor sqlite-3.54.1 checkPhase is not unique remaining {UNIQUE_REMAINING}; quoted checkPhase fail {WALSETLK_FAIL}"
     );
     let overlay_body = non_comment_text(OVERLAY);
     assert!(
@@ -66,7 +66,7 @@ fn sqlite_3541_walsetlk_is_not_unique_remaining_of_extra_disk_deploy_rs_switch_d
     );
     assert!(
         !overlay_body.contains("checkFlags"),
-        "sqlite overlay must not use checkFlags for extra-disk sqlite-3.54.1; unique remaining {UNIQUE_REMAINING}"
+        "sqlite overlay must not use checkFlags for vendor sqlite-3.54.1; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !PIN.contains("require-sigs ="),
@@ -78,7 +78,7 @@ fn sqlite_3541_walsetlk_is_not_unique_remaining_of_extra_disk_deploy_rs_switch_d
     );
     assert!(
         !PIN.contains("path:/mnt/hdd/projects/server"),
-        "forbidden extra-disk checkout flake ref path:/mnt/hdd/projects/server"
+        "forbidden vendor checkout flake ref path:/mnt/hdd/projects/server"
     );
     assert!(
         !OVERLAY.contains("require-sigs ="),
@@ -86,6 +86,6 @@ fn sqlite_3541_walsetlk_is_not_unique_remaining_of_extra_disk_deploy_rs_switch_d
     );
     assert!(
         !OVERLAY.contains("path:/mnt/hdd/projects/server"),
-        "forbidden extra-disk checkout flake ref path:/mnt/hdd/projects/server"
+        "forbidden vendor checkout flake ref path:/mnt/hdd/projects/server"
     );
 }

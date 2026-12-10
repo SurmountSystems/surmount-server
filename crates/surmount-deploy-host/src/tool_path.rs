@@ -19,14 +19,14 @@ pub const SYSTEM_BIN: &str = "/run/current-system/sw/bin";
 
 const LD_LIBRARY_PATH_FILE: &str = "mail-vps-no-go-ld-library-path.txt";
 
-/// `ssh` from PATH or `/run/current-system/sw/bin/ssh`. Extra-disk
+/// `ssh` from PATH or `/run/current-system/sw/bin/ssh`. Vendor
 /// `--store` wrap PATH has no `ssh`; local-exec must apply there. Horizon
 /// still needs a real binary.
 pub fn default_ssh_binary() -> PathBuf {
     resolve_tool("ssh")
 }
 
-/// `bash` for local-exec. Extra-disk `--store` hides `/nix/store` of the
+/// `bash` for local-exec. Vendor `--store` hides `/nix/store` of the
 /// live generation, so `/run/current-system/sw/bin/bash` can dangle.
 /// Prefer that path when it exists (remote ssh argv stays NixOS bash).
 /// Otherwise PATH, including the wrap `pkgs.bash`.
@@ -63,14 +63,14 @@ pub fn resolve_tool(name: &str) -> PathBuf {
 }
 
 /// Live `git` for inner nix. Wrap PATH git is NVMe-absolute and dangles
-/// after GC. Extra-disk `--store` remounts `/nix/store`, so
+/// after GC. Vendor `--store` remounts `/nix/store`, so
 /// `/run/current-system/sw/bin/git` dangles too. Prefer wrap PATH only
-/// when that file survives the remount. Otherwise scan extra-disk
+/// when that file survives the remount. Otherwise scan vendor
 /// vendor store the same way [`crate::pinned_nix::pinned_nix_executable`]
-/// finds extra-disk nix.
+/// finds vendor nix.
 fn resolve_git() -> PathBuf {
     if let Some(found) = which_on_path("git") {
-        if git_survives_extra_disk_overlay(&found) {
+        if git_survives_vendor_overlay(&found) {
             return found;
         }
     }
@@ -78,7 +78,7 @@ fn resolve_git() -> PathBuf {
         return git;
     }
     let system = Path::new(SYSTEM_BIN).join("git");
-    if is_exec_file(&system) && git_survives_extra_disk_overlay(&system) {
+    if is_exec_file(&system) && git_survives_vendor_overlay(&system) {
         return system;
     }
     if is_exec_file(&system) {
@@ -87,7 +87,7 @@ fn resolve_git() -> PathBuf {
     PathBuf::from("git")
 }
 
-/// Extra-disk vendor store `bin/git`. Same store root as extra-disk nix.
+/// Vendor store `bin/git`. Same store root as vendor nix.
 pub(crate) fn git_from_vendor_store() -> Option<PathBuf> {
     git_in_store(&crate::pinned_nix::vendor_store())
 }
@@ -129,14 +129,14 @@ fn is_git_pkg_dir(dir_name: &str) -> bool {
     rest.starts_with("git-") || rest.starts_with("gitMinimal") || rest.starts_with("git-minimal")
 }
 
-fn git_survives_extra_disk_overlay(path: &Path) -> bool {
+fn git_survives_vendor_overlay(path: &Path) -> bool {
     if !is_exec_file(path) {
         return false;
     }
-    git_path_survives_extra_disk_overlay(path)
+    git_path_survives_vendor_overlay(path)
 }
 
-fn git_path_survives_extra_disk_overlay(path: &Path) -> bool {
+fn git_path_survives_vendor_overlay(path: &Path) -> bool {
     let vendor = crate::pinned_nix::vendor_store();
     if path.starts_with(&vendor) {
         return true;
@@ -152,7 +152,7 @@ fn git_path_survives_extra_disk_overlay(path: &Path) -> bool {
     !text.contains("/nix/store/")
 }
 
-/// Spawn `name` via [`resolve_tool`]. Extra-disk `--store` wrap PATH is
+/// Spawn `name` via [`resolve_tool`]. Vendor `--store` wrap PATH is
 /// not the parent PATH `nix run` left on the child. Inner nix is the
 /// 2.36.0 pin, not Determinate.
 pub(crate) fn command(name: &str) -> Command {
@@ -168,7 +168,7 @@ pub(crate) fn child_path() -> std::ffi::OsString {
 }
 
 /// PATH for inner nix. `git` is prepended when that path is a live file
-/// so `nix flake lock` does not get exit 127. Extra-disk vendor store
+/// so `nix flake lock` does not get exit 127. Vendor store
 /// git is the GC-safe lookup; wrap PATH NVMe git is not.
 pub(crate) fn child_path_with_git(git: &Path) -> std::ffi::OsString {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -428,12 +428,12 @@ mod tests {
     }
 
     #[test]
-    fn extra_disk_vendor_git_survives_overlay_nvme_store_does_not() {
+    fn vendor_git_survives_overlay_nvme_store_does_not() {
         let vendor = Path::new(
             "/mnt/hdd/projects/server/vendor/nix-store/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-git-2.51.2/bin/git",
         );
         let nvme = Path::new("/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-git-2.51.2/bin/git");
-        assert!(git_path_survives_extra_disk_overlay(vendor), "{vendor:?}");
-        assert!(!git_path_survives_extra_disk_overlay(nvme), "{nvme:?}");
+        assert!(git_path_survives_vendor_overlay(vendor), "{vendor:?}");
+        assert!(!git_path_survives_vendor_overlay(nvme), "{nvme:?}");
     }
 }

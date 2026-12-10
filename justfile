@@ -1,7 +1,7 @@
 # Surmount Server developer tasks.
 # A recipe body is one `nix run .#<name> -- "$@"` line, or a dependency
 # list with no shell. just deploy and just deploy-dry-run are thin SSH
-# to the extra-disk checkout on surmount-1. Inner command is extra-disk
+# to the vendor checkout on surmount-1. Inner command is vendor
 # --store run .#deploy-rs-switch. They must not be a laptop Nix client.
 # Most other flake apps exec surmount-deploy-host with that
 # recipe name (argv0). Agents run just deploy-dry-run. They must not
@@ -67,7 +67,7 @@ e2e-host:
 publish *args:
     nix run .#publish -- "$@"
 
-# Operator switch. Thin SSH to extra-disk checkout. Inner extra-disk
+# Operator switch. Thin SSH to vendor checkout. Inner vendor
 # --store run .#deploy-rs-switch is real activate. Agents must not run this.
 # One quoted remote bash -lc script. Do not pass a dummy argv0 after that
 # script. Live root on generation ida79kq8 is bash; local sh strips quotes
@@ -75,12 +75,12 @@ publish *args:
 # reached deploy-rs argv. Forward *args with quote(args). Quiet so just
 # does not echo SURMOUNT_BUILDER_SECRET_KEY_FILE. Default that path string
 # inside remote bash -lc. Freeze live ssh with readlink -f and copy that
-# closure into extra-disk store before extra-disk --store bind. Fail closed
+# closure into vendor store before vendor --store bind. Fail closed
 # if the key path is unset or unreadable, before any copy.
 deploy *args:
     @ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes root@surmount-1 -- {{ quote("bash -lc " + quote(if args == "" { "export SURMOUNT_BUILDER_SECRET_KEY_FILE=${SURMOUNT_BUILDER_SECRET_KEY_FILE:-/root/keys/surmount-builder-1.sec}; test -r \"$SURMOUNT_BUILDER_SECRET_KEY_FILE\" || exit 1; export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; export SURMOUNT_FROZEN_SSH=\"$(readlink -f /run/current-system/sw/bin/ssh)\"; test -n \"$SURMOUNT_FROZEN_SSH\" || exit 127; nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command flakes\" --option max-jobs 32 --option cores 32 copy \"$SURMOUNT_FROZEN_SSH\" || exit 1; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command flakes\" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch --" } else { "export SURMOUNT_BUILDER_SECRET_KEY_FILE=${SURMOUNT_BUILDER_SECRET_KEY_FILE:-/root/keys/surmount-builder-1.sec}; test -r \"$SURMOUNT_BUILDER_SECRET_KEY_FILE\" || exit 1; export PATH=/run/current-system/sw/bin:$PATH; cd /mnt/hdd/projects/server || exit 1; unset NIX_STORE; export MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32; export SURMOUNT_FROZEN_SSH=\"$(readlink -f /run/current-system/sw/bin/ssh)\"; test -n \"$SURMOUNT_FROZEN_SSH\" || exit 127; nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command flakes\" --option max-jobs 32 --option cores 32 copy \"$SURMOUNT_FROZEN_SSH\" || exit 1; exec ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command flakes\" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch -- " + quote(args) })) }}
 
-# Same extra-disk client as just deploy. Difference is --dry-run, which
+# Same vendor client as just deploy. Difference is --dry-run, which
 # deploy-app.nix maps onto --dry-activate. Agents run this. --dry-run sits
 # immediately after run .#deploy-rs-switch --. No dummy argv0 token.
 deploy-dry-run *args:

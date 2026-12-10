@@ -10,7 +10,7 @@
 //! parse-breaking form contain `PPID`.
 //!
 //! Do not set `require-sigs` false. Do not wrap `pkgs.openssh`. Do not
-//! nest extra-disk `--store`. Do not use flake ref
+//! nest vendor `--store`. Do not use flake ref
 //! `path:/mnt/hdd/projects/server`.
 
 const UNIQUE_REMAINING: &str = concat!(

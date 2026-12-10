@@ -13,7 +13,7 @@
 # src. If it stayed, Cargo would prefer it over a vendored directory and
 # query index.crates.menhera.org during the build phase.
 # Registry crates come from rustPlatform.fetchCargoVendor. cargoHash is
-# the extra-disk vendor-staging hash. After pin 3081120, extra-disk unique
+# the vendor-staging hash. After pin 3081120, vendor unique
 # remaining got is sha256-KFOoKBGDxrrdfweDhVbhTzuptzRRMKIZQhUl9wwMRHc=.
 # The build phase passes --offline and does not run cargo update.
 {
@@ -56,7 +56,7 @@ let
   };
 
   # Pin 3081120 GitHub locks are crates.io. Overlay lock copies and
-  # cargoPatches are gone. src is the Menhera-omitted tree. Extra-disk
+  # cargoPatches are gone. src is the Menhera-omitted tree. Vendor
   # prefetch must replace cargoHash after the flake lock moves. Do not
   # invent a hash here. rustc 1.99.1 must not appear in will-be-built.
   src = filteredSrc;

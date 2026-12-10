@@ -1,10 +1,10 @@
-//! Horizon `apps.deploy` and `apps.deploy-dry-run` must be extra-disk SSH
+//! Horizon `apps.deploy` and `apps.deploy-dry-run` must be vendor SSH
 //! drivers. Laptop `nix run .#deploy` must not interpolate
-//! `deploy-rs.packages` / a deploy-rs store path. Extra-disk inner dry-run
-//! argv is extra-disk `--store` `run .#deploy-rs-switch -- --dry-run`.
+//! `deploy-rs.packages` / a deploy-rs store path. Vendor inner dry-run
+//! argv is vendor `--store` `run .#deploy-rs-switch -- --dry-run`.
 //!
 //! Unique remaining this dest-contract would have caught (quoted Operator
-//! `just deploy` / `nix run .#deploy` after a green extra-disk
+//! `just deploy` / `nix run .#deploy` after a green vendor
 //! `surmount-deploy-host --dry-run`):
 //!
 //! ```text
@@ -17,10 +17,10 @@
 //! horizon `/nix/store` (python3-minimal-3.12.9), then copying bootstrap
 //! `.drv` paths to `ssh-ng://nixbuilder@surmount-1`.
 //!
-//! Extra-disk `--store` on surmount-1 is the product path. Do not set
-//! `require-sigs` false. Do not wrap `pkgs.openssh`. Do not nest extra-disk
+//! Vendor `--store` on surmount-1 is the product path. Do not set
+//! `require-sigs` false. Do not wrap `pkgs.openssh`. Do not nest vendor
 //! `nix run .#deploy-dry-run`. Do not use flake ref
-//! `path:/mnt/hdd/projects/server`. A green extra-disk
+//! `path:/mnt/hdd/projects/server`. A green vendor
 //! `surmount-deploy-host --dry-run` is not proof `just deploy` will succeed.
 
 const UNIQUE_REMAINING: &str = concat!(
@@ -33,14 +33,14 @@ const UNIQUE_REMAINING_AUDITABLE: &str = concat!(
     "Reason: builder failed with exit code 1"
 );
 
-const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 const RUN_SWITCH: &str = "run .#deploy-rs-switch";
 const RUN_SWITCH_DRY: &str = "run .#deploy-rs-switch -- --dry-run";
 const LAPTOP_DEPLOY_APP: &str = "deploy = import ./nix/deploy-app.nix";
 const SWITCH_APP: &str = "deploy-rs-switch = import ./nix/deploy-app.nix";
-const EXTRA_DISK_HELPER: &str =
-    "/mnt/hdd/projects/server/.grok-scratch/extra-disk-deploy-dry-run-systemd.sh";
+const VENDOR_HELPER: &str =
+    "/mnt/hdd/projects/server/.grok-scratch/vendor-deploy-dry-run-systemd.sh";
 
 fn flake_text() -> &'static str {
     include_str!("../../../flake.nix")
@@ -62,8 +62,8 @@ fn apps_text() -> &'static str {
     include_str!("../../../nix/just-recipe-apps.nix")
 }
 
-fn extra_disk_helper_text() -> Option<String> {
-    std::fs::read_to_string(EXTRA_DISK_HELPER).ok()
+fn vendor_helper_text() -> Option<String> {
+    std::fs::read_to_string(VENDOR_HELPER).ok()
 }
 
 fn non_comment_lines(text: &str) -> Vec<&str> {
@@ -122,24 +122,24 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
 
     assert!(
         !flake.contains(LAPTOP_DEPLOY_APP),
-        "horizon apps.deploy must not interpolate nix/deploy-app.nix (that realizes deploy-rs.packages / rustc 1.85.0 / glibc 2.40-66 / python3-minimal onto laptop /nix/store, then unsigned extra-disk cargo). Unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}: look for `{LAPTOP_DEPLOY_APP}`"
+        "horizon apps.deploy must not interpolate nix/deploy-app.nix (that realizes deploy-rs.packages / rustc 1.85.0 / glibc 2.40-66 / python3-minimal onto laptop /nix/store, then unsigned vendor cargo). Unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}: look for `{LAPTOP_DEPLOY_APP}`"
     );
     assert!(
         flake.contains(SWITCH_APP),
-        "flake apps.deploy-rs-switch must import nix/deploy-app.nix as extra-disk-only; unique remaining {UNIQUE_REMAINING}"
+        "flake apps.deploy-rs-switch must import nix/deploy-app.nix as vendor-only; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         flake.contains("./nix/deploy-dry-run-horizon.nix"),
-        "horizon apps.deploy and apps.deploy-dry-run must be extra-disk SSH drivers; unique remaining {UNIQUE_REMAINING}"
+        "horizon apps.deploy and apps.deploy-dry-run must be vendor SSH drivers; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        flake.contains("extraDiskDryRun = false"),
-        "horizon apps.deploy extra-disk inner is run .#deploy-rs-switch without --dry-run; unique remaining {UNIQUE_REMAINING}"
+        flake.contains("vendorDryRun = false"),
+        "horizon apps.deploy vendor inner is run .#deploy-rs-switch without --dry-run; unique remaining {UNIQUE_REMAINING}"
     );
 
     assert!(
         app.contains("deploy-rs.packages."),
-        "extra-disk-only deploy-app.nix still references deploy-rs.packages; unique remaining {UNIQUE_REMAINING}"
+        "vendor-only deploy-app.nix still references deploy-rs.packages; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         app.contains("/bin/deploy") && app.contains("exec ") && app.contains("--skip-checks"),
@@ -151,15 +151,15 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
     );
     assert!(
         app.contains(r#"[ "$a" = "--dry-run" ]"#),
-        "deploy-app.nix must map approved inner --dry-run onto --dry-activate so extra-disk `run .#deploy-rs-switch -- --dry-run` is not a clap miss; unique remaining {UNIQUE_REMAINING}"
+        "deploy-app.nix must map approved inner --dry-run onto --dry-activate so vendor `run .#deploy-rs-switch -- --dry-run` is not a clap miss; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         app.contains("/run/current-system/sw/bin"),
-        "deploy-app.nix must put live host nix on PATH so deploy-rs Command::new(\"nix\") is not ENOENT (recapture EXIT=1 flake support). Do not exec extra-disk nix-2.36.0 as a host ELF against live glibc. Unique remaining {UNIQUE_REMAINING}"
+        "deploy-app.nix must put live host nix on PATH so deploy-rs Command::new(\"nix\") is not ENOENT (recapture EXIT=1 flake support). Do not exec vendor nix-2.36.0 as a host ELF against live glibc. Unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app.contains("nix-2.36.0"),
-        "deploy-app.nix must not interpolate extra-disk nix-2.36.0 (GLIBC_2.43 host ELF); unique remaining {UNIQUE_REMAINING}"
+        "deploy-app.nix must not interpolate vendor nix-2.36.0 (GLIBC_2.43 host ELF); unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app.contains("surmount-deploy-host"),
@@ -167,20 +167,20 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
     );
 
     assert!(
-        driver.contains(&format!("--store {EXTRA_DISK_STORE}")),
-        "extra-disk dry-run inner argv must pass --store {EXTRA_DISK_STORE}; unique remaining {UNIQUE_REMAINING}: {driver}"
+        driver.contains(&format!("--store {VENDOR_STORE}")),
+        "vendor dry-run inner argv must pass --store {VENDOR_STORE}; unique remaining {UNIQUE_REMAINING}: {driver}"
     );
     assert!(
         driver.contains(RUN_SWITCH),
-        "extra-disk dry-run inner argv must contain `{RUN_SWITCH_DRY}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}: {driver}"
+        "vendor dry-run inner argv must contain `{RUN_SWITCH_DRY}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}: {driver}"
     );
     assert!(
         driver.contains("--dry-run"),
-        "extra-disk dry-run inner argv must pass --dry-run (deploy-rs builds the profile and does not activate); unique remaining {UNIQUE_REMAINING}: {driver}"
+        "vendor dry-run inner argv must pass --dry-run (deploy-rs builds the profile and does not activate); unique remaining {UNIQUE_REMAINING}: {driver}"
     );
     assert!(
         !driver.contains("deploy-rs.packages"),
-        "horizon extra-disk SSH driver must not interpolate deploy-rs.packages (laptop cache.nixos.org rustc 1.85.0 / glibc 2.40-66 / python3-minimal); unique remaining {UNIQUE_REMAINING}: {driver}"
+        "horizon vendor SSH driver must not interpolate deploy-rs.packages (laptop cache.nixos.org rustc 1.85.0 / glibc 2.40-66 / python3-minimal); unique remaining {UNIQUE_REMAINING}: {driver}"
     );
     assert!(
         !driver.contains("require-sigs"),
@@ -194,12 +194,12 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
     assert!(
         !driver.contains(&forbidden_checkout_ref)
             && !driver.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-        "forbidden extra-disk checkout flake ref {FORBIDDEN_PATH_FLAKE}; unique remaining {UNIQUE_REMAINING}"
+        "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}; unique remaining {UNIQUE_REMAINING}"
     );
     for line in exec_or_cmd_lines(driver) {
         assert!(
             !line.contains("run .#deploy-dry-run"),
-            "nested extra-disk nix run .#deploy-dry-run is forbidden; unique remaining {UNIQUE_REMAINING}: {line}"
+            "nested vendor nix run .#deploy-dry-run is forbidden; unique remaining {UNIQUE_REMAINING}: {line}"
         );
     }
     assert!(
@@ -219,7 +219,7 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
     );
     assert!(
         driver.contains("writeTextFile") && driver.contains("program = \"${program}\""),
-        "horizon apps stay writeTextFile extra-disk SSH drivers; unique remaining {UNIQUE_REMAINING}"
+        "horizon apps stay writeTextFile vendor SSH drivers; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !driver.contains("cache.nixos.org"),
@@ -230,15 +230,15 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
         "horizon driver must not copy bootstrap paths to ssh-ng://nixbuilder@surmount-1; unique remaining {UNIQUE_REMAINING}"
     );
 
-    match extra_disk_helper_text() {
+    match vendor_helper_text() {
         Some(helper) => {
             assert!(
-                helper.contains(&format!("--store {EXTRA_DISK_STORE}")),
-                "extra-disk helper CMD must pass --store {EXTRA_DISK_STORE}; unique remaining {UNIQUE_REMAINING}"
+                helper.contains(&format!("--store {VENDOR_STORE}")),
+                "vendor helper CMD must pass --store {VENDOR_STORE}; unique remaining {UNIQUE_REMAINING}"
             );
             assert!(
                 helper.contains(RUN_SWITCH) && helper.contains("--dry-run"),
-                "extra-disk helper inner CMD must be extra-disk --store `{RUN_SWITCH_DRY}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}"
+                "vendor helper inner CMD must be vendor --store `{RUN_SWITCH_DRY}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}"
             );
             for line in exec_or_cmd_lines(&helper) {
                 let t = line.trim();
@@ -247,17 +247,17 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
                 }
                 assert!(
                     !line.contains("run .#deploy-dry-run"),
-                    "extra-disk helper must not nest .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}: {line}"
+                    "vendor helper must not nest .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}: {line}"
                 );
             }
             assert!(
                 helper.contains("FAIL_CLOSED") && helper.contains("run .#deploy-dry-run"),
-                "extra-disk helper must fail closed against nested .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}"
+                "vendor helper must fail closed against nested .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}"
             );
             assert!(
                 !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
                     && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-                "forbidden extra-disk checkout flake ref in helper; unique remaining {UNIQUE_REMAINING}"
+                "forbidden vendor checkout flake ref in helper; unique remaining {UNIQUE_REMAINING}"
             );
             for line in non_comment_lines(&helper) {
                 let t = line.trim();
@@ -266,7 +266,7 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
                 }
                 assert!(
                     !t.contains("require-sigs"),
-                    "do not set require-sigs false in extra-disk helper command line; unique remaining {UNIQUE_REMAINING}: {line}"
+                    "do not set require-sigs false in vendor helper command line; unique remaining {UNIQUE_REMAINING}: {line}"
                 );
             }
         }

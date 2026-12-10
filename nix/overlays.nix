@@ -2257,7 +2257,7 @@ let
         let
           publishedBundle = prev.fetchurl {
             url = "https://curl.se/ca/cacert.pem";
-            # Quoted extra-disk recapture got START=2026-12-08T19:19:58Z
+            # Quoted vendor recapture got START=2026-12-08T19:19:58Z
             # END=2026-12-08T21:55:02Z EXIT=1. Do not invent a hash.
             sha256 = "sha256-41alIZ8jTaZLhYmUfjpvHtn8CQY1jI01TYBL88D/LxI=";
           };

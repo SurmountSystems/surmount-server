@@ -57,8 +57,8 @@ pub fn apply_job_env(cmd: &mut Command) {
     }
 }
 
-/// Extra-disk vendor Nix store for this pass. Not NVMe `/nix/store`.
-const EXTRA_DISK_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+/// Vendor Nix store for this pass. Not NVMe `/nix/store`.
+const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 
 /// Fail-closed message when the chosen program is not a live file.
 pub fn missing_program_message(program: &Path) -> String {
@@ -66,7 +66,7 @@ pub fn missing_program_message(program: &Path) -> String {
 }
 
 /// Spawn os-error mapping. `From<io::Error>` is `e.to_string()` and
-/// omits the program. Extra-disk `.#audit-remote` ENOENT must name it.
+/// omits the program. Vendor `.#audit-remote` ENOENT must name it.
 pub fn spawn_failure_message(program: &Path, err: &io::Error) -> String {
     format!("{}: {err}", program.display())
 }
@@ -110,10 +110,10 @@ pub fn command_output(cmd: &mut Command) -> Result<std::process::Output, ToolErr
 /// If `resolve_tool("nice")` is a live file, the program is that nice,
 /// argv `-n 19`, then `resolve_tool("nix")`. If nice is not a file, the
 /// program is `resolve_tool("nix")` because the unit is already nice 19.
-/// Extra-disk `--store` wrap PATH can dangle after NVMe GC. Inner nix
+/// Vendor `--store` wrap PATH can dangle after NVMe GC. Inner nix
 /// is the 2.36.0 pin. Inner argv includes extra-experimental-features
-/// as one token `nix-command flakes` and `extra_disk_store_nix_argv`
-/// (`--store` extra-disk vendor/nix-store, empty `build-users-group`).
+/// as one token `nix-command flakes` and `vendor_store_nix_argv`
+/// (`--store` vendor/nix-store, empty `build-users-group`).
 /// Jobs 32. `--ignore` stays absent.
 ///
 /// Callers must use [`try_nix_build_command`] and
@@ -137,8 +137,8 @@ pub fn nix_build_command(root: &Path, nix_args: &[String]) -> Command {
     crate::tool_path::apply_nix_library_path(&mut cmd, &nix);
     cmd.arg("--extra-experimental-features");
     cmd.arg(crate::nix_store_flags::NIX_COMMAND_FLAKES);
-    cmd.args(crate::nix_store_flags::extra_disk_store_nix_argv(
-        EXTRA_DISK_STORE,
+    cmd.args(crate::nix_store_flags::vendor_store_nix_argv(
+        VENDOR_STORE,
     ));
     cmd.args(nix_args);
     apply_job_env(&mut cmd);
@@ -237,16 +237,16 @@ mod tests {
                 "when nice is not a file, program must be resolve_tool(\"nix\"): {program}"
             );
         }
-        let extra = crate::nix_store_flags::extra_disk_store_nix_argv(EXTRA_DISK_STORE);
+        let extra = crate::nix_store_flags::vendor_store_nix_argv(VENDOR_STORE);
         assert!(
             cmd_args.windows(extra.len()).any(|w| w == extra.as_slice()),
-            "inner nix argv must include extra_disk_store_nix_argv: {cmd_args:?}"
+            "inner nix argv must include vendor_store_nix_argv: {cmd_args:?}"
         );
         assert!(
             cmd_args
                 .windows(2)
-                .any(|w| w[0] == "--store" && w[1] == EXTRA_DISK_STORE),
-            "inner nix argv must pass extra-disk --store: {cmd_args:?}"
+                .any(|w| w[0] == "--store" && w[1] == VENDOR_STORE),
+            "inner nix argv must pass vendor --store: {cmd_args:?}"
         );
         assert!(
             cmd_args

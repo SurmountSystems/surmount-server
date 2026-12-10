@@ -2,7 +2,7 @@
 //! `fetchGit` does not probe HEAD. Keep the four current revs. Do not drop
 //! `[patch.crates-io]` git sources to silence a HEAD-ref warning.
 //!
-//! Unique remaining this dest-contract would have caught (quoted extra-disk
+//! Unique remaining this dest-contract would have caught (quoted vendor
 //! EXIT=0 logs that still printed the Operator paste):
 //! `warning: could not read HEAD ref from repo at 'https://github.com/rustls/webpki-roots', using 'master'`
 //!

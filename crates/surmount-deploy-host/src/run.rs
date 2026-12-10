@@ -652,7 +652,7 @@ fn command_from_argv(argv: &[String]) -> Command {
 }
 
 /// SSH client argv, unless this process is already root on `host`.
-/// Extra-disk `--store` same-host dry-run also local-execs when
+/// Vendor `--store` same-host dry-run also local-execs when
 /// `/etc/hostname` is missing. That case does not spawn ssh.
 /// Local-exec uses wrap `pkgs.bash` when `/run/current-system` dangles.
 fn ssh_command_args(host: &str, remote_args: &[&str]) -> Command {
@@ -663,7 +663,7 @@ fn ssh_command_args(host: &str, remote_args: &[&str]) -> Command {
     };
     let checkout = discover_repo_root();
     let checkout_s = checkout.to_string_lossy();
-    let local_exec = local_on_target::extra_disk_root_local_exec(host, here, &checkout_s);
+    let local_exec = local_on_target::vendor_root_local_exec(host, here, &checkout_s);
     let extra = if local_exec {
         Vec::new()
     } else {
@@ -1034,9 +1034,9 @@ fn rsync_remote(
         // Do not rsync it onto remote_dir, and do not copy vendor/.
         return Ok(());
     }
-    let local_exec = local_on_target::extra_disk_root_local_exec(target, here, &checkout_s);
+    let local_exec = local_on_target::vendor_root_local_exec(target, here, &checkout_s);
     if local_exec || !local_on_target::rsync_invokes_ssh(target, here) {
-        // Extra-disk chroot can hide `/etc/hostname`, so rsync_dest would
+        // Vendor chroot can hide `/etc/hostname`, so rsync_dest would
         // still use ssh syntax. Local dest is the remote dir itself.
         let dest_s = format!("{}/", remote_dir.trim_end_matches('/'));
         // trim_end_matches('/') turns "/" into empty. Do not rsync onto cwd.

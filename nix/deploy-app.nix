@@ -1,5 +1,5 @@
-# Extra-disk-only switcher for `nix run .#deploy-rs-switch`.
-# Horizon `nix run .#deploy` / `just deploy` is the extra-disk SSH driver.
+# Vendor-only switcher for `nix run .#deploy-rs-switch`.
+# Horizon `nix run .#deploy` / `just deploy` is the vendor SSH driver.
 # The program execs the deploy-rs `deploy` binary for node mail-vps.
 # Rollback flags stay on the node in nix/deploy-node.nix.
 # This file does not activate a profile and does not import upstream checks.
@@ -7,25 +7,25 @@
 let
   deployBin = deploy-rs.packages.${system}.deploy-rs;
   nodeArg = ".#mail-vps";
-  extraDiskStore = "/mnt/hdd/projects/server/vendor/nix-store";
-  extraDiskNixStore = "${extraDiskStore}/nix/store";
-  extraDiskCa = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+  vendorStore = "/mnt/hdd/projects/server/vendor/nix-store";
+  vendorNixStore = "${vendorStore}/nix/store";
+  vendorCa = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
   liveSsh = "/run/current-system/sw/bin/ssh";
   # deploy-rs test_flake_support is: nix eval --expr builtins.getFlake
-  # (stdout and stderr discarded). Extra-disk pkgs.nix on PATH fixed
+  # (stdout and stderr discarded). Vendor pkgs.nix on PATH fixed
   # flake-support ENOENT. Recapture START=2026-12-08T17:21:57Z EXIT=1
   # then warned that flakes were missing and ran nix-instantiate
   # --read-write-mode, which chowned /nix/store (Invalid argument).
-  # Recapture START=2026-12-08T17:51:33Z EXIT=1 nested extra-disk --store
-  # on the extra-disk bind and chowned vendor/nix-store/nix/store.
-  # Probe in nix run userns: extra-disk 2.35.6 eval getFlake chowns
+  # Recapture START=2026-12-08T17:51:33Z EXIT=1 nested vendor --store
+  # on the vendor bind and chowned vendor/nix-store/nix/store.
+  # Probe in nix run userns: vendor 2.35.6 eval getFlake chowns
   # /nix/store EINVAL. Same eval with --option build-users-group ""
   # prints primop getFlake and exits 0. Skip nested --store when
-  # /nix/store is already extra-disk. Always pass experimental features
+  # /nix/store is already vendor. Always pass experimental features
   # and empty build-users-group. Recapture START=2026-12-08T18:02:10Z
   # EXIT=1 took the flakes path (nix eval --json .#deploy) then SSL CA
   # 77 on /etc/ssl/certs/ca-certificates.crt (host nss-cacert dangles
-  # when extra-disk is bound over /nix/store). Pass extra-disk cacert.
+  # when vendor is bound over /nix/store). Pass vendor cacert.
   # Recapture START=2026-12-08T18:07:23Z END=2026-12-08T18:12:26Z
   # EXIT=1 copied from cache.nixos.org then failed setgroups while
   # setting up the build environment. Pass
@@ -39,8 +39,8 @@ let
   # Could not find executable 'ssh'; failed to start SSH
   # connection to surmount-1; Copy exited with status 1.
   # PATH already prepended /run/current-system/sw/bin. Live ssh
-  # is openssh-10.5p1 43zp0r02. Extra-disk store does not contain
-  # that path (EXTRA_HAS_LIVE_SSH=no). Extra-disk --store bind
+  # is openssh-10.5p1 43zp0r02. Vendor store does not contain
+  # that path (EXTRA_HAS_LIVE_SSH=no). Vendor --store bind
   # makes live ssh dangle. Wrap PATH must not add OpenSSH (linux-pam
   # / systemd / util-linux recursion). Wrap PATH has pkgs.coreutils.
   # Dry-run sets SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 so child nix
@@ -48,11 +48,11 @@ let
   # Dry-activate local-exec ssh stub is writeShellScriptBin ssh,
   # not OpenSSH, and must not nsenter pid 1 (live NVMe mount).
   childNixArgs = ''
-    extra='${extraDiskStore}'
-    extra_nix='${extraDiskNixStore}'
+    extra='${vendorStore}'
+    extra_nix='${vendorNixStore}'
     stat='${pkgs.coreutils}/bin/stat'
     store_args=()
-    ca='${extraDiskCa}'
+    ca='${vendorCa}'
     if [ "$("$stat" -c '%d:%i' /nix/store)" != "$("$stat" -c '%d:%i' "$extra_nix")" ]; then
       store_args=(--store "$extra")
       ca="$extra$ca"
@@ -122,9 +122,9 @@ let
       --option cores 32 \
       "$@"
   '';
-  # Extra-disk dry-activate local-exec. Not OpenSSH. deploy-rs still
-  # Command::new("ssh") after the profile is already in extra-disk
-  # store. Live /run/current-system/sw/bin/ssh dangles under extra-disk
+  # Vendor dry-activate local-exec. Not OpenSSH. deploy-rs still
+  # Command::new("ssh") after the profile is already in vendor
+  # store. Live /run/current-system/sw/bin/ssh dangles under vendor
   # --store bind. Do not nsenter pid 1 (live NVMe /nix/store).
   # Recapture START=2026-12-09T05:09:39Z END=2026-12-09T05:10:37Z
   # EXIT=1 unique remaining: exec: -o: invalid option then
@@ -189,7 +189,7 @@ let
     ];
   };
   # Single quotes so the shell does not treat # as a comment.
-  # Approved extra-disk inner is run .#deploy-rs-switch -- --dry-run.
+  # Approved vendor inner is run .#deploy-rs-switch -- --dry-run.
   # serokell deploy-rs dcc5dde3 src/cli.rs has dry_activate as
   # --dry-activate. Clap has no --dry-run. extra_build_args is last=true.
   # Recapture EXIT=2 was: unexpected argument --dry-run. Passing
@@ -200,8 +200,8 @@ let
     export NIX_CONFIG="experimental-features = nix-command flakes
 require-drop-supplementary-groups = false
 extra-system-features = gccarch-x86-64-v3"
-    export NIX_SSL_CERT_FILE='${extraDiskCa}'
-    export SSL_CERT_FILE='${extraDiskCa}'
+    export NIX_SSL_CERT_FILE='${vendorCa}'
+    export SSL_CERT_FILE='${vendorCa}'
     dry_activate=0
     for a in "$@"; do
       if [ "$a" = "--dry-run" ]; then
@@ -216,8 +216,8 @@ extra-system-features = gccarch-x86-64-v3"
       echo "SURMOUNT_BUILDER_SECRET_KEY_FILE is unset or unreadable" >&2
       exit 1
     fi
-    extra='${extraDiskStore}'
-    extra_nix='${extraDiskNixStore}'
+    extra='${vendorStore}'
+    extra_nix='${vendorNixStore}'
     stat='${pkgs.coreutils}/bin/stat'
     if [ -z "''${SURMOUNT_FROZEN_SSH:-}" ]; then
       if [ -x ${liveSsh} ]; then
