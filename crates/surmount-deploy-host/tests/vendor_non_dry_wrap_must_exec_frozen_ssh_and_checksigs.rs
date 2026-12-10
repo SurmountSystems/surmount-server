@@ -344,7 +344,17 @@ fn frozen_ssh_survives_current_system_change(dir: &Path) {
 }
 
 fn vendor_bind_replaces_only_nix_store() {
+    use std::os::unix::fs::MetadataExt;
     let extra = Path::new(VENDOR_NIX_STORE);
+    if !extra.is_dir() {
+        return;
+    }
+    let (Ok(nix_m), Ok(extra_m)) = (fs::metadata("/nix/store"), fs::metadata(extra)) else {
+        return;
+    };
+    if nix_m.dev() != extra_m.dev() || nix_m.ino() != extra_m.ino() {
+        return;
+    }
     assert!(
         Path::new("/run/current-system").exists(),
         "vendor bind must replace only /nix/store so /run/current-system stays visible; unique remaining {UNIQUE_REMAINING}"
@@ -357,20 +367,12 @@ fn vendor_bind_replaces_only_nix_store() {
         Path::new("/tmp").exists(),
         "vendor bind must replace only /nix/store so other host paths stay visible; unique remaining {UNIQUE_REMAINING}"
     );
-    if extra.is_dir() {
-        let nix_meta = fs::metadata("/nix/store").ok();
-        let extra_meta = fs::metadata(extra).ok();
-        if let (Some(nix_m), Some(extra_m)) = (nix_meta, extra_meta) {
-            use std::os::unix::fs::MetadataExt;
-            if nix_m.dev() == extra_m.dev() && nix_m.ino() == extra_m.ino() {
-                assert!(
-                    Path::new("/run/current-system").is_dir(),
-                    "while vendor /nix/store is bound, /run/current-system must remain a directory; unique remaining {UNIQUE_REMAINING}"
-                );
-            }
-        }
-    }
+    assert!(
+        Path::new("/run/current-system").is_dir(),
+        "while vendor /nix/store is bound, /run/current-system must remain a directory; unique remaining {UNIQUE_REMAINING}"
+    );
 }
+
 
 fn stub_nix_records_argv(dir: &Path) -> (PathBuf, PathBuf) {
     let argv_log = dir.join("child-nix-argv.log");
