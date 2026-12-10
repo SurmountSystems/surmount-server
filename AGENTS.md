@@ -738,8 +738,9 @@ Audit every dependency and every transitive dependency for CVEs.
 Supply-chain attacks are in scope. A test-only crate is in scope. Do
 not add an ignore to silence an advisory. `cargo update` and `cargo
 audit` stay one pair. The audit command remains `just audit-remote` on
-surmount-1. Do not point cargo at crates.io to skip the menhera
-cooldown.
+surmount-1. Menhera was removed on 2026-12-10 (operator). Cargo reads
+the crates.io index, which is adversarial. An evidence-based vendoring
+and malware-scanning process will replace menhera later.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
@@ -819,14 +820,14 @@ See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 - An update that is not followed by an audit of that new lock is not done.
 - An audit of a lock that was not just updated is not done, unless a significant amount of time has passed since the last paired update and audit. Do not invent a day count. Auditing a lock that was updated a few days earlier, without a new update, is not that gap.
 - In this repo the audit command is `just audit-remote` (hermetic `cargo-audit`). It runs in the same pass, after `cargo update`. The full command block, including `nix flake update`, is [docs/TEST-AND-DEPLOY.md](docs/TEST-AND-DEPLOY.md) section *Update, audit, test, and switch*. Do not restate that block in chat. Point at that section.
-- Use the menhera cooldown index already configured for cargo. Do not point cargo at crates.io to skip the wait.
-- When the operator asks for either command, the agent runs the pair. Do not hand `cargo update` back because menhera is only on the laptop. The laptop-cargo forbid still covers tests, clippy, and rustc. It does not split this pair.
+- Menhera was removed on 2026-12-10 (operator). Cargo reads the crates.io index, which is adversarial. An evidence-based vendoring and malware-scanning process will replace menhera later.
+- When the operator asks for either command, the agent runs the pair. Do not hand `cargo update` back. The laptop-cargo forbid still covers tests, clippy, and rustc. It does not split this pair.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## This update pass (operator direction, this session)
 
-1. Menhera is off for this pass (operator direction, this session). Cargo may use the crates.io index. That index is adversarial. just audit-remote follows a lock update. No cargo-audit ignore. A test-only crate counts. A warning counts. Menhera comes back only when the operator says so.
+1. Menhera was removed on 2026-12-10 (operator). Cargo reads the crates.io index, which is adversarial. An evidence-based vendoring and malware-scanning process will replace menhera later. just audit-remote follows a lock update. No cargo-audit ignore. A test-only crate counts. A warning counts.
 
 2. Running old software is the greater risk. A pin is re-checked against current upstream. Breakage from an update is fixed. An update that would destroy the live Stalwart store is quoted and stopped. The store is not deleted, replaced, or reimported.
 
@@ -896,7 +897,7 @@ Operator 2026-12-07 unique remaining: `cannot add path '/nix/store/4w7i8bjhf4kmf
 
 ## Operator-pasted warnings are the job (operator 2026-12-08)
 
-Operator-pasted warnings are the job. Do not expand to other warnings in the same transcript. Do not delete `[patch.crates-io]` git sources to silence a Nix `fetchGit` HEAD-ref warning. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+Operator-pasted warnings are the job. Do not expand to other warnings in the same transcript. Do not delete `[patch.crates-io]` git sources to silence a Nix `fetchGit` HEAD-ref warning. Operator 2026-12-10: the rustls, ctutils, rustls-webpki and webpki-root-certs git `[patch.crates-io]` lines are dropped. The workspace now uses the crates.io releases rustls 0.23.48, ctutils 0.4.9, rustls-webpki 0.103.17 and webpki-root-certs 1.0.12. Each release is at or above its advisory floor (RUSTSEC-2026-0385, RUSTSEC-2026-0382, RUSTSEC-2026-0383). rustls main and webpki main had moved to 0.24.0-dev and 0.104.0-alpha, so cargo no longer applied those branch patches. The reason is that superseding releases exist, not a warning. If a git patch comes back, give it `branch=`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Dry-run must fail deploy-rs horizon-copy unsigned-cargo class (operator 2026-12-08)
 
@@ -919,7 +920,7 @@ Vendor dry-run of a different client is not evidence that `just deploy` is safe.
 
 ## Vendor helper is justfile thin SSH plus vendor nix --store run .#deploy-rs-switch (operator 2026-12-09)
 
-The vendor helper is horizon justfile thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`. The dry-run recipe adds `--dry-run`. Realize belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/vendor-deploy.sh`. Horizon `just deploy` and `just deploy-dry-run` stay thin SSH to vendor checkout `/mnt/hdd/projects/server`. Inner command is vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `run .#deploy-rs-switch`, with `--dry-run` on the dry-run recipe (`nix/deploy-app.nix` maps `--dry-run` onto `--dry-activate`). 32 jobs, nice 19, idle ionice. Flake ref `.` from that cwd. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents still must not run real `just deploy`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+The vendor helper is horizon justfile thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`. The dry-run recipe adds `--dry-run`. Realize belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/vendor-deploy.sh`. Horizon `just deploy` and `just deploy-dry-run` stay thin SSH to vendor checkout `/mnt/hdd/projects/server`. Inner command is vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `run .#deploy-rs-switch`, with `--dry-run` on the dry-run recipe (`nix/deploy-app.nix` maps `--dry-run` onto `--dry-activate`). 32 jobs, nice 19, idle ionice. Flake ref `.` from that cwd selects `apps.deploy-rs-switch`. deploy-rs then evaluates `path:/root/surmount-path-flake#mail-vps`, a root-owned 0700 staging directory that `nix/deploy-rs-stage-path-flake.sh` fills with the vendor checkout minus `vendor/`, `.git`, `target` and `result*`, plus host-local copied from `SURMOUNT_HOST_LOCAL_DIR` (default `/root/surmount-server/host-local`). A `git+file:` flake of the vendor checkout drops gitignored host-local. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents still must not run real `just deploy`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Vendor sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)
 

@@ -43,11 +43,11 @@ let
     );
 
   # Named contract: Surmount owns current upstream Arti (not nixpkgs 1.4.2 lag).
-  # Exact pin is the package binding in arti-onion-service.nix (2.8.0).
+  # Exact pin is the package binding in arti-onion-service.nix (2.9.0).
   t0 =
-    assert pkg.version == "2.8.0";
+    assert pkg.version == "2.9.0";
     assert !(lib.hasPrefix "1.4" pkg.version);
-    "t0-version-2.8.0-ok";
+    "t0-version-2.9.0-ok";
 
   t1 =
     assert builtins.elem "onion-service-service" buildFeatures;
@@ -76,11 +76,11 @@ let
     assert builtins.elem "onion-service-service" passthruFeatures;
     "t6-passthru-onion-service-features-ok";
 
-  # Named contract: Surmount owns GitLab-source packaging for arti 2.8.0
+  # Named contract: Surmount owns GitLab-source packaging for arti 2.9.0
   # with this prefetched cargoHash. Reject the old missing-hash mode.
   # Not a silent return to feature-only overrideAttrs of host nixpkgs 1.4.x.
   packaging = pkg.passthru.surmountArtiPackaging or { };
-  expectedCargoHash = "sha256-grgIqU1gw1UqeGgR4aR7cAOxBW91F12bHMgOj4pgLcY=";
+  expectedCargoHash = "sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=";
   t7 =
     assert (packaging.mode or null) != "gitlab-source-cargoHash-missing";
     assert (packaging.mode or null) == "gitlab-source-cargoHash-set";

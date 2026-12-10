@@ -47,6 +47,23 @@ in
     # The mail host does not install it and does not wrap a store path of it.
     (mkIf cfg.enable {
       system.tools.nixos-rebuild.enable = false;
+
+      # The nix-daemon trusts root only. Every other user, nixbuilder
+      # included, is an untrusted client: it cannot add substituters,
+      # change trusted keys, or import unsigned paths. NixOS merges
+      # trusted-users lists, so the host sets lib.mkForce [ "root" ].
+      assertions = [
+        {
+          assertion =
+            config.nix.settings.trusted-users == [ "root" ]
+            && (config.nix.settings.extra-trusted-users or [ ]) == [ ];
+          message = "nix.settings.trusted-users must be exactly [ \"root\" ] and extra-trusted-users must be empty; surmount-1 trusts root only.";
+        }
+        {
+          assertion = config.nix.settings.require-sigs or true;
+          message = "nix.settings.require-sigs must stay true.";
+        }
+      ];
     })
 
     (mkIf (cfg.enable && cfg.hardening.enable) {

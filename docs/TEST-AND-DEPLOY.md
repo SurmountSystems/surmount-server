@@ -67,15 +67,18 @@ include `nixpkgs-rust`, `crane`, `sops-nix`, `nixfmt-rs`, `splora`,
 or tau inputs.
 
 `nix run .#update-software` updates the hand pins under `nix/packages`,
-then runs cargo update against the menhera cooldown index (not
-crates.io), then the hermetic cargo-audit check, in that same pass.
+then runs cargo update, then the hermetic cargo-audit check, in that
+same pass. Cargo update reads the crates.io index. The menhera
+cooldown index was removed on 2026-12-10 (operator); an evidence-based
+vendoring and malware-scanning process will replace it later.
+`update-software` takes no arguments and refuses any it is given.
 `just audit` and `just audit-remote` run the same RustSec check.
 `just audit-remote` forces the mail-host builder. Do not update and
 skip the audit. Do not audit a lock that was not just updated, unless
 a significant amount of time has passed. A few days is not that gap.
 The check sets `[yanked] enabled = false` because the Nix sandbox
-has no crates.io index. Yanked crates are refused by the menhera index
-during that cargo update.
+has no crates.io index. Since menhera was removed (2026-12-10), nothing
+refuses a yanked crate during cargo update.
 Nix does not warn that the git tree is dirty on these builds. The lock
 files are supposed to be uncommitted at this step.
 
@@ -368,6 +371,22 @@ this build produced.
 
 Host-local never comes from public git. The flake on the guest is
 `path:` so untracked host-local is visible to Nix.
+
+`just deploy` and `just deploy-dry-run` (vendor `--store` `run
+.#deploy-rs-switch`, `nix/deploy-app.nix`) follow the same rule. Before
+each deploy-rs exec, `nix/deploy-rs-stage-path-flake.sh` rebuilds the
+root-owned 0700 staging directory `/root/surmount-path-flake`: rsync
+`--delete --delete-excluded` of the vendor checkout with the shared
+exclude list `nix/path-flake-rsync-excludes.txt` (no `vendor/`, `.git`,
+`target` or `result*`), then `cp -a` of host-local from
+`SURMOUNT_HOST_LOCAL_DIR` (default `/root/surmount-server/host-local`).
+The vendor checkout's own `host-local/` is never read. The script fails
+if that host-local directory is missing or `authorized_keys` has no
+usable key. deploy-rs then evaluates
+`path:/root/surmount-path-flake#mail-vps` with `--checksigs`. A
+`git+file:` flake of the vendor checkout drops gitignored host-local,
+and a `path:` flake of the vendor checkout copies `vendor/nix-store`
+into the Nix store.
 
 Opt-in secrets install before rebuild (default off):
 

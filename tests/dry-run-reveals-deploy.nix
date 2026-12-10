@@ -776,7 +776,7 @@ let
     in
     if
       recipeStatus == "recipe-skips-instantiate"
-      && innerNixStatus == "inner-nix-236-not-determinate"
+      && innerNixStatus == "inner-nix-pinned-not-determinate"
       && laptopCopyStatus == "horizon-deploy-rs-laptop-copy-ok"
       && vendorSshStatus == "vendor-deploy-rs-finds-ssh"
       && vendorNvmeStatus == "vendor-deploy-rs-no-nvme-copy-ok"

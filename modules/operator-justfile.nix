@@ -15,9 +15,16 @@ let
 in
 {
   config = mkIf cfg.enable {
-    # No service executes just. The recipe file stays. The just
-    # package builds with cargo, and that cargo build input is the
-    # interpreter. Do not install the package on this mail host.
+    # Operator command runner for /root/justfile. No service executes
+    # just. cargo and rustc are build-time inputs only: the runtime
+    # closure of the just package is just, glibc, gcc-lib, libidn2 and
+    # libunistring. Recipes run under the shell named in the justfile.
+    # withDocumentation = false drops the mdbook HTML book (the doc
+    # output) and its mdbook build input. The man page and shell
+    # completions stay. On this toolchain mdbook 0.5.4's
+    # preprocessor snapshot tests fail, because cargo 1.100.1 prints a
+    # workspace.lints hint the snapshots do not contain.
+    environment.systemPackages = [ (pkgs.just.override { withDocumentation = false; }) ];
     environment.etc.${etcRel}.source = ../contrib/guest-root-justfile;
     systemd.tmpfiles.rules = [
       "L+ /root/justfile - - - - ${etcAbs}"

@@ -26,7 +26,7 @@ const PIN: &str = include_str!("../../../nix/overlays.nix");
 const OVERLAY: &str = include_str!("../../../nix/sqlite-walsetlk-check-overlay.nix");
 
 const UNIQUE_REMAINING: &str =
-    concat!("Cannot build '/nix/store/agyi37kfqn9x9ns6dlx0rvj65svcaa76-sqlite-3.54.1.drv'");
+    "Cannot build '/nix/store/agyi37kfqn9x9ns6dlx0rvj65svcaa76-sqlite-3.54.1.drv'";
 
 const WALSETLK_FAIL: &str = "FAILED: All-O0 test/walsetlk.test";
 const DO_CHECK_FALSE: &str = "doCheck = false";
@@ -44,7 +44,7 @@ fn non_comment_text(text: &str) -> String {
 fn sqlite_3541_walsetlk_is_not_unique_remaining_of_vendor_deploy_rs_switch_dry_run() {
     assert_eq!(
         UNIQUE_REMAINING,
-        concat!("Cannot build '/nix/store/agyi37kfqn9x9ns6dlx0rvj65svcaa76-sqlite-3.54.1.drv'")
+        "Cannot build '/nix/store/agyi37kfqn9x9ns6dlx0rvj65svcaa76-sqlite-3.54.1.drv'"
     );
     assert_eq!(WALSETLK_FAIL, "FAILED: All-O0 test/walsetlk.test");
     assert_eq!(DO_CHECK_FALSE, "doCheck = false");

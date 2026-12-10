@@ -74,7 +74,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # 0.23.45 and not 0.23.46 (published 2026-10-14, inside the 10-day window).
 # Git [patch.crates-io] below. Do not fetch crates.io to skip the cooldown.
 # https://github.com/rustls/rustls/releases/tag/v%2F0.23.46 (accessed: 2026-10-17).
-rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "logging"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "logging"] }
 rustls-pki-types = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -93,11 +93,11 @@ leptos = { version = "0.8", default-features = false, features = ["ssr"] }
 # https://github.com/rustls/rcgen/blob/main/rcgen/CHANGELOG.md (accessed: 2026-10-17).
 rcgen = "0.14"
 # RUSTSEC-2026-0009: stack DoS below 0.3.47.
-time = { version = "0.3.47", default-features = false }
+time = { version = "0.3.55", default-features = false }
 # In-process ACME (Let's Encrypt-capable). Default features: aws-lc-rs + hyper-rustls.
 # Product path: DNS-01 via DnsProvider trait. HTTP-01 on product :80 parked.
 # CI never hits a live directory (MockAcmeIssuer / mock DNS only in tests).
-instant-acme = "0.8.5"
+instant-acme = "0.8.6"
 # Certificate notBefore/notAfter checks for reuse-vs-reissue at startup.
 x509-parser = "0.18"
 # O_NOFOLLOW for ACME secret/public PEM temp opens (Linux).
@@ -107,7 +107,7 @@ libc = "0.2"
 # 0.45 drops instant (RUSTSEC-2024-0384). os-rng keeps Keys::generate.
 # menhera 10d lists chacha20 0.10.2, so the git patch for that crate is gone.
 # https://rustsec.org/advisories/RUSTSEC-2024-0384 (accessed: 2026-10-17).
-nostr = { version = "0.45.3", default-features = false, features = ["std", "nip98", "os-rng"] }
+nostr = { version = "0.45.10", default-features = false, features = ["std", "nip98", "os-rng"] }
 hmac = "0.13"
 sha2 = "0.11"
 base64 = "0.23"
@@ -118,45 +118,28 @@ getrandom = "0.4"
 # and p256, and that edge requires crypto-bigint 0.5 (RUSTSEC-2026-0387).
 
 # menhera 10d lists chacha20 0.10.2 and faster-hex 0.10.1 (checked
-# 2026-10-17). Those git lines are gone. crates-io is still replaced by
-# menhera. Do not fetch crates.io to skip the cooldown.
+# 2026-10-17). Those git lines are gone. Menhera was removed on
+# 2026-12-10 (operator); cargo update reads the crates.io index until an
+# evidence-based vendoring and malware-scanning process replaces it.
 #
-# rustls 0.23.46 is not on menhera 10d yet (10d stops at 0.23.45). Public
-# git tag v/0.23.46, commit f04804fa13341a9b1dc02b5d1dd8a746f2c4b7fb.
-# When menhera 10d lists 0.23.46, drop this rustls line.
-#
-# ctutils 0.4.4+ is not on menhera 10d yet (10d stops at 0.4.3). Public
-# git tag ctutils-v0.4.5, commit 88d6e90d4cfd2fc3333d00e13c99241507d2138f.
-# RUSTSEC-2026-0385 patched list is >=0.4.4.
-# https://rustsec.org/advisories/RUSTSEC-2026-0385 (accessed: 2026-10-24).
-# When menhera 10d lists 0.4.4 or later, drop this ctutils line.
-#
-# rustls-webpki 0.103.16 is not on menhera 10d yet (10d stops at 0.103.15).
-# Public git tag v/0.103.16, commit 8ecdcc76f56b68fda67a6adf7976f5eed5006a4c.
-# RUSTSEC-2026-0382 patched list is >=0.103.16, <0.104.0-alpha.1.
-# https://rustsec.org/advisories/RUSTSEC-2026-0382 (accessed: 2026-10-24).
-# When menhera 10d lists 0.103.16, drop this rustls-webpki line.
-#
-# webpki-root-certs 1.0.10+ is not on menhera 10d yet (10d stops at 1.0.9).
-# Public git tag v/1.0.11, commit 7ebfa0b377fd0c7e0a2848f9d9b2867a4c2198cf.
-# RUSTSEC-2026-0383 patched list is >=1.0.10.
-# https://rustsec.org/advisories/RUSTSEC-2026-0383 (accessed: 2026-10-24).
-# When menhera 10d lists 1.0.10 or later, drop this webpki-root-certs line.
+# The git [patch.crates-io] lines for rustls, ctutils, rustls-webpki and
+# webpki-root-certs are gone (2026-12-10). crates.io now publishes
+# releases at or above each advisory floor: rustls 0.23.48, ctutils 0.4.9
+# (RUSTSEC-2026-0385, >=0.4.4), rustls-webpki 0.103.17
+# (RUSTSEC-2026-0382, >=0.103.16), and webpki-root-certs 1.0.12
+# (RUSTSEC-2026-0383, >=1.0.10). rustls main is 0.24.0-dev and
+# webpki main is 0.104.0-alpha, so those branch patches no longer
+# matched the 0.23 / 0.103 requirements, and cargo ignored them.
+# If a git patch comes back, give it branch= so the Cargo.lock source
+# carries the ref crane passes to Nix fetchGit.
 #
 # i18n-config left with age. age 0.12.1 was the only crate that pulled
 # i18n-embed, and that edge required crypto-bigint 0.5. Do not re-add the
 # i18n-config git patch unless a crate depends on i18n-config again.
 # basic-toml (RUSTSEC-2026-0374) was only reached through that edge.
 # https://rustsec.org/advisories/RUSTSEC-2026-0374 (accessed: 2026-10-24).
-[patch.crates-io]
-# Cargo 1.100.0 allows only one of branch, tag, or rev on a git table.
-# branch= is the Nix fetchGit ref and the cargo source id crane replaces.
-# Locked commits stay in Cargo.lock as the git URL fragment. Do not delete
-# these git sources to silence a fetchGit HEAD-ref warning.
-rustls = { git = "https://github.com/rustls/rustls", branch = "main" }
-ctutils = { git = "https://github.com/RustCrypto/utils", branch = "master" }
-rustls-webpki = { git = "https://github.com/rustls/webpki", branch = "main" }
-webpki-root-certs = { git = "https://github.com/rustls/webpki-roots", branch = "main" }
+# No [patch.crates-io] entries. The comments below record duplicate
+# crate versions that wait on a published parent.
 # wasm_split_macros 0.2.2 (crates.io max_stable 0.2.2) quotes sha2 =
 # "0.10.8". leptos 0.8.23 is already max_stable. A crates.io tree dump
 # of wasm_split_macros is not the product choice. Waiting for a

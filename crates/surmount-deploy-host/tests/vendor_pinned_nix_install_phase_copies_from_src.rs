@@ -63,7 +63,7 @@ fn first_index(hay: &str, needle: &str) -> Option<usize> {
 #[test]
 fn vendor_store_install_phase_copies_from_src() {
     let body = include_str!("../../../nix/packages/deploy-host-nix.nix");
-    let pin = include_str!("../../../nix/packages/mail-host-nix-236-pin.nix");
+    let pin = include_str!("../../../nix/packages/mail-host-nix-pin.nix");
     let phase = install_phase(body);
 
     assert_eq!(
@@ -87,15 +87,15 @@ fn vendor_store_install_phase_copies_from_src() {
         "installPhase must name tarball source root {TARBALL_SOURCE_ROOT}: {phase}"
     );
     assert!(
-        body.contains("src = nix236Src")
-            || body.contains("src = nix236FromChannel")
+        body.contains("src = pinnedNixSrc")
+            || body.contains("src = pinnedNixFromChannel")
             || body.contains("src = pkgs.nix")
-            || body.contains("src = nix236Tarball"),
+            || body.contains("src = pinnedNixTarball"),
         "2.36.0 must stay derivation src: {body}"
     );
     assert!(
         pin.contains(&format!("storeDir = \"/nix/store/{NVME_PIN_DIR}\"")),
-        "mail-host-nix-236-pin.nix must keep the NVMe pin as a string so horizon eval does not require that path: {pin}"
+        "mail-host-nix-pin.nix must keep the NVMe pin as a string so horizon eval does not require that path: {pin}"
     );
     assert!(
         !pin.contains("path /nix/store/") && !pin.contains("path:/nix/store/"),

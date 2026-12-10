@@ -7,10 +7,12 @@
 #
 # Packaging mode: pinned upstream release binary FODs (same pattern as
 # stalwart-cli). Bump: set version, prefetch each arch tar.gz, paste hashes.
-# Checked 2026-11-03: GitHub releases/latest is v1.0.14
-# (published 2026-11-01T16:43:01Z, not a prerelease).
-# https://github.com/stalwartlabs/vandelay/releases/tag/v1.0.14
-# (accessed: 2026-11-03). Asset names and tarball directory names are unchanged.
+# Checked 2026-12-10: latest 1.x release is v1.1.0 (published
+# 2026-11-16T07:53:27Z). https://github.com/stalwartlabs/vandelay/releases/tag/v1.1.0
+# Asset names and tarball directory names are unchanged.
+# v2.0.1 is the newest release, but 2.0 refuses archives written by
+# 1.x ("import into a new archive"), so the 2.x move is held for an
+# operator decision.
 
 {
   lib,
@@ -22,17 +24,17 @@
 }:
 
 let
-  version = "1.0.14";
+  version = "1.1.0";
 
   sources = {
     x86_64-linux = {
       url = "https://github.com/stalwartlabs/vandelay/releases/download/v${version}/vandelay-x86_64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-nP6wUyG3PVzRPaxS0LGCiXiexuJMhpz1ljUc7KhbLUQ=";
+      hash = "sha256-4ae9Zn0RFCxwcSMgmcdJ5/2E9G+lDYsqcfDeD+W3l0Y=";
       dir = "vandelay-x86_64-unknown-linux-gnu";
     };
     aarch64-linux = {
       url = "https://github.com/stalwartlabs/vandelay/releases/download/v${version}/vandelay-aarch64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-9mEbJbfntOmg0L1woUKI7ukr6VjpxElKUofJDJKdIAQ=";
+      hash = "sha256-ddjKKGfOF6iohnDyGSMjCvLqUdFfBbz3EzEUyH9XWj0=";
       dir = "vandelay-aarch64-unknown-linux-gnu";
     };
   };

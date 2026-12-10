@@ -66,7 +66,7 @@ fn make_bin_path_slice(driver: &str) -> Option<&str> {
 }
 
 #[test]
-fn horizon_deploy_dry_run_must_wrap_pinned_nix_236_lib_not_exec_checkout_nix_dir_or_require_current_system()
+fn horizon_deploy_dry_run_must_wrap_pinned_nix_lib_not_exec_checkout_nix_dir_or_require_current_system()
  {
     let driver = driver_text();
     let flake = include_str!("../../../flake.nix");

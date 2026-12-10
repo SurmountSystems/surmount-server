@@ -51,7 +51,7 @@ pub fn resolve_tool(name: &str) -> PathBuf {
         return resolve_git();
     }
     if let Some(found) = which_on_path(name) {
-        if name != "nix" || !crate::nix_236_pin::is_determinate_nix_path(&found) {
+        if name != "nix" || !crate::mail_host_nix_pin::is_determinate_nix_path(&found) {
             return found;
         }
     }
@@ -189,7 +189,7 @@ pub(crate) fn child_path_with_git(git: &Path) -> std::ffi::OsString {
             if dir.as_os_str().is_empty() {
                 continue;
             }
-            if crate::nix_236_pin::is_determinate_nix_path(&dir) {
+            if crate::mail_host_nix_pin::is_determinate_nix_path(&dir) {
                 continue;
             }
             if !dirs.iter().any(|have| have == &dir) {
@@ -256,31 +256,6 @@ fn ld_library_path_from_repo() -> Option<std::ffi::OsString> {
     }
 }
 
-pub(crate) fn determinate_nix_in_store(store: &Path) -> Option<PathBuf> {
-    let rd = fs::read_dir(store).ok()?;
-    let mut best: Option<(Vec<u64>, PathBuf)> = None;
-    for ent in rd.flatten() {
-        let name = ent.file_name();
-        let name = name.to_string_lossy();
-        let Some(version) = nix_cli_version(&name) else {
-            continue;
-        };
-        let nix = ent.path().join("bin").join("nix");
-        if !is_exec_file(&nix) {
-            continue;
-        }
-        let key = version_key(version);
-        let replace = match &best {
-            None => true,
-            Some((have, _)) => key > *have,
-        };
-        if replace {
-            best = Some((key, nix));
-        }
-    }
-    best.map(|(_, nix)| nix)
-}
-
 /// `hash-determinate-nix-3.24.2` only. Debug, dev, and split outputs
 /// (`determinate-nix-flake-3.24.2`, `determinate-nix-3.24.2-debug`) are
 /// not the client.
@@ -300,13 +275,6 @@ fn nix_cli_version(dir_name: &str) -> Option<&str> {
     Some(version)
 }
 
-fn version_key(version: &str) -> Vec<u64> {
-    version
-        .split('.')
-        .map(|part| part.parse::<u64>().unwrap_or(0))
-        .collect()
-}
-
 fn which_on_path(name: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
     for dir in env::split_paths(&path) {
@@ -315,7 +283,7 @@ fn which_on_path(name: &str) -> Option<PathBuf> {
         }
         let cand = dir.join(name);
         if is_exec_file(&cand) {
-            if name == "nix" && crate::nix_236_pin::is_determinate_nix_path(&cand) {
+            if name == "nix" && crate::mail_host_nix_pin::is_determinate_nix_path(&cand) {
                 continue;
             }
             return Some(cand);
@@ -335,43 +303,23 @@ fn is_exec_file(path: &Path) -> bool {
 mod tests {
     use super::*;
 
-    fn write_exec(dir: &Path) {
-        let bin = dir.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        let nix = bin.join("nix");
-        fs::write(&nix, b"nix").unwrap();
-        let mut perms = fs::metadata(&nix).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&nix, perms).unwrap();
-    }
-
     #[test]
-    fn cli_package_wins_over_debug_and_split_outputs() {
-        let root = env::temp_dir().join(format!(
-            "surmount-tool-path-{}-{}",
-            std::process::id(),
-            "cli"
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let older = root.join("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-determinate-nix-3.11.1");
-        let debug = root.join("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-determinate-nix-3.24.2-debug");
-        let flake = root.join("cccccccccccccccccccccccccccccccc-determinate-nix-flake-3.24.2");
-        let cli = root.join("8aks5953ia2xq173x9mbplnahbzlmxdn-determinate-nix-3.24.2");
-        for dir in [&older, &debug, &flake, &cli] {
-            write_exec(dir);
-        }
-        let got = determinate_nix_in_store(&root).unwrap();
-        assert_eq!(got, cli.join("bin").join("nix"), "{got:?}");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn missing_store_is_none() {
-        let root =
-            env::temp_dir().join(format!("surmount-tool-path-missing-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        assert!(determinate_nix_in_store(&root).is_none());
+    fn cli_version_rejects_debug_and_split_outputs() {
+        assert_eq!(
+            nix_cli_version("8aks5953ia2xq173x9mbplnahbzlmxdn-determinate-nix-3.24.2"),
+            Some("3.24.2")
+        );
+        assert_eq!(
+            nix_cli_version("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-determinate-nix-3.24.2-debug"),
+            None
+        );
+        assert_eq!(
+            nix_cli_version("cccccccccccccccccccccccccccccccc-determinate-nix-flake-3.24.2"),
+            None
+        );
+        assert_eq!(nix_cli_version("dddd-determinate-nix-"), None);
+        assert_eq!(nix_cli_version("dddd-determinate-nix-3..24"), None);
+        assert_eq!(nix_cli_version("4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0"), None);
     }
 
     #[test]

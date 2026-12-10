@@ -283,12 +283,6 @@ let
     )
     ++ (if lib.hasInfix "just deploy" doc then [ ] else [ "TEST-AND-DEPLOY.md missing just deploy" ])
     ++ (
-      if lib.hasInfix "sparse+https://index.crates.menhera.org/10d/" updater then
-        [ ]
-      else
-        [ "updater missing menhera cooldown index" ]
-    )
-    ++ (
       if lib.hasInfix "\"--update-input\"" updater then
         [ ]
       else

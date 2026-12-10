@@ -1,4 +1,4 @@
-# Mail-host Nix 2.36.0 tarball pin.
+# Mail-host upstream Nix tarball pin (currently 2.36.0, the latest upstream release).
 #
 # Realized on surmount-1 as
 # /nix/store/4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0

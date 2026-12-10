@@ -2357,9 +2357,9 @@ let
     assert lib.hasInfix "tmux attach -t grok-oss" text;
     assert lib.hasInfix "grok-oss running --json" text;
     assert builtins.any (r: lib.hasInfix "/root/justfile" r) rules;
-    # No service executes just. The package's cargo build input is
-    # the interpreter, so the binary stays off this mail host.
-    assert !(builtins.any (n: n == "just" || lib.hasPrefix "just-" n) pkgsList);
+    # Operator runs /root/justfile with the just package. cargo and
+    # rustc are build-time inputs only, not in its runtime closure.
+    assert builtins.any (n: n == "just") pkgsList;
     "t42-guest-root-justfile-ok";
 
   t43-scram-watch-highest-priority =
@@ -2658,7 +2658,7 @@ let
       userSlice = e.config.systemd.slices.${userSliceName}.sliceConfig or { };
       helperSrc = toString (e.config.environment.etc."surmount/niced-builder".source or "");
       stdio = etcText e "surmount/niced-nix-daemon-stdio";
-      trusted = e.config.nix.settings.extra-trusted-users or [ ];
+      extraTrusted = e.config.nix.settings.extra-trusted-users or [ ];
       critical = [
         "stalwart-mail"
         "surmount-management-ui"
@@ -2681,7 +2681,9 @@ let
     assert e.config.users.users ? nixbuilder;
     assert e.config.users.users.nixbuilder.isNormalUser == true;
     assert !(builtins.elem "wheel" (e.config.users.users.nixbuilder.extraGroups or [ ]));
-    assert builtins.elem "nixbuilder" trusted;
+    # nixbuilder is an untrusted builder. The daemon trusts root only.
+    assert extraTrusted == [ ];
+    assert e.config.nix.settings.trusted-users == [ "root" ];
     assert slice.MemoryMax or null == "4G";
     assert !(slice ? CPUQuota);
     assert userSlice.MemoryMax or null == "4G";
@@ -2803,7 +2805,7 @@ let
     assert !(e.config.systemd.services ? surmount-lake);
     "t39f-remote-builder-no-nix-ld-ok";
 
-  # rustc lives under system nix-daemon on trusted ssh-ng. Cap that unit.
+  # rustc lives under system nix-daemon on untrusted ssh-ng. Cap that unit.
   t39g-nix-daemon-is-the-real-build-cgroup =
     let
       e = evalSurmount { remoteBuilder.enable = true; };

@@ -30,7 +30,7 @@ fn install_phase(body: &str) -> &str {
     &after[..end]
 }
 
-fn is_nix_236_dir(dir_name: &str) -> bool {
+fn is_pinned_nix_dir(dir_name: &str) -> bool {
     let Some(dash) = dir_name.find('-') else {
         return false;
     };
@@ -45,14 +45,14 @@ fn is_exec_file(path: &Path) -> bool {
 }
 
 #[test]
-fn vendor_store_install_phase_accepts_sandbox_nix_236_not_only_nvme_4pzvkzvv() {
+fn vendor_store_install_phase_accepts_sandbox_pinned_nix_not_only_nvme_4pzvkzvv() {
     let body = include_str!("../../../nix/packages/deploy-host-nix.nix");
-    let pin = include_str!("../../../nix/packages/mail-host-nix-236-pin.nix");
+    let pin = include_str!("../../../nix/packages/mail-host-nix-pin.nix");
     let phase = install_phase(body);
 
     assert!(
         pin.contains(&format!("storeDir = \"/nix/store/{NVME_PIN_DIR}\"")),
-        "mail-host-nix-236-pin.nix must keep the NVMe pin as a string so horizon eval does not require that path: {pin}"
+        "mail-host-nix-pin.nix must keep the NVMe pin as a string so horizon eval does not require that path: {pin}"
     );
     assert!(
         !pin.contains("path /nix/store/") && !pin.contains("path:/nix/store/"),
@@ -61,7 +61,7 @@ fn vendor_store_install_phase_accepts_sandbox_nix_236_not_only_nvme_4pzvkzvv() {
 
     assert!(
         phase.contains("*-nix-2.36.0"),
-        "vendor --store installPhase must scan sandbox /nix/store/*-nix-2.36.0 the way pinned_nix::nix_236_in_store does, not fail only because NVMe {NVME_PIN_DIR} is absent: {phase}"
+        "vendor --store installPhase must scan sandbox /nix/store/*-nix-2.36.0 the way pinned_nix::pinned_nix_in_store does, not fail only because NVMe {NVME_PIN_DIR} is absent: {phase}"
     );
     assert!(
         phase.contains("/nix/store/*-nix-2.36.0") || phase.contains("*-nix-2.36.0"),
@@ -80,7 +80,7 @@ fn vendor_store_install_phase_accepts_sandbox_nix_236_not_only_nvme_4pzvkzvv() {
         "installPhase must still fail-closed with the named miss prefix: {phase}"
     );
     assert!(
-        body.contains("mail-host-nix-236-pin.nix"),
+        body.contains("mail-host-nix-pin.nix"),
         "deploy-host-nix.nix must still call the 2.36.0 pin file"
     );
     assert!(
@@ -96,15 +96,15 @@ fn vendor_store_install_phase_accepts_sandbox_nix_236_not_only_nvme_4pzvkzvv() {
         "deploy-host-nix.nix must not select Determinate"
     );
     assert!(
-        !is_nix_236_dir(DETERMINATE_DIR),
+        !is_pinned_nix_dir(DETERMINATE_DIR),
         "Determinate 3.24.2 dir name is not the 2.36.0 pin"
     );
     assert!(
-        is_nix_236_dir(VENDOR_PIN_DIR),
+        is_pinned_nix_dir(VENDOR_PIN_DIR),
         "wz7l0s9y vendor pin dir name is nix-2.36.0"
     );
     assert!(
-        is_nix_236_dir(NVME_PIN_DIR),
+        is_pinned_nix_dir(NVME_PIN_DIR),
         "4pzvkzvv NVMe pin dir name is nix-2.36.0"
     );
 
@@ -134,7 +134,7 @@ fn vendor_store_install_phase_accepts_sandbox_nix_236_not_only_nvme_4pzvkzvv() {
             .join("bin")
             .join("nix");
         assert!(
-            !is_nix_236_dir(DETERMINATE_DIR),
+            !is_pinned_nix_dir(DETERMINATE_DIR),
             "do not treat Determinate 3.24.2 as the 2.36.0 pin"
         );
         let _ = determinate;
@@ -144,7 +144,7 @@ fn vendor_store_install_phase_accepts_sandbox_nix_236_not_only_nvme_4pzvkzvv() {
             for ent in rd.flatten() {
                 let name = ent.file_name();
                 let name = name.to_string_lossy();
-                if !is_nix_236_dir(&name) {
+                if !is_pinned_nix_dir(&name) {
                     continue;
                 }
                 let nix = ent.path().join("bin").join("nix");

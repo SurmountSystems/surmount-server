@@ -1677,15 +1677,21 @@ let
           };
         });
 
-      # Same 2.20.0 CLI nixpkgs builds from source. The source build's
-      # cargo input is the interpreter closure. This tarball is a
-      # static PIE, so the derivation lists no cargo and no patchelf hook.
+      # Upstream minijinja-cli release tarball (static PIE), so the
+      # derivation lists no cargo and no patchelf hook. nixpkgs builds the
+      # CLI from source; that build's cargo input is the interpreter closure.
+      # 3.1.0 (2026-11-07) checked 2026-12-10: same CLI flags as 2.20.0;
+      # 2.22.0 prints false/true as False/True and 3.0 changed // and %,
+      # but no systemd template rendered here prints a zero define or uses
+      # // (DEFAULT_USER_TIMEOUT_SEC*4//3 is rewritten in postPatch).
+      # https://github.com/mitsuhiko/minijinja/blob/main/CHANGELOG.md
+      # (accessed: 2026-12-10).
       minijinjaCli = prev.stdenvNoCC.mkDerivation {
         pname = "minijinja";
-        version = "2.20.0";
+        version = "3.1.0";
         src = prev.fetchurl {
-          url = "https://github.com/mitsuhiko/minijinja/releases/download/2.20.0/minijinja-cli-x86_64-unknown-linux-musl.tar.xz";
-          sha256 = "01awl2hcn3qcizfbjx6rk1wdl8a31lkfwb0iq4vkvxl21wkm2al9";
+          url = "https://github.com/mitsuhiko/minijinja/releases/download/3.1.0/minijinja-cli-x86_64-unknown-linux-musl.tar.xz";
+          sha256 = "0943h4may1frxlqvgaf7idrc2py82sln531l3vhs9dy3gnhibf4l";
         };
         sourceRoot = "minijinja-cli-x86_64-unknown-linux-musl";
         dontConfigure = true;
@@ -2244,10 +2250,11 @@ let
       # overridable. A certificate is dropped only when its
       # mk-ca-bundle heading is an exact blacklist name. The five
       # outputs still come from that published PEM.
-      # curl.se cacert.pem, Mozilla data as of Thu Nov 5
-      # 04:12:01 2026 GMT, 118 certificates, 200116 bytes.
-      # nix-prefetch-url: 11bj97421zashvxr28586m26xjq89nahs3xkm1r1w6kn2r10cz22
-      # sha256sum: 427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285
+      # curl.se cacert.pem, Mozilla data as of Thu Dec 3
+      # 04:12:02 2026 GMT, 113 certificates, 189475 bytes (re-read
+      # 2026-12-10; the pinned hash below is this bundle).
+      # nix32: 04igzz0g6jw09lsqv31m0q4zrn8ydwx7x549hm5sck93kwhsamp3
+      # sha256sum: e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12
       cacert = lib.makeOverridable (
         {
           blacklist ? [ ],
@@ -3892,7 +3899,7 @@ let
       meson =
         let
           # nixos-26.05 muon is 0.5.0 (compat 1.7.99). nix libutil
-          # requires >= 1.8. nix/packages/muon.nix is upstream 0.7.0,
+          # requires >= 1.8. nix/packages/muon.nix is upstream 0.7.1,
           # which reports 1.11.99. libpkgconf stays disabled there.
           # Docs and tests stay off. No interpreter formal.
           # curl with pslSupport pulls libpsl, and libpsl is built by this

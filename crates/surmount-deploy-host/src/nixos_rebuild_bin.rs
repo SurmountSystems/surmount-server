@@ -1,6 +1,6 @@
 //! Remote system build and switch command strings.
 //!
-//! `build_line` is only `nix build` of the toplevel. It does not name
+//! `build_line_in_store` is only `nix build` of the toplevel. It does not name
 //! `nixos-rebuild` and it does not run. `switch_line` builds that same
 //! toplevel into a result symlink and execs that result's
 //! `bin/switch-to-configuration`. The activator on generation 75 starts
@@ -17,11 +17,7 @@ fn toplevel_installable(flake_q: &str) -> String {
     }
 }
 
-pub fn build_line(flake_q: &str) -> String {
-    build_line_in_store(flake_q, None)
-}
-
-/// Same command as [`build_line`]. When `store_uri` is set, the nix
+/// `nix build` of the toplevel. When `store_uri` is set, the nix
 /// client uses that store (`nix --store URI build`) and an empty
 /// `build-users-group`. A root client with a non-empty group chowns
 /// the store directory. Empty skips that chown. The build still runs.
@@ -74,7 +70,7 @@ mod tests {
     fn rebuild_line_is_nix_build_and_rejects_hidden_python() {
         let installable =
             "path:/tmp/repo#nixosConfigurations.mail-vps.config.system.build.toplevel";
-        let build = build_line("path:/tmp/repo#mail-vps");
+        let build = build_line_in_store("path:/tmp/repo#mail-vps", None);
         let switch = switch_line("path:/tmp/repo#mail-vps");
         assert_eq!(
             build,
@@ -101,7 +97,6 @@ mod tests {
             !with_store.contains("switch-to-configuration"),
             "{with_store}"
         );
-        assert_eq!(build_line_in_store("path:/tmp/repo#mail-vps", None), build);
         assert!(build.contains("--keep-going"));
         assert!(build.contains("--no-link"));
         assert!(build.contains("--print-out-paths"));

@@ -436,10 +436,14 @@
       "nix-command"
       "flakes"
     ];
-    trusted-users = [
-      "root"
-      "@wheel"
-    ];
+    # Root only. No @wheel and no extra-trusted-users (nixbuilder is an
+    # untrusted builder). mkForce replaces the NixOS default list
+    # instead of merging with it. modules/hardening.nix asserts this.
+    trusted-users = lib.mkForce [ "root" ];
+    # host-local/host-local-nixbuilder.nix still sets
+    # extra-trusted-users = [ "nixbuilder" ]. mkForce empties it here
+    # so host-local cannot widen daemon trust.
+    extra-trusted-users = lib.mkForce [ ];
     # Prefer binary caches; avoid impure substitutes surprises in prod.
     substituters = [
       "https://cache.nixos.org"

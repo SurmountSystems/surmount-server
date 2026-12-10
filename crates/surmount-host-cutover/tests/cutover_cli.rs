@@ -467,10 +467,20 @@ fn full_dry_run_reaches_deploy_host() {
         .unwrap();
     let s = combined(&out);
     assert!(out.status.success(), "{s}");
+    // Since 4e55fc2 the deploy-host dry run is `nix build` of the toplevel
+    // only (surmount-deploy-host src/run.rs). It prints this line after the
+    // build and returns before any switch.
     assert!(
-        s.contains("nixos-rebuild") && (s.contains("deploy-host") || s.contains("rsync")),
+        s.contains("would run surmount-deploy-host --dry-run --target example.test"),
         "{s}"
     );
+    assert!(
+        s.contains("deploy-host: nix build finished; the running generation was not switched"),
+        "{s}"
+    );
+    assert!(!s.contains("switch-to-configuration"), "{s}");
+    assert!(!s.contains("nixos-rebuild switch"), "{s}");
+    assert!(!s.contains("running post-switch smoke"), "{s}");
     assert!(!s.contains(PLANT), "{s}");
 }
 

@@ -31,11 +31,16 @@
 # auto-points at managementUi local cleartext (loopback API bind). Pointing
 # cleartext Arti at the primary https TCP without that path still warns.
 #
-# Version assumption: arti.toml shape matches Surmount-owned Arti 2.8.0
+# Version assumption: arti.toml shape matches Surmount-owned Arti 2.9.0
 # (nix/packages/arti-onion-service.nix; not stock nixpkgs 1.4.x lag). Keys:
 # [storage] cache_dir/state_dir, [onion_services."<nickname>"] proxy_ports,
 # [proxy] socks_listen (not legacy socks_port). See upstream
 # crates/arti/src/arti-example-config.toml and doc/OnionService.md.
+# Checked 2026-12-10 against the arti-v2.9.0 CHANGELOG, example config,
+# and doc/OnionService.md: no change to these keys or to `arti proxy` /
+# `arti hss ... onion-address`. The example-config diff from 2.8.0 is only
+# the RPC connect-file extension (.json to .toml), which this module does
+# not use.
 #
 # Packaging: Surmount flake exposes pkgs.artiOnionService (distinct from stock
 # pkgs.arti): current upstream source build + cargo feature
@@ -166,8 +171,8 @@ let
     # No private keys in this file. Onion service identity lives under
     # onionServiceStateDir on the host (deploy secrets; never in git).
     #
-    # Version assumption: Surmount-owned Arti 2.8.0 config shape
-    # (nix/packages/arti-onion-service.nix; GitLab arti-v2.8.0). Not stock
+    # Version assumption: Surmount-owned Arti 2.9.0 config shape
+    # (nix/packages/arti-onion-service.nix; GitLab arti-v2.9.0). Not stock
     # nixpkgs 1.4.x lag. Keys: socks_listen, onion_services, proxy_ports.
     # Command: arti proxy -c /etc/surmount/arti.toml
     #

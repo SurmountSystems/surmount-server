@@ -35,8 +35,8 @@
     # Stalwart engine is NOT taken from this channel. See
     # nix/packages/stalwart-mail.nix and modules/stalwart-service.nix.
     # Arti engine is NOT taken from this channel. See
-    # nix/packages/arti-onion-service.nix (Surmount-owned 2.8.0 source build;
-    # cargoHash is set to sha256-grgIqU1gw1UqeGgR4aR7cAOxBW91F12bHMgOj4pgLcY=).
+    # nix/packages/arti-onion-service.nix (Surmount-owned 2.9.0 source build;
+    # cargoHash is set to sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=).
     # Builder-login Lean is NOT pkgs.lean4 from this channel (4.29.1).
     # See nix/packages/lean4.nix (official release v4.35.0).
     nixpkgs.url = "github:NixOS/nixpkgs/release-26.11";
@@ -70,25 +70,24 @@
     # crane follows its own nixpkgs; we pass pkgs from our nixpkgs in outputs.
 
     # sops-nix has no versioned GitHub release. Tip
-    # d5abe5e53200ad48254e8e6bd95e6cef94e66577, read 2026-11-30 (commit
-    # date 2026-11-23). Subject: build(deps): bump
-    # cachix/install-nix-action from 31 to 32. GitHub check "tests"
-    # succeeded. Not a broken HEAD. Prior pin
-    # 7c637afdccdf9bcf35c4a2d67b58a77c1fd843a4.
+    # c60841d57ffe90c58b845298e873b63cca15afdd, read 2026-12-10 (commit
+    # date 2026-12-05). Subject: Document post-quantum cryptography
+    # support in Age. Since the prior pin, the NixOS module moved into
+    # modules/sops/common.nix plus a NixOS backend, and a Finix module
+    # was added. Prior pin d5abe5e53200ad48254e8e6bd95e6cef94e66577.
     sops-nix = {
-      url = "github:Mic92/sops-nix/d5abe5e53200ad48254e8e6bd95e6cef94e66577";
+      url = "github:Mic92/sops-nix/c60841d57ffe90c58b845298e873b63cca15afdd";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     # Rust nixfmt (Mic92/nixfmt-rs), not Haskell pkgs.nixfmt.
-    # Default-branch HEAD 9c1823105263445e0e9efbf3ae6492a114ec4733,
-    # read 2026-11-30 (commit date 2026-11-28). Do not float main.
-    # GitHub checks build, buildbot/nix-eval, and buildbot/nix-build
-    # succeeded. Their published byte match is Haskell nixfmt 1.2.0,
+    # Default-branch HEAD c97319fbcf7201b12ee84a7380bc4d5aa03635ca,
+    # read 2026-12-10 (commit date 2026-12-09). Do not float main.
+    # Prior pin 9c1823105263445e0e9efbf3ae6492a114ec4733. Their published byte match is Haskell nixfmt 1.2.0,
     # not this channel's pkgs.nixfmt 1.5.0. Do not set
     # inputs.nixpkgs.follows: their flake pins its own nixpkgs, so this
     # repo's gcc.arch overlay cannot reach the formatter build.
-    nixfmt-rs.url = "github:Mic92/nixfmt-rs/9c1823105263445e0e9efbf3ae6492a114ec4733";
+    nixfmt-rs.url = "github:Mic92/nixfmt-rs/c97319fbcf7201b12ee84a7380bc4d5aa03635ca";
 
     # Public static site for apex/www. Fetch the git tree (HTML/CSS/JS).
     # Operator bumps: just publish (nix flake update surmount-site).
@@ -111,24 +110,27 @@
     # Operator 2026-12-07 surmount-styles tip 3081120.
     splora.url = "github:SurmountSystems/splora/308112069a95a23c7130a2e74ee667616643be06";
 
-    # deploy-rs master tip dcc5dde3edaccd5accc6d1e99f1cccd8718fffc3
-    # (2026-10-19), merge of #410 Limit number of parallel CI jobs,
-    # after v1.0.0 peeled commit 26e0f241. Do not set
+    # deploy-rs master tip 34e1c5895f8bfd00e2dfb12548c0041407dce717
+    # (2026-12-04), merge of #415 (remove the canary when activation
+    # confirmation fails) after #412 (roll back before signalling
+    # cancellation). Only src/bin/activate.rs changed since the prior
+    # pin dcc5dde3edaccd5accc6d1e99f1cccd8718fffc3; src/cli.rs and
+    # src/push.rs are unchanged. Do not set
     # inputs.nixpkgs.follows. This input keeps its own nixpkgs.
     # Do not import deploy-rs.lib.${system}.deployChecks (Python check-jsonschema).
-    deploy-rs.url = "github:serokell/deploy-rs/dcc5dde3edaccd5accc6d1e99f1cccd8718fffc3";
+    deploy-rs.url = "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717";
 
-    # Determinate Nix 3.24.3. Tag v3.24.3 is commit
-    # fac60014a05a074d3f798a1bafdae97430cc5aa1.
-    # Merge commit date is 2026-11-18. .version-determinate in that
-    # commit is 3.24.3, which is newer than 3.11.1. Bundled Nix .version
-    # is 2.35.6, older than 2.36, so the mail-host Nix 2.36 tarball
-    # stays. Parallel evaluation has been available since 3.11.1.
+    # Determinate Nix 3.24.5. Tag v3.24.5 is commit
+    # 90aa86e46c7837286517eb40248b9dd0f8803459 (read 2026-12-10).
+    # .version-determinate in that commit is 3.24.5. Bundled Nix
+    # .version is 2.35.6, older than upstream Nix 2.36.0, so the
+    # mail-host upstream Nix tarball stays. Prior pin
+    # fac60014a05a074d3f798a1bafdae97430cc5aa1. Parallel evaluation has been available since 3.11.1.
     # https://docs.determinate.systems/determinate-nix/parallel-eval
     # (accessed: 2026-11-25). Do not float this input. Do not follow
     # nixpkgs: that flake pins its own nixpkgs. This pin does not build
     # packages from the input into the mail-host closure.
-    determinate-nix.url = "github:DeterminateSystems/nix-src/fac60014a05a074d3f798a1bafdae97430cc5aa1";
+    determinate-nix.url = "github:DeterminateSystems/nix-src/90aa86e46c7837286517eb40248b9dd0f8803459";
   };
 
   outputs =
@@ -289,8 +291,9 @@
               # filterCargoSources drops dotdirs.
               || (type == "directory" && baseNameOf path == ".well-known");
           };
-          # host-probe tests include_str the repo justfile. The shared src
-          # filter drops it. This copy is only for that crate's test and clippy.
+          # host-probe and deploy-host tests include_str the repo justfile.
+          # The shared src filter drops it. This copy is only for those
+          # crates' test and clippy checks (crateTestsReadJustfile).
           srcWithJustfile = lib.cleanSourceWith {
             src = craneLib.path ./.;
             filter =
@@ -471,11 +474,11 @@
           surmount-public-site = pkgs.callPackage ./nix/packages/surmount-public-site.nix {
             src = surmount-site;
           };
-          # Surmount-owned Arti 2.8.0 + onion-service-service (HS publish).
+          # Surmount-owned Arti 2.9.0 + onion-service-service (HS publish).
           # Not a drop-in for pkgs.arti; heavy cargo build, not in checks.ci.
-          # rustPlatform from nixpkgs-rust (MSRV 1.92). The Arti 2.8.0
+          # rustPlatform from nixpkgs-rust (MSRV 1.92). The Arti 2.9.0
           # cargoHash is set to
-          # sha256-grgIqU1gw1UqeGgR4aR7cAOxBW91F12bHMgOj4pgLcY=.
+          # sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=.
           # Do not use artiUnstable.cargoDeps (that tree is 2.7.0).
           # C deps from host pkgs.
           arti-onion-service = pkgs.callPackage ./nix/packages/arti-onion-service.nix {
@@ -970,7 +973,13 @@
             }
             {
               crate = "surmount-deploy-host";
-              extraNative = [ ];
+              # update_flakes_uses_resolve_tool_for_nix and
+              # vendor_same_host_local_exec need git and ssh on PATH.
+              # Nothing is fetched and nothing is dialed in the sandbox.
+              extraNative = [
+                pkgs.git
+                pkgs.openssh
+              ];
             }
             {
               crate = "surmount-dns-zone";
@@ -1010,6 +1019,14 @@
             }
           ];
 
+          # These crates' tests include_str the repo justfile.
+          crateTestsReadJustfile =
+            crate:
+            builtins.elem crate [
+              "surmount-host-probe"
+              "surmount-deploy-host"
+            ];
+
           wave1CheckAttrs = lib.foldl' (
             acc: spec:
             let
@@ -1022,7 +1039,7 @@
                 {
                   nativeBuildInputs = commonArgs.nativeBuildInputs ++ spec.extraNative;
                 }
-                // lib.optionalAttrs (spec.crate == "surmount-host-probe") {
+                // lib.optionalAttrs (crateTestsReadJustfile spec.crate) {
                   src = srcWithJustfile;
                 }
                 // lib.optionalAttrs (spec.crate == "surmount-private-data") {
@@ -1031,7 +1048,7 @@
                 }
               );
               "${spec.crate}-clippy" = mkWave1Clippy spec.crate (
-                lib.optionalAttrs (spec.crate == "surmount-host-probe") {
+                lib.optionalAttrs (crateTestsReadJustfile spec.crate) {
                   src = srcWithJustfile;
                 }
               );
@@ -1137,9 +1154,9 @@
           # yanked.enabled is false because the sandbox has no crates.io
           # index. cargo-audit otherwise prints "couldn't open crates.io
           # index" and still exits 0. The nixos-26.05 cargo-audit binary
-          # has no --no-yanked flag. Yanked crates are refused by the
-          # menhera index when cargo update runs. This check does not
-          # pretend to scan yanks.
+          # has no --no-yanked flag. Since menhera was removed
+          # (2026-12-10), nothing refuses a yanked crate at cargo update.
+          # This check does not pretend to scan yanks.
           cargo-audit =
             pkgs.runCommand "surmount-cargo-audit"
               {

@@ -22,10 +22,10 @@ let
 
   splitLines = text: builtins.filter builtins.isString (builtins.split "\n" text);
 
-  pin = import ../nix/packages/mail-host-nix-236-pin.nix;
+  pin = import ../nix/packages/mail-host-nix-pin.nix;
   wrap = builtins.readFile ../nix/packages/surmount-deploy-host.nix;
   deployHostNix = builtins.readFile ../nix/packages/deploy-host-nix.nix;
-  rustPin = builtins.readFile ../crates/surmount-deploy-host/src/nix_236_pin.rs;
+  rustPin = builtins.readFile ../crates/surmount-deploy-host/src/mail_host_nix_pin.rs;
   toolPath = builtins.readFile ../crates/surmount-deploy-host/src/tool_path.rs;
   recipes = builtins.readFile ../nix/just-recipe-apps.nix;
   justfile = builtins.readFile ../justfile;
@@ -39,11 +39,11 @@ let
       m = builtins.match "pub const STORE_DIR: &str = \"([^\"]+)\";" line;
     in
     if rustStoreLines == [ ] then
-      throw "nix_236_pin.rs STORE_DIR is not a nix-2.36.0 store path"
+      throw "mail_host_nix_pin.rs STORE_DIR is not a nix-2.36.0 store path"
     else if builtins.length rustStoreLines != 1 then
-      throw "nix_236_pin.rs STORE_DIR matched more than once"
+      throw "mail_host_nix_pin.rs STORE_DIR matched more than once"
     else if m == null then
-      throw "nix_236_pin.rs STORE_DIR did not capture"
+      throw "mail_host_nix_pin.rs STORE_DIR did not capture"
     else
       builtins.head m;
 
@@ -56,7 +56,7 @@ assert pin.nix == (pin.storeDir + "/bin/nix");
 assert !(hasInfix "determinate" pin.storeDir);
 assert !(hasInfix "8aks5953ia2xq173x9mbplnahbzlmxdn" pin.nix);
 assert rustStoreDir == pin.storeDir;
-assert hasInfix "mail-host-nix-236-pin.nix" wrap;
+assert hasInfix "mail-host-nix-pin.nix" wrap;
 assert hasInfix literalSurmountNix wrap;
 assert hasInfix "pkgs.jq" wrap;
 assert hasInfix "pkgs.gnutar" wrap;
@@ -67,7 +67,7 @@ assert hasInfix "pkgs.gnugrep" wrap;
 assert hasInfix "pkgs.util-linux" wrap;
 assert hasInfix "pkgs.systemd" wrap;
 assert !(hasInfix "pkgs.openssh" wrap);
-assert hasInfix "mail-host-nix-236-pin.nix" deployHostNix;
+assert hasInfix "mail-host-nix-pin.nix" deployHostNix;
 assert hasInfix "2.36.0" deployHostNix;
 assert !(hasInfix "8aks5953ia2xq173x9mbplnahbzlmxdn" wrap);
 assert !(hasInfix "8aks5953ia2xq173x9mbplnahbzlmxdn" deployHostNix);
@@ -86,6 +86,6 @@ assert !(hasInfix "script/vendor-deploy.sh" justfile);
 assert !(builtins.pathExists ../script/vendor-deploy.sh);
 assert hasInfix "IdentityFile" justfile;
 {
-  ok = "inner-nix-236-not-determinate";
+  ok = "inner-nix-pinned-not-determinate";
   inherit (pin) nix storeDir;
 }

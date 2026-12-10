@@ -4,7 +4,12 @@ Defense-in-depth notes for the Surmount mail VPS. Design notes:
 [open-choices.md](open-choices.md). Secrets detail: [SECRETS.md](SECRETS.md).
 Data plane: [DATASTORES.md](DATASTORES.md). Ops: [OPS.md](OPS.md).
 
-**Last updated:** 2026-10-24 (Cargo.lock git patches for ctutils 0.4.5,
+**Last updated:** 2026-12-10 (the rustls, ctutils, rustls-webpki and
+webpki-root-certs git `[patch.crates-io]` lines are gone; the lock takes
+crates.io rustls 0.23.48, ctutils 0.4.9, rustls-webpki 0.103.17 and
+webpki-root-certs 1.0.12, each at or above its advisory floor; menhera is
+off for this update pass per AGENTS.md *This update pass*). Prior
+2026-10-24 (Cargo.lock git patches for ctutils 0.4.5,
 rustls-webpki 0.103.16, webpki-root-certs 1.0.11, and i18n-config 0.4.8
 without basic-toml, because menhera 10d still stops at the unpatched
 registry versions; do not ignore those advisories; do not fetch crates.io
@@ -68,6 +73,9 @@ pulls i18n-embed-fl 0.10.1, which uses proc-macro-error3.
 RUSTSEC-2026-0173 is proc-macro-error2, not age. `instant`
 (RUSTSEC-2024-0384) left the lock with nostr 0.45 (universal-time, not
 instant).
+
+On 2026-12-10 those git patches left the lock (see *Last updated*). The
+2026-10-24 record follows.
 
 On 2026-10-24, menhera 10d still stopped at ctutils 0.4.3, rustls-webpki
 0.103.15, and webpki-root-certs 1.0.9. The lock uses git

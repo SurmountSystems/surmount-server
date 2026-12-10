@@ -16,10 +16,6 @@ use std::time::Duration;
 use crate::error::ToolError;
 use crate::paths::discover_repo_root;
 
-/// Menhera cooldown sparse index. Laptop cargo uses this name
-/// (`menhera-cooldown`, 10 day window). Not the crates.io index.
-pub const MENHERA_COOLDOWN_REGISTRY: &str = "sparse+https://index.crates.menhera.org/10d/";
-
 const DEPLOY_TARGET: &str = "root@surmount-1";
 
 /// What `maybe_dispatch` will run. Tests use this so they do not spawn.
@@ -36,7 +32,7 @@ pub fn maybe_dispatch(args: &[String]) -> Option<Result<(), ToolError>> {
     match dispatch {
         Dispatch::NotOurs => None,
         Dispatch::UpdateFlakes => Some(run_update_flakes()),
-        Dispatch::UpdateSoftware => Some(run_update_software()),
+        Dispatch::UpdateSoftware => Some(run_update_software(&rest)),
         Dispatch::Recipe(name) => Some(run_recipe(&name, &rest)),
     }
 }
@@ -86,14 +82,20 @@ fn strip_leading_ddash(mut args: Vec<String>) -> Vec<String> {
     args
 }
 
-pub fn menhera_cargo_update_args() -> Vec<String> {
-    vec![
-        "update".to_string(),
-        "--config".to_string(),
-        "source.crates-io.replace-with=\"menhera-cooldown\"".to_string(),
-        "--config".to_string(),
-        format!("source.menhera-cooldown.registry=\"{MENHERA_COOLDOWN_REGISTRY}\""),
-    ]
+/// Cargo argv for `update-software`: plain `cargo update` against the
+/// crates.io index. The menhera cooldown index was removed on 2026-12-10;
+/// an evidence-based vendoring and malware-scanning process will replace
+/// it. `update-software` takes no arguments; any argument is refused
+/// before anything runs.
+pub fn update_software_cargo_args(rest: &[String]) -> Result<Vec<String>, ToolError> {
+    if rest.is_empty() {
+        Ok(vec!["update".to_string()])
+    } else {
+        Err(ToolError {
+            message: format!("update-software: takes no arguments; got {rest:?}"),
+            exit_code: 2,
+        })
+    }
 }
 
 pub fn cargo_audit_nix_args(system: &str) -> Vec<String> {
@@ -192,7 +194,8 @@ fn update_one_flake(flake: &Path) -> Result<(), ToolError> {
     Ok(())
 }
 
-fn run_update_software() -> Result<(), ToolError> {
+fn run_update_software(rest: &[String]) -> Result<(), ToolError> {
+    let cargo_args = update_software_cargo_args(rest)?;
     let root = discover_repo_root();
     let pins = discover_hand_pins(&root)?;
     for pin in pins {
@@ -200,7 +203,7 @@ fn run_update_software() -> Result<(), ToolError> {
     }
     eprintln!("update-software: cargo update via crates.io");
     let status = Command::new("cargo")
-        .args(["update"])
+        .args(&cargo_args)
         .current_dir(&root)
         .status()?;
     if !status.success() {
@@ -1625,12 +1628,22 @@ mod tests {
     }
 
     #[test]
-    fn menhera_args_do_not_point_at_crates_io_index() {
-        let args = menhera_cargo_update_args().join(" ");
-        assert!(args.contains("index.crates.menhera.org/10d/"));
-        assert!(args.contains("menhera-cooldown"));
-        assert!(!args.contains("index.crates.io"));
-        assert!(!args.contains("crates.io-index"));
+    fn update_software_is_crates_io_only_and_refuses_arguments() {
+        let args = update_software_cargo_args(&[]).unwrap();
+        assert_eq!(args, vec!["update"]);
+        let joined = args.join(" ");
+        assert!(!joined.contains("--config"), "{joined}");
+        assert!(!joined.contains("replace-with"), "{joined}");
+        assert!(!joined.contains("menhera"), "{joined}");
+        for bad in [
+            vec!["--menhera".to_string()],
+            vec!["--crates-io".to_string()],
+            vec!["update".to_string()],
+            vec!["--".to_string(), "x".to_string()],
+        ] {
+            let err = update_software_cargo_args(&bad).unwrap_err();
+            assert_eq!(err.exit_code, 2, "{bad:?}");
+        }
     }
 
     #[test]

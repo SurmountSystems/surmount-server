@@ -6,7 +6,23 @@
 { pkgs, system, deploy-rs }:
 let
   deployBin = deploy-rs.packages.${system}.deploy-rs;
-  nodeArg = ".#mail-vps";
+  # deploy-rs evaluates a path: flake of the root-owned staging directory.
+  # A git+file: flake of the vendor checkout (`.#mail-vps`) drops gitignored
+  # host-local/. A path: flake of the vendor checkout copies vendor/nix-store
+  # into the Nix store. nix/deploy-rs-stage-path-flake.sh fills the staging
+  # directory: vendor checkout without vendor/, .git, target or result*,
+  # plus host-local from SURMOUNT_HOST_LOCAL_DIR.
+  vendorCheckout = "/mnt/hdd/projects/server";
+  stagingDir = "/root/surmount-path-flake";
+  hostLocalDefault = "/root/surmount-server/host-local";
+  nodeArg = "path:${stagingDir}#mail-vps";
+  stagePathFlake = ''
+    export SURMOUNT_HOST_LOCAL_DIR="''${SURMOUNT_HOST_LOCAL_DIR:-${hostLocalDefault}}"
+    PATH=${pkgs.lib.makeBinPath [ pkgs.rsync pkgs.coreutils pkgs.gnugrep ]}:$PATH \
+      ${pkgs.bash}/bin/bash ${./deploy-rs-stage-path-flake.sh} \
+      '${vendorCheckout}' '${stagingDir}' "$SURMOUNT_HOST_LOCAL_DIR" \
+      ${./path-flake-rsync-excludes.txt} || exit 1
+  '';
   vendorStore = "/mnt/hdd/projects/server/vendor/nix-store";
   vendorNixStore = "${vendorStore}/nix/store";
   vendorCa = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
@@ -190,7 +206,7 @@ let
   };
   # Single quotes so the shell does not treat # as a comment.
   # Approved vendor inner is run .#deploy-rs-switch -- --dry-run.
-  # serokell deploy-rs dcc5dde3 src/cli.rs has dry_activate as
+  # serokell deploy-rs 34e1c589 src/cli.rs has dry_activate as
   # --dry-activate. Clap has no --dry-run. extra_build_args is last=true.
   # Recapture EXIT=2 was: unexpected argument --dry-run. Passing
   # --dry-run after -- would send it to nix build and would not realize
@@ -210,6 +226,7 @@ extra-system-features = gccarch-x86-64-v3"
     done
     if [ "$dry_activate" -eq 1 ]; then
       export SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1
+      ${stagePathFlake}
       exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' --dry-activate
     fi
     if ! test -r "''${SURMOUNT_BUILDER_SECRET_KEY_FILE:-}"; then
@@ -231,6 +248,7 @@ extra-system-features = gccarch-x86-64-v3"
       fi
       export SURMOUNT_FROZEN_SSH
     fi
+    ${stagePathFlake}
     exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' "$@"
   '';
   # writeShellScript is a derivation. Flake apps require program to be

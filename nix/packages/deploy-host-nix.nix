@@ -1,6 +1,6 @@
 # Inner Nix client for surmount-deploy-host.
 # Calls the already-working mail-host 2.36.0 tarball pin
-# (nix/packages/mail-host-nix-236-pin.nix). Not Determinate Nix.
+# (nix/packages/mail-host-nix-pin.nix). Not Determinate Nix.
 # Do not apply glibc244Overlay. That overlay rebuilds stdenv.
 # Flake pure eval forbids converting a store-dir string with that
 # builtin (named miss: not allowed in pure evaluation mode).
@@ -12,29 +12,29 @@
 }:
 let
   pkgs = import nixpkgs { inherit system; };
-  pin = import ./mail-host-nix-236-pin.nix;
+  pin = import ./mail-host-nix-pin.nix;
   channelNix = pkgs.nix;
   channelIsDeterminate =
     builtins.match ".*[Dd]eterminate.*" (channelNix.name or "") != null
     || builtins.match ".*[Dd]eterminate.*" (channelNix.pname or "") != null
     || builtins.match ".*[Dd]eterminate.*" ((channelNix.meta or { }).description or "") != null;
-  nix236FromChannel =
+  pinnedNixFromChannel =
     if channelNix.version == "2.36.0" && !channelIsDeterminate then
       channelNix
     else
       null;
-  nix236Tarball = pkgs.fetchurl {
+  pinnedNixTarball = pkgs.fetchurl {
     url = "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz";
     hash = "sha256-xNGu0Ij2Kqcpgjz/oyaeiA3mzmEC/suJCfKCHu2y8us=";
   };
-  nix236Src = if nix236FromChannel != null then nix236FromChannel else nix236Tarball;
-  channelPin = if nix236FromChannel == null then "" else "${nix236FromChannel}";
+  pinnedNixSrc = if pinnedNixFromChannel != null then pinnedNixFromChannel else pinnedNixTarball;
+  channelPin = if pinnedNixFromChannel == null then "" else "${pinnedNixFromChannel}";
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "nix";
   version = "2.36.0";
-  src = nix236Src;
-  dontUnpack = nix236FromChannel != null;
+  src = pinnedNixSrc;
+  dontUnpack = pinnedNixFromChannel != null;
   dontConfigure = true;
   dontBuild = true;
   preferLocalBuild = true;

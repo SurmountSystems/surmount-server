@@ -235,27 +235,24 @@ fn vendor_helper_and_branch_chown_checkout_not_vendor_for_libgit2() {
         "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
     );
 
-    match vendor_helper_text() {
-        Some(helper) => {
-            assert!(
-                !helper.contains("require-sigs"),
-                "do not set require-sigs false in vendor helper: {helper}"
-            );
-            assert!(
-                !helper.contains("pkgs.openssh"),
-                "do not wrap pkgs.openssh in vendor helper: {helper}"
-            );
-            assert!(
-                !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
-                    && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-                "forbidden vendor checkout flake ref in helper: {helper}"
-            );
-            assert!(
-                helper.contains("User=root") || helper.contains("User=root\n"),
-                "vendor helper vendor Nix user must be {VENDOR_NIX_USER}; unique remaining {UNIQUE_REMAINING}"
-            );
-            assert_chown_checkout_not_vendor_before_git_file(&helper, "vendor helper");
-        }
-        None => {}
+    if let Some(helper) = vendor_helper_text() {
+        assert!(
+            !helper.contains("require-sigs"),
+            "do not set require-sigs false in vendor helper: {helper}"
+        );
+        assert!(
+            !helper.contains("pkgs.openssh"),
+            "do not wrap pkgs.openssh in vendor helper: {helper}"
+        );
+        assert!(
+            !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
+                && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
+            "forbidden vendor checkout flake ref in helper: {helper}"
+        );
+        assert!(
+            helper.contains("User=root") || helper.contains("User=root\n"),
+            "vendor helper vendor Nix user must be {VENDOR_NIX_USER}; unique remaining {UNIQUE_REMAINING}"
+        );
+        assert_chown_checkout_not_vendor_before_git_file(&helper, "vendor helper");
     }
 }

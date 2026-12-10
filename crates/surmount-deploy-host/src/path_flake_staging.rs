@@ -41,59 +41,25 @@ pub fn vendor_rsync_chown_args() -> Vec<String> {
     Vec::new()
 }
 
+/// rsync exclude patterns for path: flake staging, one per line. The same
+/// file is the `--exclude-from` list of `nix/deploy-rs-stage-path-flake.sh`
+/// (deploy-rs path), so both staging paths drop the same files.
+const PATH_FLAKE_RSYNC_EXCLUDES: &str =
+    include_str!("../../../nix/path-flake-rsync-excludes.txt");
+
+fn exclude_patterns() -> impl Iterator<Item = &'static str> {
+    PATH_FLAKE_RSYNC_EXCLUDES
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
+
 /// Vendor same-host rsync excludes. `.grok-scratch` holds dest and
 /// leftover mode-0600 files. `vendor/` is vendor `vendor/nix-store`.
 pub fn vendor_rsync_exclude_args() -> Vec<String> {
-    vec![
-        "--exclude".into(),
-        ".git/".into(),
-        "--exclude".into(),
-        "result".into(),
-        "--exclude".into(),
-        "result-*".into(),
-        "--exclude".into(),
-        "crates/target/".into(),
-        "--exclude".into(),
-        "target/".into(),
-        "--exclude".into(),
-        "vendor/".into(),
-        "--exclude".into(),
-        ".grok-scratch".into(),
-        "--exclude".into(),
-        ".agents/".into(),
-        "--exclude".into(),
-        ".env".into(),
-        "--exclude".into(),
-        ".env.*".into(),
-        "--exclude".into(),
-        "*.pem".into(),
-        "--exclude".into(),
-        "*.agekey".into(),
-        "--exclude".into(),
-        "*.p12".into(),
-        "--exclude".into(),
-        "*.pfx".into(),
-        "--exclude".into(),
-        "id_ed25519".into(),
-        "--exclude".into(),
-        "id_rsa".into(),
-        "--exclude".into(),
-        "id_ecdsa".into(),
-        "--exclude".into(),
-        "id_dsa".into(),
-        "--exclude".into(),
-        "keys.txt".into(),
-        "--exclude".into(),
-        "secrets.yaml".into(),
-        "--exclude".into(),
-        "secrets.yml".into(),
-        "--exclude".into(),
-        "secrets/".into(),
-        "--exclude".into(),
-        "**/secrets.yaml".into(),
-        "--exclude".into(),
-        "**/secrets.yml".into(),
-    ]
+    exclude_patterns()
+        .flat_map(|pattern| ["--exclude".to_string(), pattern.to_string()])
+        .collect()
 }
 
 /// Readable vendor-free tree inner nix fetches after the vendor guard.
@@ -121,8 +87,11 @@ fn rsync_archive_flags(vendor: bool) -> &'static str {
     }
 }
 
-fn rsync_exclude_cli() -> &'static str {
-    "--exclude .git/ --exclude result --exclude result-* --exclude crates/target/ --exclude target/ --exclude vendor/ --exclude .grok-scratch --exclude .agents/ --exclude .env --exclude .env.* --exclude '*.pem' --exclude '*.agekey' --exclude '*.p12' --exclude '*.pfx' --exclude id_ed25519 --exclude id_rsa --exclude id_ecdsa --exclude id_dsa --exclude keys.txt --exclude secrets.yaml --exclude secrets.yml --exclude secrets/ --exclude '**/secrets.yaml' --exclude '**/secrets.yml'"
+fn rsync_exclude_cli() -> String {
+    exclude_patterns()
+        .map(|pattern| format!("--exclude {}", shell_quote(pattern)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `path:/dir#attr` -> (`/dir`, `attr`). Other flake refs are None.

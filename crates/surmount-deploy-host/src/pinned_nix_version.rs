@@ -17,7 +17,7 @@ pub(crate) const PINNED_VERSION: &str = "2.36.0";
 
 const VENDOR_STORE_URI: &str = "local:///mnt/hdd/projects/server/vendor/nix-store";
 
-pub(crate) fn nix_236_version_ok(nix: &Path) -> bool {
+pub(crate) fn pinned_nix_version_ok(nix: &Path) -> bool {
     if direct_version_ok(nix, false) {
         return true;
     }

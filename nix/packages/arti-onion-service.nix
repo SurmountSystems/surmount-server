@@ -2,14 +2,14 @@
 #
 # Why not stock pkgs.arti from the host nixpkgs channel?
 #   That channel packages Arti 1.4.2 (client-default features only). Upstream
-#   stable is far ahead (2.8.0, GitLab tag arti-v2.8.0). Greenfield Surmount
+#   stable is far ahead (2.9.0, GitLab tag arti-v2.9.0). Greenfield Surmount
 #   pins the current engine here, same
 #   spirit as Stalwart: channel lag is not a reason to ship old Tor for the
 #   required HS surface.
 #
 # Why not only overrideAttrs on host pkgs.arti?
 #   Feature-only overrides inherit the channel version (1.4.2). This expression
-#   owns the upstream tag (arti-v2.8.0), features, and Surmount capability
+#   owns the upstream tag (arti-v2.9.0), features, and Surmount capability
 #   passthru.
 #
 # Why source build (not binary FOD like Stalwart)?
@@ -22,8 +22,8 @@
 #   environment (same class of failure that forced Stalwart to release-binary
 #   FODs). nix eval on nixpkgs-rust 981724d1e07192596b94a2dcd4bd3c30139cc508
 #   printed pkgs.arti.version 2.8.0.
-#   Do not set cargoDeps to that tree. cargoHash for arti-v2.8.0 is
-#   sha256-grgIqU1gw1UqeGgR4aR7cAOxBW91F12bHMgOj4pgLcY=. The missing-hash
+#   Do not set cargoDeps to that tree. cargoHash for arti-v2.9.0 is
+#   sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0= (commit 61d1909). The missing-hash
 #   throw is gone. Do not pretend that vendor tree matches this source.
 #
 # Toolchain:
@@ -53,7 +53,7 @@
 #   6. Keep passthru.surmountOnionServiceCapable = true.
 #
 # Modelled on nixpkgs pkgs/by-name/ar/arti/package.nix (2.7.0 shape). Source
-# tag is now arti-v2.8.0.
+# tag is now arti-v2.9.0.
 # buildAndTestSubdir, tokio-util postPatch, ARTI_FS_DISABLE_PERMISSION_CHECKS)
 # with Surmount pname, lean HS feature, and capability passthru.
 #
@@ -71,7 +71,7 @@
   openssl,
   zstd,
   versionCheckHook,
-  # Still passed by the flake. Not a cargoDeps source for 2.8.0.
+  # Still passed by the flake. Not a cargoDeps source for 2.9.0.
   artiUnstable,
 }:
 
@@ -93,11 +93,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
     owner = "core";
     repo = "arti";
     tag = "arti-v${finalAttrs.version}";
-    # nix-prefetch-url --unpack of the GitLab archive and of the
-    # fetchFromGitLab API URL both printed
-    # 0jkhr8d9z9m6sffslvahcqnzdvb61kw8hnlgsdm9xnn6lfb80w12
-    # builtins.convertHash to sri printed
-    # sha256-InCAlqPG2p5q049aiPgMZu32LWZQbaqd06amnxrKcEo=
+    # Fixed-output hash of the arti-v2.9.0 GitLab source (commit 61d1909).
+    # The arti-v2.8.0 prefetch printed
+    # sha256-InCAlqPG2p5q049aiPgMZu32LWZQbaqd06amnxrKcEo=.
     hash = "sha256-mU4GdpMu1qNf29Ntbii0rXDmOSXtETOji7GPvlKAu0Q=";
   };
 
@@ -154,7 +152,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     surmountArtiPackaging = {
       mode = "gitlab-source-cargoHash-set";
       upstreamTag = "arti-v${finalAttrs.version}";
-      reason = "arti 2.8.0 cargoHash is sha256-grgIqU1gw1UqeGgR4aR7cAOxBW91F12bHMgOj4pgLcY=; the missing-hash throw is gone; nixpkgs-rust arti 2.8.0 cargoDeps is not this source";
+      reason = "arti 2.9.0 cargoHash is sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=; the missing-hash throw is gone; nixpkgs-rust arti cargoDeps is not this source";
     };
   };
 

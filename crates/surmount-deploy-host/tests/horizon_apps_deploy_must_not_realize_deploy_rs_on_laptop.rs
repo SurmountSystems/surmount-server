@@ -147,7 +147,7 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
     );
     assert!(
         app.contains("--dry-activate"),
-        "deploy-app.nix must exec deploy-rs --dry-activate (serokell deploy-rs dcc5dde3 src/cli.rs dry_activate). Clap has no --dry-run. Recapture EXIT=2 was unexpected argument --dry-run. Unique remaining {UNIQUE_REMAINING}"
+        "deploy-app.nix must exec deploy-rs --dry-activate (serokell deploy-rs 34e1c589 src/cli.rs dry_activate). Clap has no --dry-run. Recapture EXIT=2 was unexpected argument --dry-run. Unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         app.contains(r#"[ "$a" = "--dry-run" ]"#),
@@ -230,46 +230,43 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
         "horizon driver must not copy bootstrap paths to ssh-ng://nixbuilder@surmount-1; unique remaining {UNIQUE_REMAINING}"
     );
 
-    match vendor_helper_text() {
-        Some(helper) => {
-            assert!(
-                helper.contains(&format!("--store {VENDOR_STORE}")),
-                "vendor helper CMD must pass --store {VENDOR_STORE}; unique remaining {UNIQUE_REMAINING}"
-            );
-            assert!(
-                helper.contains(RUN_SWITCH) && helper.contains("--dry-run"),
-                "vendor helper inner CMD must be vendor --store `{RUN_SWITCH_DRY}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}"
-            );
-            for line in exec_or_cmd_lines(&helper) {
-                let t = line.trim();
-                if t.starts_with("if [[") || t.contains("FAIL_CLOSED") {
-                    continue;
-                }
-                assert!(
-                    !line.contains("run .#deploy-dry-run"),
-                    "vendor helper must not nest .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}: {line}"
-                );
+    if let Some(helper) = vendor_helper_text() {
+        assert!(
+            helper.contains(&format!("--store {VENDOR_STORE}")),
+            "vendor helper CMD must pass --store {VENDOR_STORE}; unique remaining {UNIQUE_REMAINING}"
+        );
+        assert!(
+            helper.contains(RUN_SWITCH) && helper.contains("--dry-run"),
+            "vendor helper inner CMD must be vendor --store `{RUN_SWITCH_DRY}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}"
+        );
+        for line in exec_or_cmd_lines(&helper) {
+            let t = line.trim();
+            if t.starts_with("if [[") || t.contains("FAIL_CLOSED") {
+                continue;
             }
             assert!(
-                helper.contains("FAIL_CLOSED") && helper.contains("run .#deploy-dry-run"),
-                "vendor helper must fail closed against nested .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}"
+                !line.contains("run .#deploy-dry-run"),
+                "vendor helper must not nest .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}: {line}"
             );
-            assert!(
-                !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
-                    && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-                "forbidden vendor checkout flake ref in helper; unique remaining {UNIQUE_REMAINING}"
-            );
-            for line in non_comment_lines(&helper) {
-                let t = line.trim();
-                if t.starts_with("echo ") || t.contains("FAIL_CLOSED") {
-                    continue;
-                }
-                assert!(
-                    !t.contains("require-sigs"),
-                    "do not set require-sigs false in vendor helper command line; unique remaining {UNIQUE_REMAINING}: {line}"
-                );
-            }
         }
-        None => {}
+        assert!(
+            helper.contains("FAIL_CLOSED") && helper.contains("run .#deploy-dry-run"),
+            "vendor helper must fail closed against nested .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}"
+        );
+        assert!(
+            !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
+                && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
+            "forbidden vendor checkout flake ref in helper; unique remaining {UNIQUE_REMAINING}"
+        );
+        for line in non_comment_lines(&helper) {
+            let t = line.trim();
+            if t.starts_with("echo ") || t.contains("FAIL_CLOSED") {
+                continue;
+            }
+            assert!(
+                !t.contains("require-sigs"),
+                "do not set require-sigs false in vendor helper command line; unique remaining {UNIQUE_REMAINING}: {line}"
+            );
+        }
     }
 }

@@ -89,8 +89,14 @@ let
       "deploy app does not reference deploy-rs"
     else if !hasInfix "/bin/deploy" appText then
       "deploy app does not exec the deploy-rs deploy binary"
-    else if !hasInfix ".#mail-vps" appText then
-      "deploy app does not select node mail-vps"
+    else if !hasInfix ''nodeArg = "path:'' appText
+      || !hasInfix ''#mail-vps";'' appText
+      || !hasInfix ''stagingDir = "/root/surmount-path-flake"'' appText then
+      "deploy app must select node mail-vps from the path: flake staging directory /root/surmount-path-flake (git+file: drops host-local)"
+    else if hasInfix ''nodeArg = ".#mail-vps"'' appText || hasInfix ''nodeArg = "git+file:'' appText
+      || hasInfix ''nodeArg = "path:/mnt/hdd/projects/server'' appText
+      || hasInfix "'path:/mnt/hdd/projects/server" appText then
+      "deploy app must not evaluate a git+file: or path: flake of the vendor checkout"
     else if !hasInfix "exec " appText then
       "deploy app does not exec deploy-rs"
     else if !hasInfix "--skip-checks" appText then

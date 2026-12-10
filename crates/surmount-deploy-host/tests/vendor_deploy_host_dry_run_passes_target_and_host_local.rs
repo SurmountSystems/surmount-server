@@ -185,24 +185,21 @@ fn vendor_surmount_deploy_host_dry_run_passes_target_and_host_local() {
         "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
     );
 
-    match vendor_helper_text() {
-        Some(helper) => {
-            assert!(
-                !helper.contains("require-sigs"),
-                "do not set require-sigs false in vendor helper: {helper}"
-            );
-            assert!(
-                !helper.contains("pkgs.openssh"),
-                "do not wrap pkgs.openssh in vendor helper: {helper}"
-            );
-            assert!(
-                !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
-                    && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-                "forbidden vendor checkout flake ref in helper: {helper}"
-            );
-            let helper_runs = run_switch_lines(&helper);
-            assert_run_switch_not_nested(&helper_runs, "vendor helper");
-        }
-        None => {}
+    if let Some(helper) = vendor_helper_text() {
+        assert!(
+            !helper.contains("require-sigs"),
+            "do not set require-sigs false in vendor helper: {helper}"
+        );
+        assert!(
+            !helper.contains("pkgs.openssh"),
+            "do not wrap pkgs.openssh in vendor helper: {helper}"
+        );
+        assert!(
+            !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
+                && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
+            "forbidden vendor checkout flake ref in helper: {helper}"
+        );
+        let helper_runs = run_switch_lines(&helper);
+        assert_run_switch_not_nested(&helper_runs, "vendor helper");
     }
 }

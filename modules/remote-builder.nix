@@ -1,5 +1,5 @@
 # ssh-ng remote builder with a hard memory cap on the real rustc cgroup.
-# Trusted ssh-ng stdio forwards builds to system nix-daemon. Cap and nice
+# Untrusted ssh-ng stdio forwards builds to system nix-daemon. Cap and nice
 # nix-daemon.service, not only the nixbuilder user slice.
 # Niceness is not a memory cap. SHC ticket 261 (closed 2026-08-18): guest
 # RAM exhaustion triggered a Proxmox OOM-shutdown. Cap this path only.
@@ -137,7 +137,11 @@ in
     };
 
     # Laptop ssh-ng SSHes as this user. Do not add nixbuilder to wheel.
-    nix.settings.extra-trusted-users = [ rb.user ];
+    # nixbuilder stays an untrusted builder: not in trusted-users or
+    # extra-trusted-users. Untrusted remote builds still work. The
+    # client copies the .drv closure and calls buildPaths. surmount-1
+    # rejects unsigned input-addressed outputs from that client, which
+    # is intended.
     # Job slots stay under MemoryMax. Half the measured mail-host CPUs,
     # not one slot per CPU. Laptop machines max-jobs must match.
     nix.settings.max-jobs = rb.maxJobs;
@@ -151,7 +155,7 @@ in
       "gccarch-x86-64-v3"
     ];
 
-    # Trusted ssh-ng forwards rustc here. Cap and nice this cgroup.
+    # Untrusted ssh-ng builds run rustc here. Cap and nice this cgroup.
     # Do not Nice= mail, management-ui, sshd, Arti, or networking.
     # SHC 261/262: prefer killing the builder over mail when the guest
     # is tight. MemoryMax alone does not protect mail if the builder

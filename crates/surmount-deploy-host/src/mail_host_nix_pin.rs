@@ -1,6 +1,6 @@
 //! Already-working mail-host Nix 2.36.0 tarball pin.
 //!
-//! Same store path as `nix/packages/mail-host-nix-236-pin.nix`. That
+//! Same store path as `nix/packages/mail-host-nix-pin.nix`. That
 //! directory is the realized `nix-upstream-binary` linked to glibc
 //! 2.44. It is not Determinate Nix. Vendor `determinate-nix-3.24.2`
 //! is missing `libsentry.so`.
@@ -26,7 +26,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pin_is_nix_236_not_determinate() {
+    fn pin_is_upstream_nix_not_determinate() {
         assert!(STORE_DIR.ends_with("-nix-2.36.0"), "{STORE_DIR}");
         assert!(!STORE_DIR.contains("determinate"), "{STORE_DIR}");
         assert_eq!(

@@ -1,5 +1,5 @@
-# Upstream muon 0.7.0 (git tag 0.7.0, commit
-# 74f8b8858f59e158bd12b417931d308b64105bed).
+# Upstream muon 0.7.1 (git tag 0.7.1, commit
+# dca69abaa0ee71063fc89c5f2df9acf35f1512ab).
 # meson.build sets meson_compat to 1.11. src/version.c.in appends
 # .99, so the binary reports 1.11.99. nixos-26.05 ships 0.5.0, which
 # reports 1.7.99. nix libutil requires meson >= 1.8.
@@ -18,14 +18,14 @@
 }:
 stdenv.mkDerivation (finalAttrs: {
   pname = "muon" + lib.optionalString embedSamurai "-embedded-samurai";
-  version = "0.7.0";
+  version = "0.7.1";
 
   src = fetchFromSourcehut {
     name = "muon-src";
     owner = "~lattis";
     repo = "muon";
     tag = finalAttrs.version;
-    hash = "sha256-OJvduSTJSSVWMynDP2DnMMqEirQjsvTIGXNYatGHdd4=";
+    hash = "sha256-ZW0X24psjOfRfoC/ZlHr9pGFjK8LGEWgNrkjs+fnG0A=";
   };
 
   strictDeps = true;

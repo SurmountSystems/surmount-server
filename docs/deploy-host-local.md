@@ -3,7 +3,8 @@
 How operators keep **box-specific** material off the public Surmount Server
 tree while still rebuilding `#mail-vps` repeatably.
 
-**Last updated:** 2026-09-20 (operator procedure through dry-run is
+**Last updated:** 2026-12-10 (deploy-rs evaluates a path: flake of
+`/root/surmount-path-flake` with host-local). Prior 2026-09-20 (operator procedure through dry-run is
 agent work; real switch is operator. Full list:
 [TEST-AND-DEPLOY.md](TEST-AND-DEPLOY.md)). Prior 2026-08-25 (driver is `nix run .#surmount-deploy-host` /
 `just deploy-host`; crate tests in `checks.*.ci`. No product `nix run .#surmount-deploy-host --`.)
@@ -77,6 +78,30 @@ dir to `REMOTE/host-local/` only (never into tracked `hosts/` or `secrets/`).
 | Hostname override | Real `networking.hostName` (higher priority than sample `mkDefault`) | **No** (real box names) |
 | Optional: sops/age path notes | Where host age key lives (`/var/lib/sops-nix/key.txt`) | Paths only in docs; keys **No** |
 | Optional: TLS / Arti / token paths | Under `/run/surmount-secrets/...` on host | Material **No** |
+
+### deploy-rs path (`just deploy`, `just deploy-dry-run`)
+
+`flake.nix` `hostLocalModules` reads `./host-local` at the flake root.
+`host-local/` is gitignored, so a `git+file:` flake never contains it.
+The deploy-rs app (`nix/deploy-app.nix`, vendor `--store` `run
+.#deploy-rs-switch`) therefore does not evaluate the vendor checkout.
+Before each deploy-rs exec, `nix/deploy-rs-stage-path-flake.sh`:
+
+1. checks that `SURMOUNT_HOST_LOCAL_DIR` (default
+   `/root/surmount-server/host-local`, the copy that built the live
+   generation) is a directory and that its `authorized_keys` holds at least
+   one usable key, with the same messages as the deploy driver;
+2. rsyncs the vendor checkout into the root-owned 0700 staging directory
+   `/root/surmount-path-flake` with `--delete --delete-excluded` and the
+   shared exclude list `nix/path-flake-rsync-excludes.txt` (also used by
+   `surmount-deploy-host`), plus `--exclude /host-local/`;
+3. copies host-local in with `cp -a` (modes kept, owner root).
+
+deploy-rs then evaluates `path:/root/surmount-path-flake#mail-vps` with
+`--checksigs`. The staging directory never contains `vendor/`, `.git`,
+`target` or `result*`. The vendor checkout's own `host-local/` is not read.
+A `path:` flake copies the staged tree, host-local included, into the Nix
+store, as the earlier `path:/root/surmount-server` rebuilds did.
 
 Sample host comments already list first-deploy steps; this doc is the
 contract the **deploy driver** and operators share.

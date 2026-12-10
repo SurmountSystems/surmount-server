@@ -11,7 +11,7 @@
 //! Failed to push profile system to node mail-vps: Copy exited with status 1
 //! ```
 //!
-//! At pinned serokell/deploy-rs `dcc5dde3`, `src/push.rs` adds
+//! At pinned serokell/deploy-rs `34e1c589`, `src/push.rs` adds
 //! `--no-check-sigs` to `nix copy` when `check_sigs` is false. Wrap must
 //! pass `--checksigs` on both execs so the argv `childNix` actually
 //! receives has no `--no-check-sigs`.
@@ -112,9 +112,7 @@ fn child_nix_wrapper(app: &str) -> &str {
             )
         });
     let after = &app[start..];
-    let end = after
-        .find("childNixInstantiate")
-        .unwrap_or_else(|| after.len());
+    let end = after.find("childNixInstantiate").unwrap_or(after.len());
     &after[..end]
 }
 
@@ -127,7 +125,7 @@ fn child_ssh_wrapper(app: &str) -> &str {
             )
         });
     let after = &app[start..];
-    let end = after.find("childNixPath").unwrap_or_else(|| after.len());
+    let end = after.find("childNixPath").unwrap_or(after.len());
     &after[..end]
 }
 
@@ -138,7 +136,7 @@ fn surmount_exec_line(app: &str) -> &str {
     let after = &app[start..];
     let end = after
         .find("writeShellScript \"deploy-rs-mail-vps\"")
-        .unwrap_or_else(|| after.len());
+        .unwrap_or(after.len());
     &after[..end]
 }
 
@@ -159,7 +157,7 @@ fn wrap_passes_checksigs_on_every_deploy_exec(exec: &str) -> bool {
 }
 
 fn simulated_child_nix_copy_argv(checksigs: bool) -> Vec<&'static str> {
-    // serokell deploy-rs dcc5dde3 src/push.rs adds --no-check-sigs when
+    // serokell deploy-rs 34e1c589 src/push.rs adds --no-check-sigs when
     // check_sigs is false. Wrap --checksigs is the opt-in that keeps
     // that flag off the argv childNix actually receives.
     if checksigs {
@@ -200,10 +198,23 @@ fn tmp_work(prefix: &str) -> PathBuf {
     dir
 }
 
+/// Absolute `bash` from PATH. The Nix build sandbox has no `/usr/bin/env`,
+/// so a `#!/usr/bin/env bash` fixture fails to exec there (ENOENT).
+fn bash_on_path() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("bash"))
+        .find(|cand| cand.is_file())
+}
+
 fn write_executable(path: &Path, body: &str) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
     }
+    let body = match (body.strip_prefix("#!/usr/bin/env bash\n"), bash_on_path()) {
+        (Some(rest), Some(bash)) => format!("#!{}\n{rest}", bash.display()),
+        _ => body.to_string(),
+    };
     fs::write(path, body).unwrap();
     let mut perm = fs::metadata(path).unwrap().permissions();
     perm.set_mode(0o755);

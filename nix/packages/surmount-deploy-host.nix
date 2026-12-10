@@ -5,7 +5,7 @@
 # Call as: pkgs.callPackage ./surmount-deploy-host.nix {
 #   inherit craneLib;
 # }
-# Inner nix is nix/packages/mail-host-nix-236-pin.nix (upstream 2.36.0).
+# Inner nix is nix/packages/mail-host-nix-pin.nix (upstream 2.36.0).
 # That path is a string. This wrap does not build glibc or stdenv.
 
 {
@@ -30,6 +30,9 @@ let
       (craneLib'.filterCargoSources path type)
       || (builtins.match ".*authorized_keys$" path != null)
       || (builtins.match ".*\\.(nix|toml|txt|md)$" path != null)
+      # deploy_rs_stages_path_flake_with_host_local include_str and runs the
+      # deploy-rs path: flake staging script.
+      || (type == "regular" && builtins.baseNameOf path == "deploy-rs-stage-path-flake.sh")
       # dest-contract unsigned_vendor_cargo_not_imported include_str of
       # repo justfile. filterCargoSources drops files with no suffix.
       || (type == "regular" && builtins.baseNameOf path == "justfile");
@@ -46,6 +49,9 @@ let
       # Vendor `--store` crane cargo-test PATH. Inner nix flake lock
       # execs git. Crate builder only. Not wrap makeBinPath.
       git
+      # deploy_rs_stages_path_flake_with_host_local runs
+      # nix/deploy-rs-stage-path-flake.sh, which execs rsync. Crate builder only.
+      pkgs.rsync
     ];
     buildInputs = [ ];
     cargoExtraArgs = "-p surmount-deploy-host";
@@ -67,7 +73,7 @@ let
   );
 
   # Already-working 2.36.0 tarball pin. Not vendor Determinate Nix 3.24.2.
-  pin = import ./mail-host-nix-236-pin.nix;
+  pin = import ./mail-host-nix-pin.nix;
 in
 pkgs.symlinkJoin {
   name = "surmount-deploy-host";

@@ -10,24 +10,18 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use crate::nix_236_version::nix_236_version_ok;
+use crate::pinned_nix_version::pinned_nix_version_ok;
 use crate::paths::discover_repo_root;
 
 const SURMOUNT_NIX: &str = "SURMOUNT_NIX";
 const PINNED_DIR_SUFFIX: &str = "nix-2.36.0";
 
 pub fn pinned_nix_executable() -> Option<PathBuf> {
-    let env_nix = env::var_os(SURMOUNT_NIX).map(PathBuf::from);
-    if let Some(path) = env_nix.as_ref() {
-        if path.is_file() && nix_236_version_ok(path) {
-            return Some(path.clone());
-        }
-    }
-    let known = crate::nix_236_pin::pinned_store_nix();
-    if is_exec_file(&known) && nix_236_version_ok(&known) {
-        return Some(known);
-    }
-    nix_236_in_store(&vendor_store()).or_else(|| nix_236_in_store(Path::new("/nix/store")))
+    pinned_nix_from(
+        env::var_os(SURMOUNT_NIX).map(PathBuf::from),
+        &crate::mail_host_nix_pin::pinned_store_nix(),
+        &[vendor_store(), PathBuf::from("/nix/store")],
+    )
 }
 
 /// Vendor physical store. Same root `pinned_nix_executable` scans.
@@ -40,29 +34,40 @@ pub(crate) fn vendor_store() -> PathBuf {
         .join("store")
 }
 
-pub(crate) fn pinned_nix_from(env_nix: Option<PathBuf>, store: &Path) -> Option<PathBuf> {
+/// Selection order: `SURMOUNT_NIX`, then the known pinned store path,
+/// then the first store in `stores` holding a runnable 2.36.0 pin.
+/// Each candidate must print `2.36.0`. Later stores are not read once
+/// an earlier one matches.
+pub(crate) fn pinned_nix_from(
+    env_nix: Option<PathBuf>,
+    known: &Path,
+    stores: &[PathBuf],
+) -> Option<PathBuf> {
     if let Some(path) = env_nix {
-        if path.is_file() && nix_236_version_ok(&path) {
+        if path.is_file() && pinned_nix_version_ok(&path) {
             return Some(path);
         }
     }
-    nix_236_in_store(store)
+    if is_exec_file(known) && pinned_nix_version_ok(known) {
+        return Some(known.to_path_buf());
+    }
+    stores.iter().find_map(|store| pinned_nix_in_store(store))
 }
 
-pub(crate) fn nix_236_in_store(store: &Path) -> Option<PathBuf> {
+pub(crate) fn pinned_nix_in_store(store: &Path) -> Option<PathBuf> {
     let rd = fs::read_dir(store).ok()?;
     let mut best: Option<PathBuf> = None;
     for ent in rd.flatten() {
         let name = ent.file_name();
         let name = name.to_string_lossy();
-        if !is_nix_236_dir(&name) {
+        if !is_pinned_nix_dir(&name) {
             continue;
         }
         let nix = ent.path().join("bin").join("nix");
         if !is_exec_file(&nix) {
             continue;
         }
-        if !nix_236_version_ok(&nix) {
+        if !pinned_nix_version_ok(&nix) {
             continue;
         }
         best = Some(nix);
@@ -71,7 +76,7 @@ pub(crate) fn nix_236_in_store(store: &Path) -> Option<PathBuf> {
     best
 }
 
-fn is_nix_236_dir(dir_name: &str) -> bool {
+fn is_pinned_nix_dir(dir_name: &str) -> bool {
     let Some(dash) = dir_name.find('-') else {
         return false;
     };
@@ -124,13 +129,31 @@ mod tests {
         let nix = root.join("bin").join("nix");
         let empty = root.join("empty-store");
         fs::create_dir_all(&empty).unwrap();
-        let got = pinned_nix_from(Some(nix.clone()), &empty).unwrap();
+        let missing_known = root.join("missing-known").join("bin").join("nix");
+        let got = pinned_nix_from(
+            Some(nix.clone()),
+            &missing_known,
+            std::slice::from_ref(&empty),
+        )
+        .unwrap();
         assert_eq!(got, nix);
+        // A non-2.36.0 env pin falls through to the stores.
+        let wrong = root.join("wrong");
+        write_version_nix(&wrong, "nix (Determinate Nix 3.24.2) 2.35.3");
+        let good = empty.join("4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0");
+        write_version_nix(&good, "nix (Nix) 2.36.0");
+        let got = pinned_nix_from(
+            Some(wrong.join("bin").join("nix")),
+            &missing_known,
+            &[root.join("no-such-store"), empty.clone()],
+        )
+        .unwrap();
+        assert_eq!(got, good.join("bin").join("nix"));
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn vendor_picks_runnable_nix_236_not_determinate() {
+    fn vendor_picks_runnable_pinned_nix_not_determinate() {
         let root =
             env::temp_dir().join(format!("surmount-pinned-nix-store-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -141,21 +164,25 @@ mod tests {
         write_version_nix(&determinate, "nix (Determinate Nix 3.24.2) 2.35.3");
         write_fail_nix(&broken);
         write_version_nix(&good, "nix (Nix) 2.36.0");
-        let got = nix_236_in_store(&root).unwrap();
+        let got = pinned_nix_in_store(&root).unwrap();
         assert_eq!(got, good.join("bin").join("nix"), "{got:?}");
-        assert!(pinned_nix_from(None, &root).unwrap().ends_with("nix"));
+        let missing_known = root.join("missing-known").join("bin").join("nix");
+        assert_eq!(
+            pinned_nix_from(None, &missing_known, std::slice::from_ref(&root)).unwrap(),
+            good.join("bin").join("nix")
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn determinate_dir_name_is_not_the_2_36_pin() {
-        assert!(!is_nix_236_dir(
+        assert!(!is_pinned_nix_dir(
             "8aks5953ia2xq173x9mbplnahbzlmxdn-determinate-nix-3.24.2"
         ));
-        assert!(is_nix_236_dir(
+        assert!(is_pinned_nix_dir(
             "4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0"
         ));
-        assert!(!is_nix_236_dir("aaaaaaaa-nix-2.36.0-debug"));
-        assert!(!is_nix_236_dir("aaaaaaaa-nix-2.35.6"));
+        assert!(!is_pinned_nix_dir("aaaaaaaa-nix-2.36.0-debug"));
+        assert!(!is_pinned_nix_dir("aaaaaaaa-nix-2.35.6"));
     }
 }

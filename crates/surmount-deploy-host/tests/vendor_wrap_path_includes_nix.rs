@@ -47,7 +47,7 @@ fn vendor_store_wrap_path_includes_nix_so_vendor_and_deploy_host_run() {
         "inner wrap PATH nix must be nix/packages/deploy-host-nix.nix (2.36.0 pin), not Determinate"
     );
     assert!(
-        wrap.contains("mail-host-nix-236-pin.nix"),
+        wrap.contains("mail-host-nix-pin.nix"),
         "SURMOUNT_NIX must stay the 2.36.0 pin"
     );
     assert!(

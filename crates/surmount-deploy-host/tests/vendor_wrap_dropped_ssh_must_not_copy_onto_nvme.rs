@@ -17,7 +17,7 @@
 //! wrap command text. Wrap PATH still needs `pkgs.coreutils`. Do not
 //! put `pkgs.openssh` on the wrap PATH. Do not nsenter pid 1.
 //!
-//! serokell deploy-rs `dcc5dde3` `push_profile` copies with
+//! serokell deploy-rs `34e1c589` `push_profile` copies with
 //! `nix copy --to ssh://root@surmount-1`. That default remote is live
 //! NVMe `/nix/store`. Vendor `--store` copy must not dump
 //! `vendor/nix-store` onto NVMe during dry-activate. Vendor child
@@ -100,9 +100,7 @@ fn child_nix_wrapper(app: &str) -> &str {
             )
         });
     let after = &app[start..];
-    let end = after
-        .find("childNixInstantiate")
-        .unwrap_or_else(|| after.len());
+    let end = after.find("childNixInstantiate").unwrap_or(after.len());
     &after[..end]
 }
 
@@ -115,7 +113,7 @@ fn child_ssh_wrapper(app: &str) -> &str {
             )
         });
     let after = &app[start..];
-    let end = after.find("childNixPath").unwrap_or_else(|| after.len());
+    let end = after.find("childNixPath").unwrap_or(after.len());
     &after[..end]
 }
 
@@ -241,7 +239,7 @@ fn vendor_wrap_dropped_ssh_copy_to_surmount_1_must_not_default_copy_onto_nvme() 
         "wrap must set SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 when mapping --dry-run onto --dry-activate; do not skip copy for real just deploy by deleting that gate; unique remaining {UNIQUE_COPY}"
     );
     assert!(
-        !child_nix.contains(&format!("--to ssh://root@surmount-1")) || child_nix.contains("exit 0"),
+        !child_nix.contains("--to ssh://root@surmount-1") || child_nix.contains("exit 0"),
         "vendor child nix must not pass default ssh://root@surmount-1 copy through to live NVMe {LIVE_NVME_STORE}; unique remaining {UNIQUE_COPY}"
     );
     assert!(

@@ -1177,7 +1177,7 @@ still does not include that binary until a generation switch.
 Hermetic tests: crate `surmount-niced-builder` in `checks.*.ci`, `just test-remote-builder-eval`,
 `just test-logging-eval`, `nix eval --impure --json --file tests/lake-contract.nix`,
 and `tests/module-eval.nix` t39* / t42* / t44*.
-No live SSH. t39* prove the builder contract (user, trusted-users, slice
+No live SSH. t39* prove the builder contract (user, root-only trusted-users, slice
 caps, nix-daemon MemoryMax/Nice, max-jobs, extra-system-features
 `surmount-remote`, niced stdio, `onlineCpus` multi-CPU quota, login
 devtools package t39q). t44*
