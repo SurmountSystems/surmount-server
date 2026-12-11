@@ -444,7 +444,12 @@
           };
           # Not a rec set. Sibling attrs cannot see sploraToolchain.
           sploraToolchain = import ./nix/splora-toolchain.nix {
-            inherit lib sploraInput pkgsRust system;
+            inherit
+              lib
+              sploraInput
+              pkgsRust
+              system
+              ;
           };
           # Inner nix for surmount-deploy-host. Calls the already-working
           # 2.36.0 tarball pin. mkPkgs does not apply glibc244Overlay
@@ -1146,11 +1151,14 @@
             pkgs.writeText "arti-onion-package-contract" (builtins.toJSON r.ok);
 
           # Offline RustSec audit of Cargo.lock (no crates.io).
-          # No advisory skip flag. paste 1.0.15 (RUSTSEC-2024-0436) has
-          # no patched version. heapless 0.8.0 is below the patched
-          # line >=0.9.4. faster-hex 0.10.1 requires heapless ^0.8
-          # when the alloc feature is off, so 0.9.4 does not resolve.
-          # --deny warnings stays.
+          # Operator decision 2026-12-10, review by 2027-03-10: exactly ten
+          # IDs are ignored, each with a reason in the audit.toml below.
+          # heapless 0.8.0 (RUSTSEC-2026-0574 to 0582) is pulled by nostr
+          # 0.45.10 through faster-hex 0.10.x and its code is compiled out
+          # with our features. No nostr release fixes it. paste 1.0.15
+          # (RUSTSEC-2024-0436) is unmaintained and comes from leptos 0.8
+          # and the 0.9 RC. --deny warnings stays, so any other advisory
+          # still fails. deny.toml carries the same ten ignores.
           # yanked.enabled is false because the sandbox has no crates.io
           # index. cargo-audit otherwise prints "couldn't open crates.io
           # index" and still exits 0. The nixos-26.05 cargo-audit binary
@@ -1166,7 +1174,25 @@
                 set -euo pipefail
                 export HOME="$PWD/home"
                 mkdir -p .cargo "$HOME/.cargo"
-                printf '%s\n' '[yanked]' 'enabled = false' | tee .cargo/audit.toml > "$HOME/.cargo/audit.toml"
+                cat > .cargo/audit.toml <<'AUDIT'
+                [yanked]
+                enabled = false
+
+                [advisories]
+                ignore = [
+                  "RUSTSEC-2026-0574", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2026-0575", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2026-0576", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2026-0577", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2026-0578", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2026-0579", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2026-0580", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2026-0581", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2026-0582", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
+                  "RUSTSEC-2024-0436", # paste 1.0.15 unmaintained, leptos 0.8 and 0.9 RC. Review by 2027-03-10.
+                ]
+                AUDIT
+                cp .cargo/audit.toml "$HOME/.cargo/audit.toml"
                 cargo-audit audit --no-fetch --stale --deny warnings \
                   -d ${advisory-db} \
                   -f ${./Cargo.lock}

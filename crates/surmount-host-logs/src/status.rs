@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::args::{default_tail_args, STATUS_UNITS};
+use crate::args::{STATUS_UNITS, default_tail_args};
 use crate::redact::redact_text;
 
 /// CLI / probe failure. `exit_code` is 1, or the systemctl status when
@@ -234,11 +234,7 @@ pub fn journald_knob_lines(conf: &str) -> Vec<String> {
 }
 
 fn unknown_if_empty(s: &str) -> &str {
-    if s.is_empty() {
-        "unknown"
-    } else {
-        s
-    }
+    if s.is_empty() { "unknown" } else { s }
 }
 
 /// Format one `active=` / `enabled=` row.

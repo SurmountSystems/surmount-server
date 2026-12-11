@@ -95,9 +95,7 @@ fn child_nix_wrapper(app: &str) -> &str {
     let start = app
         .find("childNix = pkgs.writeShellScriptBin \"nix\"")
         .unwrap_or_else(|| {
-            panic!(
-                "deploy-app.nix must wrap vendor child nix; unique remaining {UNIQUE_REMAINING}"
-            )
+            panic!("deploy-app.nix must wrap vendor child nix; unique remaining {UNIQUE_REMAINING}")
         });
     let after = &app[start..];
     let end = after.find("childNixInstantiate").unwrap_or(after.len());
@@ -108,9 +106,7 @@ fn child_ssh_wrapper(app: &str) -> &str {
     let start = app
         .find("childSsh = pkgs.writeShellScriptBin \"ssh\"")
         .unwrap_or_else(|| {
-            panic!(
-                "deploy-app.nix must wrap vendor child ssh; unique remaining {UNIQUE_REMAINING}"
-            )
+            panic!("deploy-app.nix must wrap vendor child ssh; unique remaining {UNIQUE_REMAINING}")
         });
     let after = &app[start..];
     let end = after.find("childNixPath").unwrap_or(after.len());
@@ -170,8 +166,7 @@ fn vendor_wrap_dropped_ssh_copy_to_surmount_1_must_not_default_copy_onto_nvme() 
         "just deploy-dry-run inner must be vendor `--store` `{RUN_SWITCH} -- --dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
     );
     assert!(
-        deploy_cmd.contains(&format!("--store {VENDOR_STORE}"))
-            && deploy_cmd.contains(RUN_SWITCH),
+        deploy_cmd.contains(&format!("--store {VENDOR_STORE}")) && deploy_cmd.contains(RUN_SWITCH),
         "just deploy inner must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
     assert!(

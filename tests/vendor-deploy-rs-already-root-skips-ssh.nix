@@ -52,43 +52,52 @@ let
   commandText = builtins.concatStringsSep "\n" commandLines;
 in
 assert hasInfix uniqueRemaining uniqueRemaining;
-assert hasInfix "writeShellScriptBin \"ssh\"" commandText
-|| throw (
-  "deploy-app.nix vendor childNixPath must PATH-first writeShellScriptBin ssh so already-root vendor inner execs the remote command locally; unique remaining "
-  + uniqueRemaining
-);
-assert !(hasInfix "nsenter" commandText)
-|| throw (
-  "do not nsenter pid 1; leftover 4 closed; already-root ssh stub must eval the remote command locally; unique remaining "
-  + uniqueRemaining
-);
-assert !(hasInfix "pkgs.openssh" commandText)
-|| throw (
-  "do not put pkgs.openssh on vendor wrap PATH; already-root local-exec ssh stub is writeShellScriptBin ssh; unique remaining "
-  + uniqueRemaining
-);
-assert !(hasInfix "IdentityFile" commandText)
-|| throw (
-  "already-root vendor helper skips ssh IdentityFile; wrap command text must not pass IdentityFile; unique remaining "
-  + uniqueRemaining
-);
-assert (
-  hasInfix "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" commandText
-  && hasInfix "-o|-i|" commandText
-  && hasInfix "eval \"$1\"" commandText
-)
-|| throw (
-  "dry-activate ssh stub must skip -o IdentityFile then eval the remote command locally; unique remaining "
-  + uniqueRemaining
-);
-assert !(hasInfix "require-sigs" commandText)
-|| throw ("do not set require-sigs false; unique remaining " + uniqueRemaining);
-assert !(hasInfix "path:/mnt/hdd/projects/server" commandText)
-|| throw ("forbidden vendor checkout flake ref; unique remaining " + uniqueRemaining);
-assert !(hasInfix "openssh.override" commandText)
-|| throw ("do not overrideAttrs wrap pkgs.openssh; unique remaining " + uniqueRemaining);
-assert !(hasInfix "overrideAttrs" commandText)
-|| throw ("do not overrideAttrs wrap pkgs.openssh; unique remaining " + uniqueRemaining);
+assert
+  hasInfix "writeShellScriptBin \"ssh\"" commandText
+  || throw (
+    "deploy-app.nix vendor childNixPath must PATH-first writeShellScriptBin ssh so already-root vendor inner execs the remote command locally; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  !(hasInfix "nsenter" commandText)
+  || throw (
+    "do not nsenter pid 1; leftover 4 closed; already-root ssh stub must eval the remote command locally; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  !(hasInfix "pkgs.openssh" commandText)
+  || throw (
+    "do not put pkgs.openssh on vendor wrap PATH; already-root local-exec ssh stub is writeShellScriptBin ssh; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  !(hasInfix "IdentityFile" commandText)
+  || throw (
+    "already-root vendor helper skips ssh IdentityFile; wrap command text must not pass IdentityFile; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  (
+    hasInfix "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" commandText
+    && hasInfix "-o|-i|" commandText
+    && hasInfix "eval \"$1\"" commandText
+  )
+  || throw (
+    "dry-activate ssh stub must skip -o IdentityFile then eval the remote command locally; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  !(hasInfix "require-sigs" commandText)
+  || throw ("do not set require-sigs false; unique remaining " + uniqueRemaining);
+assert
+  !(hasInfix "path:/mnt/hdd/projects/server" commandText)
+  || throw ("forbidden vendor checkout flake ref; unique remaining " + uniqueRemaining);
+assert
+  !(hasInfix "openssh.override" commandText)
+  || throw ("do not overrideAttrs wrap pkgs.openssh; unique remaining " + uniqueRemaining);
+assert
+  !(hasInfix "overrideAttrs" commandText)
+  || throw ("do not overrideAttrs wrap pkgs.openssh; unique remaining " + uniqueRemaining);
 {
   ok = "vendor-deploy-rs-already-root-skips-ssh";
   inherit uniqueRemaining;

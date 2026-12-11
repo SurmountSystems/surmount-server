@@ -82,8 +82,7 @@ let
     in
     (removed && stopOnRemoval) || (changed && restartIfChanged && stopIfChanged);
 
-  stopNames =
-    units: map (unit: unit.name) (builtins.filter unitIsStopped units);
+  stopNames = units: map (unit: unit.name) (builtins.filter unitIsStopped units);
 
   checkDeployProgram =
     fixture:
@@ -173,9 +172,7 @@ let
     in
     if result.success then throw (name + " was expected to fail") else name;
 
-  mustPass =
-    name: value:
-    if builtins.isString value then name else throw (name + " did not pass");
+  mustPass = name: value: if builtins.isString value then name else throw (name + " did not pass");
 
   badProgramSet = {
     program = {
@@ -353,12 +350,11 @@ let
     if !eth0Gate then
       throw "networking.nix does not gate network-addresses-eth0 on the eth0 interface"
     else if eth0Flags && sshdFlags then
-      mustPass "real-activation-stop" (checkActivationStopList { stopList = realStopList; })
+      mustPass "real-activation-stop" (checkActivationStopList {
+        stopList = realStopList;
+      })
     else
-      throw (
-        "real activation would stop "
-        + builtins.concatStringsSep ", " realStopList
-      );
+      throw ("real activation would stop " + builtins.concatStringsSep ", " realStopList);
 
   # storePaths entries are submodules ({ source, enable, ... }), not bare
   # strings. Coercing the set throws. virtio-scsi is the hyphen spelling
@@ -379,9 +375,7 @@ let
           builtins.toString item;
       inputText = builtins.concatStringsSep "\n" (map sourceText storePaths);
       hasLibkmod = hasInfix "libkmod.so.2" inputText;
-      moduleNames =
-        cfg.boot.initrd.availableKernelModules
-        ++ cfg.boot.initrd.kernelModules;
+      moduleNames = cfg.boot.initrd.availableKernelModules ++ cfg.boot.initrd.kernelModules;
       hasVirtio = builtins.any (name: name == "virtio_scsi" || name == "virtio-scsi") moduleNames;
     in
     if !hasLibkmod then
@@ -399,8 +393,7 @@ let
   # nix run .#deploy-dry-run. Passing does not require nix-instantiate.
   checkJustDryRunRecipe =
     let
-      startsWith =
-        prefix: text: builtins.substring 0 (builtins.stringLength prefix) text == prefix;
+      startsWith = prefix: text: builtins.substring 0 (builtins.stringLength prefix) text == prefix;
       trimLeft =
         text:
         let
@@ -516,9 +509,14 @@ let
     else if anyHas "python3-minimal" driverLines || anyHas "python3.14" driverLines then
       throw ("horizon vendor SSH driver must not realize python3-minimal / python3.14: " + suffix)
     else if anyHas "cache.nixos.org" driverLines then
-      throw ("horizon vendor SSH driver must not fetch the binary cache onto laptop /nix/store: " + suffix)
+      throw (
+        "horizon vendor SSH driver must not fetch the binary cache onto laptop /nix/store: " + suffix
+      )
     else if anyHas "ssh-ng://" driverLines then
-      throw ("horizon vendor SSH driver must not copy bootstrap paths over ssh-ng to nixbuilder@surmount-1: " + suffix)
+      throw (
+        "horizon vendor SSH driver must not copy bootstrap paths over ssh-ng to nixbuilder@surmount-1: "
+        + suffix
+      )
     else if anyHas "require-sigs" driverLines then
       throw ("do not set require-sigs false: " + suffix)
     else if !anyHas "run .#deploy-rs-switch" driverLines then
@@ -578,10 +576,7 @@ let
     else if !anyHas uniqueRemaining destLines || !anyHas uniqueSshConn destLines then
       throw ("dest-contract unique remaining strings missing: " + suffix)
     else if !anyHas "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" appCommandLines then
-      throw (
-        "deploy-app.nix must gate vendor dry-activate skip of copy --to ssh:// onto NVMe: "
-        + suffix
-      )
+      throw ("deploy-app.nix must gate vendor dry-activate skip of copy --to ssh:// onto NVMe: " + suffix)
     else if !anyHas "ssh://" appCommandLines || !anyHas "ssh-ng://" appCommandLines then
       throw ("deploy-app.nix child nix must recognize copy --to ssh:// and ssh-ng://: " + suffix)
     else if !anyHas "/run/current-system/sw/bin/ssh" appCommandLines then
@@ -633,7 +628,7 @@ let
         t != "" && builtins.substring 0 1 t == "#";
       appCommandLines = builtins.filter (line: !startsComment line) appLines;
       deployExecLines = builtins.filter (
-        line: hasInfix "exec ${deployBin}/bin/deploy" line
+        line: hasInfix "exec \${deployBin}/bin/deploy" line
       ) appCommandLines;
     in
     if !anyHas uniqueRemaining destLines then
@@ -642,10 +637,8 @@ let
       throw ("dest-contract must require wrap --checksigs: " + suffix)
     else if !anyHas "SURMOUNT_FROZEN_SSH" destLines then
       throw ("dest-contract must require frozen ssh exec: " + suffix)
-    else if anyHas "exec ${liveSsh}" appCommandLines then
-      throw (
-        "wrap still execs /run/current-system/sw/bin/ssh for non-dry confirm: " + suffix
-      )
+    else if anyHas "exec \${liveSsh}" appCommandLines then
+      throw ("wrap still execs /run/current-system/sw/bin/ssh for non-dry confirm: " + suffix)
     else if deployExecLines == [ ] then
       throw ("deploy-app.nix must exec deploy-rs: " + suffix)
     else if builtins.any (line: !hasInfix "--checksigs" line) deployExecLines then
@@ -703,21 +696,18 @@ let
         t != "" && builtins.substring 0 1 t == "#";
       justCommandLines = builtins.filter (line: !startsComment line) justLines;
       dummyAfterSwitch = builtins.any (
-        line:
-        hasInfix "run .#deploy-rs-switch --" line && hasInfix "just-deploy" line
+        line: hasInfix "run .#deploy-rs-switch --" line && hasInfix "just-deploy" line
       ) justCommandLines;
     in
     if !anyHas uniqueRemaining destLines then
       throw (
-        "dest-contract must quote unique remaining unexpected argument just-deploy: "
-        + uniqueRemaining
+        "dest-contract must quote unique remaining unexpected argument just-deploy: " + uniqueRemaining
       )
     else if dummyAfterSwitch then
       throw uniqueRemaining
     else if !(anyHas "run .#deploy-rs-switch -- --dry-run" justCommandLines) then
       throw (
-        "deploy-dry-run must pass --dry-run immediately after run .#deploy-rs-switch --: "
-        + uniqueRemaining
+        "deploy-dry-run must pass --dry-run immediately after run .#deploy-rs-switch --: " + uniqueRemaining
       )
     else if anyHas "pkgs.openssh" justCommandLines then
       throw ("do not put pkgs.openssh on justfile command text: " + uniqueRemaining)
@@ -741,9 +731,9 @@ let
       innerNixStatus = (import ./mail-host-inner-nix.nix).ok;
       laptopCopyStatus = checkHorizonDeployRsLaptopCopy;
       vendorSshStatus = (import ./vendor-deploy-rs-must-find-ssh.nix).ok;
+      vendorChildStoreStatus = (import ./vendor-child-store-db.nix).ok;
       vendorNvmeStatus = checkVendorDeployRsMissingSsh;
-      vendorSshIdentityStatus =
-        (import ./vendor-deploy-rs-already-root-skips-ssh.nix).ok;
+      vendorSshIdentityStatus = (import ./vendor-deploy-rs-already-root-skips-ssh.nix).ok;
       dummyArgvStatus = checkJustDeployDummyArgv;
       frozenSshChecksigsStatus = checkVendorFrozenSshChecksigs;
       parts = [
@@ -751,6 +741,7 @@ let
         innerNixStatus
         laptopCopyStatus
         vendorSshStatus
+        vendorChildStoreStatus
         vendorNvmeStatus
         vendorSshIdentityStatus
         dummyArgvStatus
@@ -763,7 +754,9 @@ let
         realProgramStatus
         (mustThrow "bad-deploy-client-features" (checkDeployClientFeatures badFeatures))
         (mustPass "good-deploy-client-features" (checkDeployClientFeatures goodFeatures))
-        (mustPass "real-deploy-client-features" (checkDeployClientFeatures { features = realFeatures; }))
+        (mustPass "real-deploy-client-features" (checkDeployClientFeatures {
+          features = realFeatures;
+        }))
         (mustThrow "bad-activation-stop" (checkActivationStopList badStop))
         (mustThrow "bad-activation-stop-sshd" (checkActivationStopList badStopSshd))
         (mustPass "good-activation-stop" (checkActivationStopList goodStop))
@@ -779,6 +772,7 @@ let
       && innerNixStatus == "inner-nix-pinned-not-determinate"
       && laptopCopyStatus == "horizon-deploy-rs-laptop-copy-ok"
       && vendorSshStatus == "vendor-deploy-rs-finds-ssh"
+      && vendorChildStoreStatus == "vendor-child-store-db-ok"
       && vendorNvmeStatus == "vendor-deploy-rs-no-nvme-copy-ok"
       && vendorSshIdentityStatus == "vendor-deploy-rs-already-root-skips-ssh"
       && dummyArgvStatus == "just-deploy-argv-ok"

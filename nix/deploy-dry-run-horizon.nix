@@ -14,7 +14,10 @@
 # nix-2.36.0. Vendor `nix run` PATH has neither `id` nor `nix`. Wrap
 # PATH needs pkgs.coreutils (makeBinPath). Use coreutils `id`, not PATH
 # `id`.
-{ pkgs, vendorDryRun ? true }:
+{
+  pkgs,
+  vendorDryRun ? true,
+}:
 let
   extraStore = "/mnt/hdd/projects/server/vendor/nix-store";
   checkout = "/mnt/hdd/projects/server";
@@ -30,6 +33,7 @@ let
       export PATH="${wrapPath}:$PATH"
       store="${extraStore}"
       checkout="${checkout}"
+      f='--extra-experimental-features nix-command flakes --option max-jobs 32 --option cores 32'
       joined="nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features nix-command flakes --option max-jobs 32 --option cores 32"
       case "$joined" in
         *"--store /mnt/hdd/projects/server/vendor/nix-store"*) ;;
@@ -193,7 +197,7 @@ let
           esac
           ${pkgs.coreutils}/bin/chown -R root:root "$ent"
         done
-        exec "$saved_nix" --extra-experimental-features "nix-command flakes" --option max-jobs 32 --option cores 32 run .#deploy-rs-switch${if vendorDryRun then " -- --dry-run" else ""} "$@"
+        exec "$saved_nix" $f run .#deploy-rs-switch${if vendorDryRun then " -- --dry-run" else ""} "$@"
       fi
       rsync -a --delete \
         -e "ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes" \
@@ -212,8 +216,10 @@ let
       if [ "$#" -gt 0 ]; then
         remote_args=$(printf '%q ' "$@")
       fi
+      remote_nix="cd ${checkout} && ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store"
+      remote_nix="$remote_nix $f run .#deploy-rs-switch${if vendorDryRun then " -- --dry-run" else ""}"
       exec ssh -o IdentityFile=/home/hunter/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes "${target}" \
-        "cd ${checkout} && ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 run .#deploy-rs-switch${if vendorDryRun then " -- --dry-run" else ""} $remote_args"
+        "$remote_nix $remote_args"
     '';
   };
 in

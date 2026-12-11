@@ -23,7 +23,9 @@ const FAKE_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDESTCONTRACTFAKEKEYNOTREAL0000000000 test\n";
 
 fn repo_file(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel)
 }
 
 fn tmp_work(prefix: &str) -> PathBuf {
@@ -59,13 +61,19 @@ fn fixture_checkout(root: &Path) -> PathBuf {
     let checkout = root.join("checkout");
     write(&checkout.join("flake.nix"), "{ }\n");
     write(&checkout.join("hosts/mail-vps/configuration.nix"), "{ }\n");
-    write(&checkout.join("vendor/nix-store/nix/store/marker"), "vendor\n");
+    write(
+        &checkout.join("vendor/nix-store/nix/store/marker"),
+        "vendor\n",
+    );
     write(&checkout.join(".git/HEAD"), "ref: refs/heads/HB-1\n");
     write(&checkout.join("target/marker"), "target\n");
     write(&checkout.join("crates/target/marker"), "target\n");
     write(&checkout.join("result-1/marker"), "result\n");
     std::os::unix::fs::symlink("/nonexistent-result", checkout.join("result")).unwrap();
-    write(&checkout.join("host-local/VENDOR_CHECKOUT_HOST_LOCAL"), "must not be staged\n");
+    write(
+        &checkout.join("host-local/VENDOR_CHECKOUT_HOST_LOCAL"),
+        "must not be staged\n",
+    );
     checkout
 }
 
@@ -102,7 +110,11 @@ fn deploy_app_evaluates_path_flake_of_staging_not_vendor_checkout() {
         .lines()
         .filter(|l| l.trim_start().starts_with("exec ${deployBin}/bin/deploy"))
         .collect();
-    assert_eq!(deploy_execs.len(), 2, "dry-run and switch deploy execs: {deploy_execs:?}");
+    assert_eq!(
+        deploy_execs.len(),
+        2,
+        "dry-run and switch deploy execs: {deploy_execs:?}"
+    );
     for line in &deploy_execs {
         assert!(
             line.contains("--checksigs '${nodeArg}'"),
@@ -111,7 +123,10 @@ fn deploy_app_evaluates_path_flake_of_staging_not_vendor_checkout() {
     }
     let lines: Vec<&str> = APP.lines().collect();
     for (i, line) in lines.iter().enumerate() {
-        if line.trim_start().starts_with("exec ${deployBin}/bin/deploy") {
+        if line
+            .trim_start()
+            .starts_with("exec ${deployBin}/bin/deploy")
+        {
             assert_eq!(
                 lines[i - 1].trim(),
                 "${stagePathFlake}",
@@ -173,18 +188,29 @@ fn staging_holds_canonical_host_local_and_no_vendor_git_target_result() {
         & 0o777;
     assert_eq!(frag_mode, 0o600, "host-local modes must be preserved");
     assert!(
-        !staging.join("host-local/VENDOR_CHECKOUT_HOST_LOCAL").exists()
+        !staging
+            .join("host-local/VENDOR_CHECKOUT_HOST_LOCAL")
+            .exists()
             && !staging.join("host-local/STALE").exists(),
         "host-local must come only from SURMOUNT_HOST_LOCAL_DIR"
     );
-    for p in ["vendor", ".git", "target", "crates/target", "result", "result-1"] {
+    for p in [
+        "vendor",
+        ".git",
+        "target",
+        "crates/target",
+        "result",
+        "result-1",
+    ] {
         assert!(
             fs::symlink_metadata(staging.join(p)).is_err(),
             "staging must not contain {p}"
         );
     }
     assert!(
-        checkout.join("host-local/VENDOR_CHECKOUT_HOST_LOCAL").is_file()
+        checkout
+            .join("host-local/VENDOR_CHECKOUT_HOST_LOCAL")
+            .is_file()
             && checkout.join("vendor/nix-store/nix/store/marker").is_file(),
         "staging must not modify the vendor checkout"
     );
@@ -196,14 +222,22 @@ fn staging_fails_loud_without_host_local_or_usable_key() {
     let root = tmp_work("surmount-deploy-rs-stage-fail");
     let checkout = fixture_checkout(&root);
 
-    let missing = run_stage(&checkout, &root.join("staging-a"), &root.join("no-such-host-local"));
+    let missing = run_stage(
+        &checkout,
+        &root.join("staging-a"),
+        &root.join("no-such-host-local"),
+    );
     assert!(!missing.status.success(), "missing host-local must fail");
     assert!(
-        String::from_utf8_lossy(&missing.stderr).contains("host-local dir missing or not a directory"),
+        String::from_utf8_lossy(&missing.stderr)
+            .contains("host-local dir missing or not a directory"),
         "{}",
         String::from_utf8_lossy(&missing.stderr)
     );
-    assert!(!root.join("staging-a").exists(), "no staging before host-local checks pass");
+    assert!(
+        !root.join("staging-a").exists(),
+        "no staging before host-local checks pass"
+    );
 
     let empty = fixture_host_local(&root, "");
     let out = run_stage(&checkout, &root.join("staging-b"), &empty);

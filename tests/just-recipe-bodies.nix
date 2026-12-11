@@ -1,7 +1,8 @@
 # Contract: every just recipe is one nix run line, or a dependency list,
 # except deploy and deploy-dry-run, which are thin SSH to vendor
-# --store run .#deploy-rs-switch. A laptop nix run of those two names
-# fails this file.
+# --store run .#deploy-rs-switch, and deploy-copy-rehearsal, which is
+# thin SSH with bulk live path-info --stdin and no deploy-rs-switch.
+# A laptop nix run of those names fails this file.
 { lib }:
 let
   just = builtins.readFile ../justfile;
@@ -31,6 +32,7 @@ let
     "publish *args:"
     "deploy *args:"
     "deploy-dry-run *args:"
+    "deploy-copy-rehearsal toplevel:"
     "deploy-host *args:"
     "btop *args:"
     "host-inxi *args:"
@@ -83,6 +85,7 @@ let
   # deploy execs deploy-rs for node mail-vps (nix/deploy-app.nix).
   directApps = [
     "deploy"
+    "deploy-copy-rehearsal"
     "e2e"
     "e2e-host"
     "add-stalwart-token"
@@ -106,6 +109,7 @@ let
     "deploy"
     "deploy-dry-run"
   ];
+  copyRehearsalRecipes = [ "deploy-copy-rehearsal" ];
 
   skipLine =
     line:
@@ -185,7 +189,8 @@ let
           want = "nix run .#${h.name} -- \"$@\"";
           cmd = if body.cmds == [ ] then "" else builtins.head body.cmds;
           thinSshProblem =
-            if !(lib.hasInfix "ssh" cmd)
+            if
+              !(lib.hasInfix "ssh" cmd)
               || !(lib.hasInfix "IdentityFile" cmd)
               || !(lib.hasInfix "id_ed25519" cmd)
               || !(lib.hasInfix "BatchMode=yes" cmd)
@@ -203,6 +208,23 @@ let
               "recipe deploy-dry-run vendor inner must pass --dry-run: ${cmd}"
             else
               null;
+          copyRehearsalProblem =
+            if
+              !(lib.hasInfix "ssh" cmd)
+              || !(lib.hasInfix "IdentityFile=" cmd)
+              || !(lib.hasInfix "id_ed25519" cmd)
+              || !(lib.hasInfix "BatchMode=yes" cmd)
+              || !(lib.hasInfix "IdentitiesOnly=yes" cmd)
+              || !(lib.hasInfix "path-info --stdin" cmd)
+              || !(lib.hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" cmd)
+              || !(lib.hasInfix "toplevel" cmd)
+              || lib.hasInfix "nix run" cmd
+              || lib.hasInfix "deploy-rs-switch" cmd
+              || lib.hasInfix "nsenter" cmd
+            then
+              "recipe deploy-copy-rehearsal must be thin SSH with path-info --stdin, vendor --store, and toplevel, not nix run, not deploy-rs-switch, not nsenter: ${cmd}"
+            else
+              null;
           bodyProblem =
             if body.cmds == [ ] then
               if h.deps == "" then "recipe ${h.name} has an empty body" else null
@@ -210,6 +232,8 @@ let
               "recipe ${h.name} has ${toString (builtins.length body.cmds)} command lines"
             else if builtins.elem h.name thinSshRecipes then
               thinSshProblem
+            else if builtins.elem h.name copyRehearsalRecipes then
+              copyRehearsalProblem
             else if cmd != want then
               "recipe ${h.name} body is not one nix run line: ${cmd}"
             else
@@ -307,6 +331,12 @@ let
     ++ (
       if lib.hasInfix "nix run .#deploy-dry-run -- \"$@\"" just then
         [ "just deploy-dry-run must not be a laptop nix run of .#deploy-dry-run" ]
+      else
+        [ ]
+    )
+    ++ (
+      if lib.hasInfix "nix run .#deploy-copy-rehearsal -- \"$@\"" just then
+        [ "just deploy-copy-rehearsal must not be a laptop nix run of .#deploy-copy-rehearsal" ]
       else
         [ ]
     )

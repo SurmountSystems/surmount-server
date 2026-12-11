@@ -53,9 +53,7 @@ fn driver_text() -> &'static str {
 
 fn vendor_local_branch(driver: &str) -> &str {
     let start = driver.find(VENDOR_BRANCH_IF).unwrap_or_else(|| {
-        panic!(
-            "vendor branch `{VENDOR_BRANCH_IF}` missing; unique remaining {UNIQUE_REMAINING}"
-        )
+        panic!("vendor branch `{VENDOR_BRANCH_IF}` missing; unique remaining {UNIQUE_REMAINING}")
     });
     let after = &driver[start..];
     let rsync = after.find("rsync -a --delete").unwrap_or_else(|| {

@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use surmount_deploy_host::{
-    ExecHere, LOCAL_SHELL, already_root_on_target, default_bash_binary, vendor_root_local_exec,
-    remote_exec_argv_for_checkout,
+    ExecHere, LOCAL_SHELL, already_root_on_target, default_bash_binary,
+    remote_exec_argv_for_checkout, vendor_root_local_exec,
 };
 
 const TARGET: &str = "root@surmount-1";

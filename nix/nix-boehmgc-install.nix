@@ -22,8 +22,7 @@ nixPkg.overrideAttrs (
     toCopy = ''cp -L "$src" "$out/lib/$base"'';
     # lib.hasInfix uses builtins.match, which rejects a pattern that
     # refers to a store path. replaceStrings does not.
-    contains = needle: haystack:
-      builtins.replaceStrings [ needle ] [ "" ] haystack != haystack;
+    contains = needle: haystack: builtins.replaceStrings [ needle ] [ "" ] haystack != haystack;
     missing =
       !(contains fromRpath phase)
       || !(contains fromCheck phase)
@@ -34,11 +33,15 @@ nixPkg.overrideAttrs (
     throw "nix-boehmgc-install: Nix install phase is missing the glibc library check"
   else
     {
-      installPhase = builtins.replaceStrings [ fromRpath fromCheck fromFind fromCopy ] [
-        toRpath
-        toCheck
-        toFind
-        toCopy
-      ] phase;
+      installPhase =
+        builtins.replaceStrings
+          [ fromRpath fromCheck fromFind fromCopy ]
+          [
+            toRpath
+            toCheck
+            toFind
+            toCopy
+          ]
+          phase;
     }
 )

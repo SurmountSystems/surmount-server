@@ -29,9 +29,10 @@ let
   # stays the throw.
   hostArch = prev.stdenv.hostPlatform.gcc.arch or null;
   upstreamPkgs = import prev.path {
-    localSystem =
-      { system = prev.stdenv.hostPlatform.system; }
-      // lib.optionalAttrs (hostArch != null && hostArch != "") { gcc.arch = hostArch; };
+    localSystem = {
+      system = prev.stdenv.hostPlatform.system;
+    }
+    // lib.optionalAttrs (hostArch != null && hostArch != "") { gcc.arch = hostArch; };
   };
   glibcPython = upstreamPkgs.python3Minimal;
   # Separate nixpkgs-rust import (rustc 1.100.0). Not the glibc being built.

@@ -104,8 +104,7 @@ fn make_bin_path_slice(driver: &str) -> Option<&str> {
 }
 
 #[test]
-fn horizon_deploy_dry_run_must_not_exec_vendor_ld_linux_or_glob_glibc_244_or_store_as_nixbuilder()
- {
+fn horizon_deploy_dry_run_must_not_exec_vendor_ld_linux_or_glob_glibc_244_or_store_as_nixbuilder() {
     let driver = driver_text();
     let flake = include_str!("../../../flake.nix");
 

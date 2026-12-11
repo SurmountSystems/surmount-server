@@ -3729,9 +3729,7 @@ let
         if !builtins.isString flag then
           true
         else
-          lib.hasInfix "PYTHON_PATH" flag
-          || lib.hasInfix "python" flag
-          || lib.hasInfix "Python" flag;
+          lib.hasInfix "PYTHON_PATH" flag || lib.hasInfix "python" flag || lib.hasInfix "Python" flag;
       gitPythonSupportOff =
         p:
         let
@@ -4482,9 +4480,7 @@ let
       # glibc-locales does not match glibc-[0-9]. Do not treat every
       # glibc edge as absent. Only this parent's non-runtime python.
       isGlibcLibrary =
-        drv:
-        (drv.pname or "") == "glibc"
-        || builtins.match "glibc-[0-9].*" (drv.name or "") != null;
+        drv: (drv.pname or "") == "glibc" || builtins.match "glibc-[0-9].*" (drv.name or "") != null;
       optionalDrvs = value: asDrvs value;
       # perl-5.42.3's outPath re-enters every module and overflows the
       # Nix stack. Key perl derivations by name so the walk still sees
@@ -4715,23 +4711,141 @@ let
       ldMatches = value: value != null && toString value == kmodLib;
       envLd = env: env.LD_LIBRARY_PATH or null;
     in
-    assert lib.assertMsg kmodPresent
-      "libkmod.so.2 is absent from boot.initrd.systemd.storePaths";
+    assert lib.assertMsg kmodPresent "libkmod.so.2 is absent from boot.initrd.systemd.storePaths";
     assert lib.assertMsg virtioScsi
       "mail-vps boot.initrd.availableKernelModules must include virtio_scsi";
-    assert lib.assertMsg (ldMatches (envLd e.config.boot.initrd.systemd.managerEnvironment))
-      "boot.initrd.systemd.managerEnvironment.LD_LIBRARY_PATH must be the kmod lib directory";
-    assert lib.assertMsg (
-      ldMatches (envLd e.config.boot.initrd.systemd.services.systemd-udevd.environment)
-    ) "boot.initrd.systemd.services.systemd-udevd.environment.LD_LIBRARY_PATH must be the kmod lib directory";
-    assert lib.assertMsg (
-      ldMatches (envLd e.config.boot.initrd.systemd.services.systemd-modules-load.environment)
-    ) "boot.initrd.systemd.services.systemd-modules-load.environment.LD_LIBRARY_PATH must be the kmod lib directory";
+    assert lib.assertMsg (ldMatches (
+      envLd e.config.boot.initrd.systemd.managerEnvironment
+    )) "boot.initrd.systemd.managerEnvironment.LD_LIBRARY_PATH must be the kmod lib directory";
+    assert lib.assertMsg
+      (ldMatches (envLd e.config.boot.initrd.systemd.services.systemd-udevd.environment))
+      "boot.initrd.systemd.services.systemd-udevd.environment.LD_LIBRARY_PATH must be the kmod lib directory";
+    assert lib.assertMsg
+      (ldMatches (envLd e.config.boot.initrd.systemd.services.systemd-modules-load.environment))
+      "boot.initrd.systemd.services.systemd-modules-load.environment.LD_LIBRARY_PATH must be the kmod lib directory";
     assert lib.assertMsg (failedAssertions e == [ ]) (
-      "mail-vps assertions failed: "
-      + lib.concatMapStringsSep " | " (a: a.message) (failedAssertions e)
+      "mail-vps assertions failed: " + lib.concatMapStringsSep " | " (a: a.message) (failedAssertions e)
     );
     "t74-mail-vps-classic-initrd-ok";
+
+  # Mail sample with qemu guest agent on. Default stays off; this eval
+  # opts in. Fail if that closure names python3. Reuses the t73
+  # python-name walk on the qemu-ga package and its direct inputs.
+  t73b-mail-vps-qemu-ga-no-python3 =
+    let
+      tzdataOverlay = final: prev: {
+        tzdata = prev.tzdata.overrideAttrs (old: {
+          doCheck = false;
+          checkPhase = "true";
+          installCheckPhase = "true";
+          postPatch = (old.postPatch or "") + ''
+            if [ -f src/zdump.c ]; then
+              substituteInPlace src/zdump.c --replace-fail \
+                'int localtime_r_is_asynchronous = 0;' \
+                'int localtime_r_is_asynchronous = 1;'
+            fi
+          '';
+        });
+      };
+      e = evalSurmount {
+        __extraModules = [
+          ../hosts/mail-vps/configuration.nix
+          {
+            networking.nftables.enable = true;
+            networking.firewall.enable = true;
+            surmount.hardening.qemuGuestAgent.enable = true;
+            nixpkgs.overlays = lib.mkAfter [ tzdataOverlay ];
+          }
+        ];
+      };
+      pythonMarks = [
+        "python"
+        "python3"
+        "pythonPackages"
+        "dbus-python"
+        "pandas"
+        "json-schema-for-humans"
+      ];
+      isPipComponent =
+        name:
+        builtins.match ".*pip-install-hook.*" name != null
+        || builtins.match ".*pip-build-hook.*" name != null
+        || builtins.match ".*pip-setup-hook.*" name != null;
+      textMarkedPython = name: builtins.any (mark: lib.hasInfix mark (lib.toLower name)) pythonMarks;
+      isPythonDrv =
+        drv:
+        let
+          name = drv.pname or drv.name or "";
+        in
+        name != "" && textMarkedPython name && !(isPipComponent name);
+      asDrvs =
+        value:
+        if value == null then
+          [ ]
+        else if builtins.isList value then
+          builtins.filter lib.isDerivation value
+        else if lib.isDerivation value then
+          [ value ]
+        else
+          [ ];
+      edgeNames = [
+        "buildInputs"
+        "nativeBuildInputs"
+        "propagatedBuildInputs"
+        "propagatedNativeBuildInputs"
+        "depsBuildBuild"
+        "depsBuildTarget"
+        "depsHostHost"
+        "depsTargetTarget"
+        "disallowedReferences"
+        "packages"
+      ];
+      directDeps =
+        drv:
+        let
+          fromEdges = lib.concatMap (name: asDrvs (drv.${name} or null)) edgeNames;
+          fromAttrs = lib.concatMap asDrvs (
+            lib.attrValues (lib.filterAttrs (n: _: n != "all" && n != "out") (drv.drvAttrs or { }))
+          );
+        in
+        lib.unique (fromEdges ++ fromAttrs);
+      pkg = e.config.services.qemuGuest.package;
+      qemuPath = asDrvs (e.config.systemd.services.qemu-guest-agent.path or [ ]);
+      closureKey = drv: drv.drvPath or (drv.outPath or (drv.name or (toString drv)));
+      startSet = lib.filter lib.isDerivation ([ pkg ] ++ qemuPath);
+      walked = builtins.genericClosure {
+        startSet = map (drv: {
+          key = closureKey drv;
+          inherit drv;
+          depth = 0;
+        }) startSet;
+        operator =
+          item:
+          if item.depth >= 1 then
+            [ ]
+          else
+            map (drv: {
+              key = closureKey drv;
+              inherit drv;
+              depth = item.depth + 1;
+            }) (directDeps item.drv);
+      };
+      badPython = builtins.filter (item: isPythonDrv item.drv) walked;
+      pythonDesc = lib.concatMapStringsSep " | " (
+        item: "${item.drv.pname or item.drv.name or "unnamed"}"
+      ) badPython;
+    in
+    assert lib.assertMsg (failedAssertions e == [ ]) (
+      "mail-vps qemu-on assertions failed: "
+      + lib.concatMapStringsSep " | " (a: a.message) (failedAssertions e)
+    );
+    assert e.config.surmount.hardening.qemuGuestAgent.enable == true;
+    assert e.config.services.qemuGuest.enable == true;
+    assert lib.assertMsg (lib.hasPrefix "qemu-ga-10.2.4" (
+      pkg.name or ""
+    )) "qemu-on mail-vps must use qemu-ga-10.2.4, got ${pkg.name or "missing"}";
+    assert lib.assertMsg (badPython == [ ]) "qemu-on mail-vps closure names python3: ${pythonDesc}";
+    "t73b-mail-vps-qemu-ga-no-python3-ok";
 
   results = [
     t1-defaults
@@ -4869,6 +4983,7 @@ let
     t71-splora-popular-scripts-journal-burst
     t72-nix-daemon-journal-when-builder-on
     t73-no-haskell-mail-host-closure
+    t73b-mail-vps-qemu-ga-no-python3
     t74-mail-vps-classic-initrd
   ];
 in
@@ -4878,6 +4993,7 @@ in
   ok = [
     t74-mail-vps-classic-initrd
     t73-no-haskell-mail-host-closure
+    t73b-mail-vps-qemu-ga-no-python3
   ];
   inherit t41b-static-vhosts-default-proven-roots;
   inherit

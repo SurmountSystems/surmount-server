@@ -64,54 +64,66 @@ in
 assert hasInfix uniqueRemaining uniqueRemaining;
 assert hasInfix uniqueSshConn uniqueSshConn;
 assert hasInfix uniqueCopy uniqueCopy;
-assert hasInfix "childNixPath" commandText
-|| throw ("deploy-app.nix must keep childNixPath on PATH; unique remaining " + uniqueRemaining);
-assert hasInfix "/run/current-system/sw/bin" commandText
-|| throw (
-  "deploy-app.nix wrap PATH must include /run/current-system/sw/bin so live host ssh is found; unique remaining "
-  + uniqueRemaining
-);
-assert hasInfix "pkgs.coreutils" commandText
-|| throw (
-  "deploy-app.nix vendor wrap PATH must include pkgs.coreutils; unique remaining " + uniqueRemaining
-);
-assert !(hasInfix "pkgs.openssh" commandText)
-|| throw (
-  "do not put pkgs.openssh on vendor wrap PATH; live ssh is /run/current-system/sw/bin; unique remaining "
-  + uniqueRemaining
-  + "; also "
-  + uniqueSshConn
-  + "; also "
-  + uniqueCopy
-);
-assert hasInfix "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" commandText
-|| throw (
-  "deploy-app.nix must set SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 on vendor dry-activate so child nix can skip ssh copy onto NVMe; unique remaining "
-  + uniqueCopy
-);
-assert hasInfix "ssh://" commandText && hasInfix "ssh-ng://" commandText
-|| throw (
-  "deploy-app.nix child nix must recognize nix copy --to ssh:// and ssh-ng:// during dry-activate; unique remaining "
-  + uniqueCopy
-);
-assert hasInfix "writeShellScriptBin \"ssh\"" commandText
-|| throw (
-  "dry-activate local-exec ssh stub must be writeShellScriptBin ssh, not pkgs.openssh; unique remaining "
-  + uniqueRemaining
-);
-assert !(hasInfix "nsenter" commandText)
-|| throw (
-  "dry-activate local-exec must not nsenter pid 1 mount namespace (live NVMe /nix/store); unique remaining "
-  + uniqueCopy
-);
-assert !(hasInfix "require-sigs" commandText)
-|| throw ("do not set require-sigs false; unique remaining " + uniqueRemaining);
-assert !(hasInfix "path:/mnt/hdd/projects/server" commandText)
-|| throw ("forbidden vendor checkout flake ref; unique remaining " + uniqueRemaining);
-assert !(hasInfix "openssh.override" commandText)
-|| throw ("do not overrideAttrs wrap OpenSSH; unique remaining " + uniqueRemaining);
-assert !(hasInfix "overrideAttrs" commandText)
-|| throw ("do not overrideAttrs wrap OpenSSH; unique remaining " + uniqueRemaining);
+assert
+  hasInfix "childNixPath" commandText
+  || throw ("deploy-app.nix must keep childNixPath on PATH; unique remaining " + uniqueRemaining);
+assert
+  hasInfix "/run/current-system/sw/bin" commandText
+  || throw (
+    "deploy-app.nix wrap PATH must include /run/current-system/sw/bin so live host ssh is found; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  hasInfix "pkgs.coreutils" commandText
+  || throw (
+    "deploy-app.nix vendor wrap PATH must include pkgs.coreutils; unique remaining " + uniqueRemaining
+  );
+assert
+  !(hasInfix "pkgs.openssh" commandText)
+  || throw (
+    "do not put pkgs.openssh on vendor wrap PATH; live ssh is /run/current-system/sw/bin; unique remaining "
+    + uniqueRemaining
+    + "; also "
+    + uniqueSshConn
+    + "; also "
+    + uniqueCopy
+  );
+assert
+  hasInfix "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" commandText
+  || throw (
+    "deploy-app.nix must set SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 on vendor dry-activate so child nix can skip ssh copy onto NVMe; unique remaining "
+    + uniqueCopy
+  );
+assert
+  hasInfix "ssh://" commandText && hasInfix "ssh-ng://" commandText
+  || throw (
+    "deploy-app.nix child nix must recognize nix copy --to ssh:// and ssh-ng:// during dry-activate; unique remaining "
+    + uniqueCopy
+  );
+assert
+  hasInfix "writeShellScriptBin \"ssh\"" commandText
+  || throw (
+    "dry-activate local-exec ssh stub must be writeShellScriptBin ssh, not pkgs.openssh; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  !(hasInfix "nsenter" commandText)
+  || throw (
+    "dry-activate local-exec must not nsenter pid 1 mount namespace (live NVMe /nix/store); unique remaining "
+    + uniqueCopy
+  );
+assert
+  !(hasInfix "require-sigs" commandText)
+  || throw ("do not set require-sigs false; unique remaining " + uniqueRemaining);
+assert
+  !(hasInfix "path:/mnt/hdd/projects/server" commandText)
+  || throw ("forbidden vendor checkout flake ref; unique remaining " + uniqueRemaining);
+assert
+  !(hasInfix "openssh.override" commandText)
+  || throw ("do not overrideAttrs wrap OpenSSH; unique remaining " + uniqueRemaining);
+assert
+  !(hasInfix "overrideAttrs" commandText)
+  || throw ("do not overrideAttrs wrap OpenSSH; unique remaining " + uniqueRemaining);
 {
   ok = "vendor-deploy-rs-finds-ssh";
   inherit uniqueRemaining uniqueSshConn uniqueCopy;

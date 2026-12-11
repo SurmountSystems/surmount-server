@@ -48,9 +48,9 @@ impl std::fmt::Display for VendorStoreError {
             Self::NvmeDefaultStore => {
                 f.write_str("NVMe default store /nix/store is refused for this pass")
             }
-            Self::NotVendorStore => f.write_str(
-                "store is not /mnt/hdd/projects/server/vendor/nix-store",
-            ),
+            Self::NotVendorStore => {
+                f.write_str("store is not /mnt/hdd/projects/server/vendor/nix-store")
+            }
             Self::VendorPathFlakeCopiesOntoNvme => f.write_str(
                 "path flake of /mnt/hdd/projects/server copies vendor/nix-store onto NVMe",
             ),
@@ -181,14 +181,8 @@ mod tests {
 
     #[test]
     fn vendor_store_ok_refuses_empty_store() {
-        assert_eq!(
-            vendor_store_ok(""),
-            Err(VendorStoreError::EmptyStore)
-        );
-        assert_eq!(
-            vendor_store_ok("   "),
-            Err(VendorStoreError::EmptyStore)
-        );
+        assert_eq!(vendor_store_ok(""), Err(VendorStoreError::EmptyStore));
+        assert_eq!(vendor_store_ok("   "), Err(VendorStoreError::EmptyStore));
     }
 
     #[test]

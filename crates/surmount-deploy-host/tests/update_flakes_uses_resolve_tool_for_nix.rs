@@ -10,9 +10,7 @@
 
 use std::path::Path;
 
-use surmount_deploy_host::{
-    vendor_store_nix_argv, flake_lock_update_input_command, resolve_tool,
-};
+use surmount_deploy_host::{flake_lock_update_input_command, resolve_tool, vendor_store_nix_argv};
 
 const VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 

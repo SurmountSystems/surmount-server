@@ -27,10 +27,7 @@ pub fn build_line_in_store(flake_q: &str, store_uri: Option<&str>) -> String {
     let installable = toplevel_installable(flake_q);
     let store_flag = match store_uri {
         Some(uri) if !uri.is_empty() => {
-            format!(
-                "{} ",
-                crate::nix_store_flags::vendor_store_nix_options(uri)
-            )
+            format!("{} ", crate::nix_store_flags::vendor_store_nix_options(uri))
         }
         _ => String::new(),
     };
@@ -81,8 +78,7 @@ mod tests {
         assert!(build.starts_with("nice -n 19 nix build "));
         let vendor_store = "local:///mnt/hdd/projects/server/vendor/nix-store";
         let with_store = build_line_in_store("path:/tmp/repo#mail-vps", Some(vendor_store));
-        let vendor_opts =
-            crate::nix_store_flags::vendor_store_nix_options(vendor_store);
+        let vendor_opts = crate::nix_store_flags::vendor_store_nix_options(vendor_store);
         assert!(with_store.contains(&vendor_opts), "{with_store}");
         let opts_at = with_store
             .find(&vendor_opts)

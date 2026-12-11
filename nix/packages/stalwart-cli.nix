@@ -69,11 +69,13 @@ stdenv.mkDerivation {
   postFixup = ''
     patchelf \
       --set-interpreter "${stdenv.cc.bintools.dynamicLinker}" \
-      --set-rpath "${lib.makeLibraryPath [
-        openssl
-        zlib
-        stdenv.cc.cc.lib
-      ]}" \
+      --set-rpath "${
+        lib.makeLibraryPath [
+          openssl
+          zlib
+          stdenv.cc.cc.lib
+        ]
+      }" \
       "$out/bin/stalwart-cli"
   '';
 

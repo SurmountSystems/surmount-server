@@ -10,9 +10,11 @@
 # Checked 2026-12-10: latest 1.x release is v1.1.0 (published
 # 2026-11-16T07:53:27Z). https://github.com/stalwartlabs/vandelay/releases/tag/v1.1.0
 # Asset names and tarball directory names are unchanged.
-# v2.0.1 is the newest release, but 2.0 refuses archives written by
-# 1.x ("import into a new archive"), so the 2.x move is held for an
-# operator decision.
+# v2.0.2 is the newest release (2026-12-10), but 2.0 refuses archives
+# written by 1.x ("import into a new archive"). Operator 2026-12-10: the
+# 2.x move is planned as a separate migration after the current deploy.
+# Not done now: it needs new archives from the Maildir trees and a dry run
+# of the export.
 
 {
   lib,
@@ -73,11 +75,13 @@ stdenv.mkDerivation {
   postFixup = ''
     patchelf \
       --set-interpreter "${stdenv.cc.bintools.dynamicLinker}" \
-      --set-rpath "${lib.makeLibraryPath [
-        openssl
-        zlib
-        stdenv.cc.cc.lib
-      ]}" \
+      --set-rpath "${
+        lib.makeLibraryPath [
+          openssl
+          zlib
+          stdenv.cc.cc.lib
+        ]
+      }" \
       "$out/bin/vandelay"
   '';
 

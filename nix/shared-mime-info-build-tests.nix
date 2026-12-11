@@ -5,5 +5,4 @@
 # Muon does not satisfy a native lookup from that host override.
 # nixpkgs mesonFlags set update-mimedb and build-spec.
 # They do not set build-tests. This flag is the meson_options.txt option.
-old:
-(old.mesonFlags or [ ]) ++ [ "-Dbuild-tests=false" ]
+old: (old.mesonFlags or [ ]) ++ [ "-Dbuild-tests=false" ]

@@ -55,8 +55,7 @@ let
 
   hasInfix = needle: text: builtins.any (lineHas needle) (splitLines text);
 
-  countInfix =
-    needle: text: builtins.length (builtins.filter (lineHas needle) (splitLines text));
+  countInfix = needle: text: builtins.length (builtins.filter (lineHas needle) (splitLines text));
 
   hasLine = needle: builtins.any (line: line == needle) (splitLines justText);
 
@@ -68,13 +67,11 @@ let
     else if hasInfix "surmount-deploy-host" appText then
       "nix/deploy-app.nix must not exec surmount-deploy-host"
     else if
-      countInfix "autoRollback = true" nodeText != 2
-      || countInfix "autoRollback = false" nodeText != 0
+      countInfix "autoRollback = true" nodeText != 2 || countInfix "autoRollback = false" nodeText != 0
     then
       "nodes.mail-vps and profiles.system autoRollback must both be true"
     else if
-      countInfix "magicRollback = true" nodeText != 2
-      || countInfix "magicRollback = false" nodeText != 0
+      countInfix "magicRollback = true" nodeText != 2 || countInfix "magicRollback = false" nodeText != 0
     then
       "nodes.mail-vps and profiles.system magicRollback must both be true"
     else if !hasInfix "nodes.mail-vps" nodeText then
@@ -89,13 +86,18 @@ let
       "deploy app does not reference deploy-rs"
     else if !hasInfix "/bin/deploy" appText then
       "deploy app does not exec the deploy-rs deploy binary"
-    else if !hasInfix ''nodeArg = "path:'' appText
+    else if
+      !hasInfix ''nodeArg = "path:'' appText
       || !hasInfix ''#mail-vps";'' appText
-      || !hasInfix ''stagingDir = "/root/surmount-path-flake"'' appText then
+      || !hasInfix ''stagingDir = "/root/surmount-path-flake"'' appText
+    then
       "deploy app must select node mail-vps from the path: flake staging directory /root/surmount-path-flake (git+file: drops host-local)"
-    else if hasInfix ''nodeArg = ".#mail-vps"'' appText || hasInfix ''nodeArg = "git+file:'' appText
+    else if
+      hasInfix ''nodeArg = ".#mail-vps"'' appText
+      || hasInfix ''nodeArg = "git+file:'' appText
       || hasInfix ''nodeArg = "path:/mnt/hdd/projects/server'' appText
-      || hasInfix "'path:/mnt/hdd/projects/server" appText then
+      || hasInfix "'path:/mnt/hdd/projects/server" appText
+    then
       "deploy app must not evaluate a git+file: or path: flake of the vendor checkout"
     else if !hasInfix "exec " appText then
       "deploy app does not exec deploy-rs"
@@ -125,12 +127,14 @@ let
       "just deploy recipe is missing"
     else if !hasLine "deploy-dry-run *args:" then
       "just deploy-dry-run recipe is missing"
-    else if !hasInfix "IdentityFile" justText
+    else if
+      !hasInfix "IdentityFile" justText
       || !hasInfix "run .#deploy-rs-switch" justText
       || !hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" justText
       || hasInfix ".grok-scratch" justText
       || hasInfix "vendor-deploy-dry-run-systemd.sh" justText
-      || hasInfix "script/vendor-deploy.sh" justText then
+      || hasInfix "script/vendor-deploy.sh" justText
+    then
       "just deploy recipes must be thin SSH to vendor --store run .#deploy-rs-switch"
     else if builtins.pathExists ../script/vendor-deploy.sh then
       "naive script/vendor-deploy.sh must not be the product helper"

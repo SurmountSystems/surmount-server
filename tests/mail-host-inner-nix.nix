@@ -31,7 +31,8 @@ let
   justfile = builtins.readFile ../justfile;
 
   rustStoreLines = builtins.filter (
-    line: builtins.match "pub const STORE_DIR: &str = \"/nix/store/[0-9a-z]+-nix-2\\.36\\.0\";" line != null
+    line:
+    builtins.match "pub const STORE_DIR: &str = \"/nix/store/[0-9a-z]+-nix-2\\.36\\.0\";" line != null
   ) (splitLines rustPin);
   rustStoreDir =
     let

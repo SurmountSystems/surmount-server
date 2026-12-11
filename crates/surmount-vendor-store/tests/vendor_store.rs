@@ -3,8 +3,8 @@
 //! `cargo test -p surmount-vendor-store`
 
 use surmount_vendor_store::{
-    VendorStoreError, vendor_store_from_env, vendor_store_ok, maintenance_checklist,
-    path_flake_ref_ok,
+    VendorStoreError, maintenance_checklist, path_flake_ref_ok, vendor_store_from_env,
+    vendor_store_ok,
 };
 
 #[test]
@@ -57,14 +57,8 @@ fn maintenance_checklist_names_rustc_1_100_1_and_inner_nix_2_36_0() {
 
 #[test]
 fn vendor_store_ok_refuses_empty_store() {
-    assert_eq!(
-        vendor_store_ok(""),
-        Err(VendorStoreError::EmptyStore)
-    );
-    assert_eq!(
-        vendor_store_ok("   "),
-        Err(VendorStoreError::EmptyStore)
-    );
+    assert_eq!(vendor_store_ok(""), Err(VendorStoreError::EmptyStore));
+    assert_eq!(vendor_store_ok("   "), Err(VendorStoreError::EmptyStore));
 }
 
 #[test]

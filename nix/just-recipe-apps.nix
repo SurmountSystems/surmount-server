@@ -74,7 +74,8 @@ let
   # Evaluating deploy-dry-run.program forces withFlake self .ok.
   # The passed app is the symlink. The check does not import this file
   # on that path, and it does not call getFlake.
-  appFor = name:
+  appFor =
+    name:
     let
       plain = {
         type = "app";

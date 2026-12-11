@@ -119,10 +119,7 @@ mod tests {
             }
         }
         assert_eq!(store_lines, 3, "{got}");
-        assert!(
-            got.contains(&format!("--store {VENDOR_STORE}")),
-            "{got}"
-        );
+        assert!(got.contains(&format!("--store {VENDOR_STORE}")), "{got}");
         assert!(got.contains("--option build-users-group ''"), "{got}");
         let unchanged = nix_store_on_config_show(script, None);
         assert_eq!(unchanged, script);

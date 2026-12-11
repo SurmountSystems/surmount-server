@@ -10,8 +10,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use crate::pinned_nix_version::pinned_nix_version_ok;
 use crate::paths::discover_repo_root;
+use crate::pinned_nix_version::pinned_nix_version_ok;
 
 const SURMOUNT_NIX: &str = "SURMOUNT_NIX";
 const PINNED_DIR_SUFFIX: &str = "nix-2.36.0";

@@ -1,4 +1,4 @@
-# cargo-deny: bans only in CI (advisories are cargo-audit + advisory-db).
+# cargo-deny: bans, licenses, sources and advisories. Hermetic advisory check is cargo-audit + advisory-db.
 # https://embarkstudios.github.io/cargo-deny/
 # Accessed: 2026-08-26.
 
@@ -7,6 +7,23 @@ all-features = false
 
 [advisories]
 yanked = "warn"
+# Operator decision 2026-12-10, review by 2027-03-10. The same ten IDs are
+# ignored in flake.nix checks.*.cargo-audit. Any other advisory still fails.
+# heapless 0.8.0 (9 IDs): pulled by nostr 0.45.10 through faster-hex 0.10.x.
+# Its code is compiled out with our features. No nostr release fixes it.
+# paste 1.0.15: unmaintained. leptos 0.8 and the 0.9 RC both depend on it.
+ignore = [
+  { id = "RUSTSEC-2026-0574", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2026-0575", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2026-0576", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2026-0577", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2026-0578", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2026-0579", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2026-0580", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2026-0581", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2026-0582", reason = "heapless 0.8.0 via nostr and faster-hex, compiled out with our features, no nostr release fixes it. Review by 2027-03-10." },
+  { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 unmaintained, required by leptos 0.8 and the 0.9 RC, compile-time only. Review by 2027-03-10." },
+]
 
 [bans]
 multiple-versions = "warn"
@@ -33,3 +50,8 @@ allow = [
   "OpenSSL",
 ]
 confidence-threshold = 0.8
+# Per-crate exceptions, operator 2026-12-10. Neither license is in the global allow list.
+exceptions = [
+  { name = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+  { name = "xxhash-rust", allow = ["BSL-1.0"] },
+]

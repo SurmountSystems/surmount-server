@@ -434,11 +434,12 @@ let
       # at python3.
       hostArch = prev.stdenv.hostPlatform.gcc.arch or null;
       upstreamPkgs = import prev.path {
-        localSystem =
-          { system = prev.stdenv.hostPlatform.system; }
-          // prev.lib.optionalAttrs (hostArch != null && hostArch != "") {
-            gcc.arch = hostArch;
-          };
+        localSystem = {
+          system = prev.stdenv.hostPlatform.system;
+        }
+        // prev.lib.optionalAttrs (hostArch != null && hostArch != "") {
+          gcc.arch = hostArch;
+        };
       };
       systemdDropJinja =
         pkg:
@@ -2075,22 +2076,22 @@ let
       # formal. The inner expression passes refuse, not the python
       # application and not emptyDirectory.
       glibExpr = import (prev.path + "/pkgs/by-name/gl/glib/package.nix");
-      glibNoDocutils = lib.setFunctionArgs (
-        args: glibExpr (args // { docutils = refuse "docutils"; })
-      ) (builtins.removeAttrs (builtins.functionArgs glibExpr) [ "docutils" ]);
+      glibNoDocutils = lib.setFunctionArgs (args: glibExpr (args // { docutils = refuse "docutils"; })) (
+        builtins.removeAttrs (builtins.functionArgs glibExpr) [ "docutils" ]
+      );
       # pkgs/by-name/li/libtiff/package.nix lists sphinx in
       # nativeBuildInputs. Same formal drop as glib's docutils.
       libtiffExpr = import (prev.path + "/pkgs/by-name/li/libtiff/package.nix");
-      libtiffNoSphinx = lib.setFunctionArgs (
-        args: libtiffExpr (args // { sphinx = refuse "sphinx"; })
-      ) (builtins.removeAttrs (builtins.functionArgs libtiffExpr) [ "sphinx" ]);
+      libtiffNoSphinx = lib.setFunctionArgs (args: libtiffExpr (args // { sphinx = refuse "sphinx"; })) (
+        builtins.removeAttrs (builtins.functionArgs libtiffExpr) [ "sphinx" ]
+      );
       # pkgs/by-name/sh/shadow/package.nix lists itstool in
       # nativeBuildInputs. The itstool package reads python3.
       # Same formal drop. Do not add itstool.
       shadowExpr = import (prev.path + "/pkgs/by-name/sh/shadow/package.nix");
-      shadowNoItstool = lib.setFunctionArgs (
-        args: shadowExpr (args // { itstool = refuse "itstool"; })
-      ) (builtins.removeAttrs (builtins.functionArgs shadowExpr) [ "itstool" ]);
+      shadowNoItstool = lib.setFunctionArgs (args: shadowExpr (args // { itstool = refuse "itstool"; })) (
+        builtins.removeAttrs (builtins.functionArgs shadowExpr) [ "itstool" ]
+      );
       # Previous-stage compiler. final.stdenv.cc.nativeTools recurses
       # in all-packages.nix. callScope must not read that stdenv.
       # No extra cc binding. stdenvFiltered is the whole value.
@@ -3118,8 +3119,7 @@ let
             # is true, the one legal place is env. Never both.
             extra = " -Wno-error=discarded-qualifiers";
             structured = old.__structuredAttrs or false;
-            prevFlag =
-              if structured then old.env.NIX_CFLAGS_COMPILE or "" else old.NIX_CFLAGS_COMPILE or "";
+            prevFlag = if structured then old.env.NIX_CFLAGS_COMPILE or "" else old.NIX_CFLAGS_COMPILE or "";
             flag =
               if lib.hasInfix "-Wno-error=discarded-qualifiers" prevFlag then prevFlag else prevFlag + extra;
             cflags =
@@ -3139,182 +3139,182 @@ let
           in
           cflags
           // {
-          # nixpkgs lists python3 in nativeBuildInputs. postPatch already
-          # deletes AM_PATH_PYTHON and the autogen.sh hook. Drop the
-          # element that throws. Do not add an interpreter package.
-          nativeBuildInputs = builtins.filter (
-            dep:
-            let
-              tried = builtins.tryEval dep;
-            in
-            if !tried.success then
-              false
-            else
+            # nixpkgs lists python3 in nativeBuildInputs. postPatch already
+            # deletes AM_PATH_PYTHON and the autogen.sh hook. Drop the
+            # element that throws. Do not add an interpreter package.
+            nativeBuildInputs = builtins.filter (
+              dep:
               let
-                name = tried.value.name or "";
-                pname = tried.value.pname or "";
+                tried = builtins.tryEval dep;
               in
-              !(
-                lib.hasInfix "python" name
-                || lib.hasInfix "Python" name
-                || lib.hasInfix "python" pname
-                || lib.hasInfix "Python" pname
-              )
-          ) (old.nativeBuildInputs or [ ]);
-          postPatch = (old.postPatch or "") + ''
-                        sed -i '/\.\/autogen\.sh/d' bootstrap.conf
-                        chmod u+w configure.ac
-                        sed -i '/AM_PATH_PYTHON/d' configure.ac
-                        sed -i '/^PLATFORMS_PCI=/c\
-            PLATFORMS_PCI=" i386_pc i386_efi i386_qemu i386_coreboot i386_multiboot i386_ieee1275 x86_64_efi mips_loongson "' configure.ac
-                        if grep -F -q 'AM_PATH_PYTHON' configure.ac; then
-                          echo "AM_PATH_PYTHON token still present in configure.ac" >&2
-                          exit 1
-                        fi
-                        if grep -F -q 'import gentpl' configure.ac; then
-                          echo "gentpl import still present in configure.ac" >&2
-                          exit 1
-                        fi
-                        rel214=${grubRelease214}
-                        test -f "$rel214/Makefile.util.am"
-                        test -f "$rel214/Makefile.utilgcry.def"
-                        test -f "$rel214/grub-core/Makefile.gcry.def"
-                        test -f "$rel214/grub-core/Makefile.core.am"
-                        test -f "$rel214/grub-core/unidata.c"
-                        cp -f "$rel214/Makefile.util.am" Makefile.util.am
-                        chmod u+w Makefile.util.am
-                        cp -f "$rel214/Makefile.utilgcry.def" Makefile.utilgcry.def
-                        chmod u+w Makefile.utilgcry.def
-                        cp -f "$rel214/grub-core/Makefile.gcry.def" grub-core/Makefile.gcry.def
-                        chmod u+w grub-core/Makefile.gcry.def
-                        cp -f "$rel214/grub-core/Makefile.core.am" grub-core/Makefile.core.am
-                        chmod u+w grub-core/Makefile.core.am
-                        cp -f "$rel214/grub-core/unidata.c" grub-core/unidata.c
-                        chmod u+w grub-core/unidata.c
-                        if ! grep -F -q 'grub-core/lib/hwfeatures-gcry.c' Makefile.util.am; then
-                          echo "copied Makefile.util.am does not list grub-core/lib/hwfeatures-gcry.c" >&2
-                          exit 1
-                        fi
-                        mkdir -p include/grub/gcrypt
-                        test -f "$rel214/include/grub/gcrypt/g10lib.h"
-                        test -f "$rel214/include/grub/gcrypt/gcrypt.h"
-                        test -f "$rel214/include/grub/gcrypt/gpg-error.h"
-                        cp -f \
-                          "$rel214/include/grub/gcrypt/g10lib.h" \
-                          "$rel214/include/grub/gcrypt/gcrypt.h" \
-                          "$rel214/include/grub/gcrypt/gpg-error.h" \
-                          include/grub/gcrypt/
-                        if grep -F -q 'gcrypt-module.h' include/grub/gcrypt/gcrypt.h; then
-                          echo "copied 2.14 gcrypt.h still includes gcrypt-module.h" >&2
-                          exit 1
-                        fi
-                        test -f "$rel214/grub-core/lib/libgcrypt-grub/cipher/arcfour.c"
-                        rm -rf grub-core/lib/libgcrypt-grub
-                        cp -a "$rel214/grub-core/lib/libgcrypt-grub" grub-core/lib/
-                        chmod -R u+w grub-core/lib/libgcrypt-grub
-                        if ! grep -F -q 'GCRY_CIPHER_ARCFOUR, {0, 0},' grub-core/lib/libgcrypt-grub/cipher/arcfour.c; then
-                          echo "copied arcfour.c does not start the spec with GCRY_CIPHER_ARCFOUR" >&2
-                          exit 1
-                        fi
-                        if ! grep -F -q 'GCRY_CIPHER_BLOWFISH, {0, 0},' grub-core/lib/libgcrypt-grub/cipher/blowfish.c; then
-                          echo "copied blowfish.c does not start the spec with GCRY_CIPHER_BLOWFISH" >&2
-                          exit 1
-                        fi
-                        if ! grep -F -q 'GCRY_MD_MD5, {0, 1},' grub-core/lib/libgcrypt-grub/cipher/md5.c; then
-                          echo "copied md5.c does not start the spec with GCRY_MD_MD5" >&2
-                          exit 1
-                        fi
-                        test -f "$rel214/grub-core/lib/libtasn1-grub/lib/coding.c"
-                        rm -rf grub-core/lib/libtasn1-grub
-                        cp -a "$rel214/grub-core/lib/libtasn1-grub" grub-core/lib/
-                        chmod -R u+w grub-core/lib/libtasn1-grub
-                        if ! test -f grub-core/lib/libtasn1-grub/lib/coding.c; then
-                          echo "copied libtasn1-grub is missing lib/coding.c" >&2
-                          exit 1
-                        fi
-                        test -f "$rel214/grub-core/tests/asn1/tests/CVE-2018-1000654.c"
-                        mkdir -p grub-core/tests/asn1
-                        rm -rf grub-core/tests/asn1/tests
-                        cp -a "$rel214/grub-core/tests/asn1/tests" grub-core/tests/asn1/
-                        chmod -R u+w grub-core/tests/asn1/tests
-                        if ! test -f grub-core/tests/asn1/tests/CVE-2018-1000654.c; then
-                          echo "copied asn1 tests directory is missing CVE-2018-1000654.c" >&2
-                          exit 1
-                        fi
-                        echo timestamp > stamp-h.in
-                        if ! grep -F -q 'grub-core/disk/key_protector.c' Makefile.util.am; then
-                          sed -i 's|grub-core/disk/luks.c|grub-core/disk/key_protector.c grub-core/disk/luks.c|' Makefile.util.am
-                        fi
-                        if ! grep -F -q 'key_protector.module' grub-core/Makefile.core.am; then
-                          awk '
-                            $0 ~ /^platform_PROGRAMS \+= scsi\.module$/ { grab=1 }
-                            grab { print }
-                            grab && /grep .MARKER/ { exit }
-                          ' grub-core/Makefile.core.am \
-                            | sed \
-                              -e 's/scsi\.module/key_protector.module/g' \
-                              -e 's/scsi_module/key_protector_module/g' \
-                              -e 's/scsi\.marker/key_protector.marker/g' \
-                              -e 's/scsi\.mod/key_protector.mod/g' \
-                              -e 's|disk\/scsi\.c|disk/key_protector.c|g' \
-                            >> grub-core/Makefile.core.am
-                        fi
-                        find . -iname '*.[ch]' \
-                          ! -ipath './grub-core/lib/libgcrypt-grub/*' \
-                          ! -ipath './grub-core/lib/libtasn1-grub/*' \
-                          ! -ipath './build-aux/*' \
-                          ! -ipath './grub-core/lib/libgcrypt/src/misc.c' \
-                          ! -ipath './grub-core/lib/libgcrypt/src/global.c' \
-                          ! -ipath './grub-core/lib/libgcrypt/src/secmem.c' \
-                          ! -ipath './util/grub-gen-widthspec.c' \
-                          ! -ipath './util/grub-gen-asciih.c' \
-                          ! -ipath './gnulib/*' \
-                          ! -ipath './grub-core/lib/gnulib/*' \
-                          | sort > po/POTFILES.in
-                        find util -iname '*.in' ! -name Makefile.in | sort > po/POTFILES-shell.in
-                        test -f Makefile.util.am
-                        test -f grub-core/Makefile.core.am
-                        # Makefile.utilgcry.def is copied after Makefile.util.am,
-                        # so the generated file is older than that dependency.
-                        # conf/Makefile.common lists ordinary prerequisites, not
-                        # .PHONY or FORCE. Touch both outputs. preConfigure's
-                        # patchShebangs rewrites gentpl.py after this phase.
-                        # postConfigure touches the same two files again.
-                        touch Makefile.util.am grub-core/Makefile.core.am
-          '';
-          # bootstrap generates configure after postPatch. Fail here if
-          # that script still searches for an interpreter or imports gentpl.
-          preConfigure = (old.preConfigure or "") + ''
-            if grep -F -q 'for a Python interpreter with version >= 2.6' configure; then
-              echo "generated configure still requires a Python interpreter" >&2
-              exit 1
-            fi
-            if grep -F -q 'import gentpl' configure; then
-              echo "generated configure still imports gentpl" >&2
-              exit 1
-            fi
-          '';
-          # patchShebangs rewrites the gentpl.py shebang during preConfigure,
-          # after the 2.14 copy. Touch the copied outputs after configure so
-          # make skips both gentpl recipes. Do not run gentpl.py.
-          postConfigure = (old.postConfigure or "") + ''
-            test -f Makefile.util.am
-            test -f grub-core/Makefile.core.am
-            test -f gentpl.py
-            test -f Makefile.util.def
-            test -f Makefile.utilgcry.def
-            test -f grub-core/Makefile.core.def
-            test -f grub-core/Makefile.gcry.def
-            touch Makefile.util.am grub-core/Makefile.core.am
-            if [ Makefile.util.am -ot gentpl.py ] || [ Makefile.util.am -ot Makefile.util.def ] || [ Makefile.util.am -ot Makefile.utilgcry.def ]; then
-              echo "Makefile.util.am is still older than a gentpl dependency" >&2
-              exit 1
-            fi
-            if [ grub-core/Makefile.core.am -ot gentpl.py ] || [ grub-core/Makefile.core.am -ot grub-core/Makefile.core.def ] || [ grub-core/Makefile.core.am -ot grub-core/Makefile.gcry.def ]; then
-              echo "grub-core/Makefile.core.am is still older than a gentpl dependency" >&2
-              exit 1
-            fi
-          '';
+              if !tried.success then
+                false
+              else
+                let
+                  name = tried.value.name or "";
+                  pname = tried.value.pname or "";
+                in
+                !(
+                  lib.hasInfix "python" name
+                  || lib.hasInfix "Python" name
+                  || lib.hasInfix "python" pname
+                  || lib.hasInfix "Python" pname
+                )
+            ) (old.nativeBuildInputs or [ ]);
+            postPatch = (old.postPatch or "") + ''
+                          sed -i '/\.\/autogen\.sh/d' bootstrap.conf
+                          chmod u+w configure.ac
+                          sed -i '/AM_PATH_PYTHON/d' configure.ac
+                          sed -i '/^PLATFORMS_PCI=/c\
+              PLATFORMS_PCI=" i386_pc i386_efi i386_qemu i386_coreboot i386_multiboot i386_ieee1275 x86_64_efi mips_loongson "' configure.ac
+                          if grep -F -q 'AM_PATH_PYTHON' configure.ac; then
+                            echo "AM_PATH_PYTHON token still present in configure.ac" >&2
+                            exit 1
+                          fi
+                          if grep -F -q 'import gentpl' configure.ac; then
+                            echo "gentpl import still present in configure.ac" >&2
+                            exit 1
+                          fi
+                          rel214=${grubRelease214}
+                          test -f "$rel214/Makefile.util.am"
+                          test -f "$rel214/Makefile.utilgcry.def"
+                          test -f "$rel214/grub-core/Makefile.gcry.def"
+                          test -f "$rel214/grub-core/Makefile.core.am"
+                          test -f "$rel214/grub-core/unidata.c"
+                          cp -f "$rel214/Makefile.util.am" Makefile.util.am
+                          chmod u+w Makefile.util.am
+                          cp -f "$rel214/Makefile.utilgcry.def" Makefile.utilgcry.def
+                          chmod u+w Makefile.utilgcry.def
+                          cp -f "$rel214/grub-core/Makefile.gcry.def" grub-core/Makefile.gcry.def
+                          chmod u+w grub-core/Makefile.gcry.def
+                          cp -f "$rel214/grub-core/Makefile.core.am" grub-core/Makefile.core.am
+                          chmod u+w grub-core/Makefile.core.am
+                          cp -f "$rel214/grub-core/unidata.c" grub-core/unidata.c
+                          chmod u+w grub-core/unidata.c
+                          if ! grep -F -q 'grub-core/lib/hwfeatures-gcry.c' Makefile.util.am; then
+                            echo "copied Makefile.util.am does not list grub-core/lib/hwfeatures-gcry.c" >&2
+                            exit 1
+                          fi
+                          mkdir -p include/grub/gcrypt
+                          test -f "$rel214/include/grub/gcrypt/g10lib.h"
+                          test -f "$rel214/include/grub/gcrypt/gcrypt.h"
+                          test -f "$rel214/include/grub/gcrypt/gpg-error.h"
+                          cp -f \
+                            "$rel214/include/grub/gcrypt/g10lib.h" \
+                            "$rel214/include/grub/gcrypt/gcrypt.h" \
+                            "$rel214/include/grub/gcrypt/gpg-error.h" \
+                            include/grub/gcrypt/
+                          if grep -F -q 'gcrypt-module.h' include/grub/gcrypt/gcrypt.h; then
+                            echo "copied 2.14 gcrypt.h still includes gcrypt-module.h" >&2
+                            exit 1
+                          fi
+                          test -f "$rel214/grub-core/lib/libgcrypt-grub/cipher/arcfour.c"
+                          rm -rf grub-core/lib/libgcrypt-grub
+                          cp -a "$rel214/grub-core/lib/libgcrypt-grub" grub-core/lib/
+                          chmod -R u+w grub-core/lib/libgcrypt-grub
+                          if ! grep -F -q 'GCRY_CIPHER_ARCFOUR, {0, 0},' grub-core/lib/libgcrypt-grub/cipher/arcfour.c; then
+                            echo "copied arcfour.c does not start the spec with GCRY_CIPHER_ARCFOUR" >&2
+                            exit 1
+                          fi
+                          if ! grep -F -q 'GCRY_CIPHER_BLOWFISH, {0, 0},' grub-core/lib/libgcrypt-grub/cipher/blowfish.c; then
+                            echo "copied blowfish.c does not start the spec with GCRY_CIPHER_BLOWFISH" >&2
+                            exit 1
+                          fi
+                          if ! grep -F -q 'GCRY_MD_MD5, {0, 1},' grub-core/lib/libgcrypt-grub/cipher/md5.c; then
+                            echo "copied md5.c does not start the spec with GCRY_MD_MD5" >&2
+                            exit 1
+                          fi
+                          test -f "$rel214/grub-core/lib/libtasn1-grub/lib/coding.c"
+                          rm -rf grub-core/lib/libtasn1-grub
+                          cp -a "$rel214/grub-core/lib/libtasn1-grub" grub-core/lib/
+                          chmod -R u+w grub-core/lib/libtasn1-grub
+                          if ! test -f grub-core/lib/libtasn1-grub/lib/coding.c; then
+                            echo "copied libtasn1-grub is missing lib/coding.c" >&2
+                            exit 1
+                          fi
+                          test -f "$rel214/grub-core/tests/asn1/tests/CVE-2018-1000654.c"
+                          mkdir -p grub-core/tests/asn1
+                          rm -rf grub-core/tests/asn1/tests
+                          cp -a "$rel214/grub-core/tests/asn1/tests" grub-core/tests/asn1/
+                          chmod -R u+w grub-core/tests/asn1/tests
+                          if ! test -f grub-core/tests/asn1/tests/CVE-2018-1000654.c; then
+                            echo "copied asn1 tests directory is missing CVE-2018-1000654.c" >&2
+                            exit 1
+                          fi
+                          echo timestamp > stamp-h.in
+                          if ! grep -F -q 'grub-core/disk/key_protector.c' Makefile.util.am; then
+                            sed -i 's|grub-core/disk/luks.c|grub-core/disk/key_protector.c grub-core/disk/luks.c|' Makefile.util.am
+                          fi
+                          if ! grep -F -q 'key_protector.module' grub-core/Makefile.core.am; then
+                            awk '
+                              $0 ~ /^platform_PROGRAMS \+= scsi\.module$/ { grab=1 }
+                              grab { print }
+                              grab && /grep .MARKER/ { exit }
+                            ' grub-core/Makefile.core.am \
+                              | sed \
+                                -e 's/scsi\.module/key_protector.module/g' \
+                                -e 's/scsi_module/key_protector_module/g' \
+                                -e 's/scsi\.marker/key_protector.marker/g' \
+                                -e 's/scsi\.mod/key_protector.mod/g' \
+                                -e 's|disk\/scsi\.c|disk/key_protector.c|g' \
+                              >> grub-core/Makefile.core.am
+                          fi
+                          find . -iname '*.[ch]' \
+                            ! -ipath './grub-core/lib/libgcrypt-grub/*' \
+                            ! -ipath './grub-core/lib/libtasn1-grub/*' \
+                            ! -ipath './build-aux/*' \
+                            ! -ipath './grub-core/lib/libgcrypt/src/misc.c' \
+                            ! -ipath './grub-core/lib/libgcrypt/src/global.c' \
+                            ! -ipath './grub-core/lib/libgcrypt/src/secmem.c' \
+                            ! -ipath './util/grub-gen-widthspec.c' \
+                            ! -ipath './util/grub-gen-asciih.c' \
+                            ! -ipath './gnulib/*' \
+                            ! -ipath './grub-core/lib/gnulib/*' \
+                            | sort > po/POTFILES.in
+                          find util -iname '*.in' ! -name Makefile.in | sort > po/POTFILES-shell.in
+                          test -f Makefile.util.am
+                          test -f grub-core/Makefile.core.am
+                          # Makefile.utilgcry.def is copied after Makefile.util.am,
+                          # so the generated file is older than that dependency.
+                          # conf/Makefile.common lists ordinary prerequisites, not
+                          # .PHONY or FORCE. Touch both outputs. preConfigure's
+                          # patchShebangs rewrites gentpl.py after this phase.
+                          # postConfigure touches the same two files again.
+                          touch Makefile.util.am grub-core/Makefile.core.am
+            '';
+            # bootstrap generates configure after postPatch. Fail here if
+            # that script still searches for an interpreter or imports gentpl.
+            preConfigure = (old.preConfigure or "") + ''
+              if grep -F -q 'for a Python interpreter with version >= 2.6' configure; then
+                echo "generated configure still requires a Python interpreter" >&2
+                exit 1
+              fi
+              if grep -F -q 'import gentpl' configure; then
+                echo "generated configure still imports gentpl" >&2
+                exit 1
+              fi
+            '';
+            # patchShebangs rewrites the gentpl.py shebang during preConfigure,
+            # after the 2.14 copy. Touch the copied outputs after configure so
+            # make skips both gentpl recipes. Do not run gentpl.py.
+            postConfigure = (old.postConfigure or "") + ''
+              test -f Makefile.util.am
+              test -f grub-core/Makefile.core.am
+              test -f gentpl.py
+              test -f Makefile.util.def
+              test -f Makefile.utilgcry.def
+              test -f grub-core/Makefile.core.def
+              test -f grub-core/Makefile.gcry.def
+              touch Makefile.util.am grub-core/Makefile.core.am
+              if [ Makefile.util.am -ot gentpl.py ] || [ Makefile.util.am -ot Makefile.util.def ] || [ Makefile.util.am -ot Makefile.utilgcry.def ]; then
+                echo "Makefile.util.am is still older than a gentpl dependency" >&2
+                exit 1
+              fi
+              if [ grub-core/Makefile.core.am -ot gentpl.py ] || [ grub-core/Makefile.core.am -ot grub-core/Makefile.core.def ] || [ grub-core/Makefile.core.am -ot grub-core/Makefile.gcry.def ]; then
+                echo "grub-core/Makefile.core.am is still older than a gentpl dependency" >&2
+                exit 1
+              fi
+            '';
           }
           // (import ./grub-mount-overlay.nix old)
         );
@@ -3749,9 +3749,9 @@ let
       fontforge = prev.fontforge.overrideAttrs (old: {
         patches = builtins.filter (p: (builtins.tryEval p.outPath).success) (old.patches or [ ]);
         buildInputs = builtins.filter (dep: (builtins.tryEval dep).success) (old.buildInputs or [ ]);
-        cmakeFlags =
-          builtins.filter (flag: (builtins.tryEval flag).success) (old.cmakeFlags or [ ])
-          ++ [ "-DENABLE_PYTHON_SCRIPTING=OFF" ];
+        cmakeFlags = builtins.filter (flag: (builtins.tryEval flag).success) (old.cmakeFlags or [ ]) ++ [
+          "-DENABLE_PYTHON_SCRIPTING=OFF"
+        ];
       });
 
       # Install checks are the swtpm edge. swtpm pulls json-glib,
@@ -4133,13 +4133,9 @@ let
               # Do not append the flag when it is already in that value.
               extra = " -Wno-error=discarded-qualifiers";
               structured = old.__structuredAttrs or false;
-              prevFlag =
-                if structured then old.env.NIX_CFLAGS_COMPILE or "" else old.NIX_CFLAGS_COMPILE or "";
+              prevFlag = if structured then old.env.NIX_CFLAGS_COMPILE or "" else old.NIX_CFLAGS_COMPILE or "";
               flag =
-                if lib.hasInfix "-Wno-error=discarded-qualifiers" prevFlag then
-                  prevFlag
-                else
-                  prevFlag + extra;
+                if lib.hasInfix "-Wno-error=discarded-qualifiers" prevFlag then prevFlag else prevFlag + extra;
               cflags =
                 if structured then
                   {
@@ -4157,63 +4153,63 @@ let
             in
             cflags
             // {
-            nativeBuildInputs = builtins.filter (
-              dep:
-              let
-                name = dep.name or "";
-                pname = dep.pname or "";
-              in
-              !(lib.hasInfix "python" name || lib.hasInfix "Python" name)
-              && !(lib.hasInfix "python" pname || lib.hasInfix "Python" pname)
-            ) (old.nativeBuildInputs or [ ]);
-            postPatch = (old.postPatch or "") + ''
-              # Same published-header copy as the top-level bpftools
-              # hook. Do not execute bpf_doc.py. Do not author a header.
-              published=$(find ${prev.libbpf} . -name bpf_helper_defs.h -type f -print -quit || true)
-              if [ -n "$published" ]; then
-                case $published in
-                  /*) ;;
-                  *) published=$PWD/$published ;;
-                esac
-              fi
-              if [ -z "$published" ]; then
-                echo "bpf_helper_defs.h has no published copy; not authoring one" >&2
-                exit 1
-              fi
-              rewritten=0
-              find . \( -name Makefile -o -name '*.mk' \) -type f > bpf-mk.list
-              while IFS= read -r mk; do
-                if grep -q bpf_doc.py "$mk"; then
-                  awk -v hdr="$published" '
-                    BEGIN { skip = 0 }
-                    {
-                      if (skip) {
-                        if ($0 ~ /\\[[:space:]]*$/) next
-                        if ($0 ~ /^[\t ]/) { skip = 0; next }
-                        skip = 0
-                      }
-                      if (index($0, "bpf_doc.py")) {
-                        print "\ttest -s \"" hdr "\" && cat \"" hdr "\" > $@"
-                        if ($0 ~ /\\[[:space:]]*$/) skip = 1
-                        next
-                      }
-                      print
-                    }
-                  ' "$mk" > "$mk.nobpfdoc"
-                  mv "$mk.nobpfdoc" "$mk"
-                  rewritten=1
+              nativeBuildInputs = builtins.filter (
+                dep:
+                let
+                  name = dep.name or "";
+                  pname = dep.pname or "";
+                in
+                !(lib.hasInfix "python" name || lib.hasInfix "Python" name)
+                && !(lib.hasInfix "python" pname || lib.hasInfix "Python" pname)
+              ) (old.nativeBuildInputs or [ ]);
+              postPatch = (old.postPatch or "") + ''
+                # Same published-header copy as the top-level bpftools
+                # hook. Do not execute bpf_doc.py. Do not author a header.
+                published=$(find ${prev.libbpf} . -name bpf_helper_defs.h -type f -print -quit || true)
+                if [ -n "$published" ]; then
+                  case $published in
+                    /*) ;;
+                    *) published=$PWD/$published ;;
+                  esac
                 fi
-              done < bpf-mk.list
-              rm -f bpf-mk.list
-              if [ "$rewritten" -eq 0 ]; then
-                echo "bpf_helper_defs.h recipe was not retargeted" >&2
-                exit 1
-              fi
-              if grep -R -n bpf_doc.py --include=Makefile --include='*.mk' . ; then
-                echo "bpf_doc.py recipe still runs" >&2
-                exit 1
-              fi
-            '';
+                if [ -z "$published" ]; then
+                  echo "bpf_helper_defs.h has no published copy; not authoring one" >&2
+                  exit 1
+                fi
+                rewritten=0
+                find . \( -name Makefile -o -name '*.mk' \) -type f > bpf-mk.list
+                while IFS= read -r mk; do
+                  if grep -q bpf_doc.py "$mk"; then
+                    awk -v hdr="$published" '
+                      BEGIN { skip = 0 }
+                      {
+                        if (skip) {
+                          if ($0 ~ /\\[[:space:]]*$/) next
+                          if ($0 ~ /^[\t ]/) { skip = 0; next }
+                          skip = 0
+                        }
+                        if (index($0, "bpf_doc.py")) {
+                          print "\ttest -s \"" hdr "\" && cat \"" hdr "\" > $@"
+                          if ($0 ~ /\\[[:space:]]*$/) skip = 1
+                          next
+                        }
+                        print
+                      }
+                    ' "$mk" > "$mk.nobpfdoc"
+                    mv "$mk.nobpfdoc" "$mk"
+                    rewritten=1
+                  fi
+                done < bpf-mk.list
+                rm -f bpf-mk.list
+                if [ "$rewritten" -eq 0 ]; then
+                  echo "bpf_helper_defs.h recipe was not retargeted" >&2
+                  exit 1
+                fi
+                if grep -R -n bpf_doc.py --include=Makefile --include='*.mk' . ; then
+                  echo "bpf_doc.py recipe still runs" >&2
+                  exit 1
+                fi
+              '';
             }
           );
           # linux-6.18.60 runs scripts/bpf_doc.py from the kernel tree.
@@ -4352,53 +4348,53 @@ let
       # compiling when make stops on the all target. Use the system
       # libraries so those bundled trees are not built.
       doxygen = prev.doxygen.overrideAttrs (old: {
-          buildInputs = (old.buildInputs or [ ]) ++ [
-            prev.spdlog
-            prev.fmt
-            prev.sqlite
-          ];
-          cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-            "-Duse_sys_spdlog=ON"
-            "-Duse_sys_fmt=ON"
-            "-Duse_sys_sqlite3=ON"
-          ];
-          postPatch = (old.postPatch or "") + ''
-            chmod -R u+w .
-            find . -name CMakeLists.txt | while IFS= read -r cm; do
-              awk '
-                BEGIN { depth = 0; in_find = 0 }
-                {
-                  if (in_find) {
-                    print "# " $0
-                    nopen = gsub(/\(/, "(")
-                    nclose = gsub(/\)/, ")")
-                    depth += nopen - nclose
-                    if (depth <= 0) {
-                      in_find = 0
-                    }
-                    next
+        buildInputs = (old.buildInputs or [ ]) ++ [
+          prev.spdlog
+          prev.fmt
+          prev.sqlite
+        ];
+        cmakeFlags = (old.cmakeFlags or [ ]) ++ [
+          "-Duse_sys_spdlog=ON"
+          "-Duse_sys_fmt=ON"
+          "-Duse_sys_sqlite3=ON"
+        ];
+        postPatch = (old.postPatch or "") + ''
+          chmod -R u+w .
+          find . -name CMakeLists.txt | while IFS= read -r cm; do
+            awk '
+              BEGIN { depth = 0; in_find = 0 }
+              {
+                if (in_find) {
+                  print "# " $0
+                  nopen = gsub(/\(/, "(")
+                  nclose = gsub(/\)/, ")")
+                  depth += nopen - nclose
+                  if (depth <= 0) {
+                    in_find = 0
                   }
-                  if ($0 ~ /find_package[[:space:]]*\([[:space:]]*Python/) {
-                    print "# " $0
-                    nopen = gsub(/\(/, "(")
-                    nclose = gsub(/\)/, ")")
-                    depth = nopen - nclose
-                    if (depth > 0) {
-                      in_find = 1
-                    }
-                    next
-                  }
-                  print
+                  next
                 }
-              ' "$cm" > "$cm.nopydoc" && mv "$cm.nopydoc" "$cm" || exit 1
-            done
-            # vhdlparser's generator is optional. The release tree already
-            # has the parser sources. Drop that target so make does not
-            # stop on vhdlparser/CMakeFiles/vhdlparser.dir/all.
-            sed -i '/add_subdirectory[[:space:]]*([[:space:]]*vhdlparser[[:space:]]*)/d' CMakeLists.txt
-            sed -i '/^[[:space:]]*vhdlparser[[:space:]]*$/d' src/CMakeLists.txt
-          '';
-        });
+                if ($0 ~ /find_package[[:space:]]*\([[:space:]]*Python/) {
+                  print "# " $0
+                  nopen = gsub(/\(/, "(")
+                  nclose = gsub(/\)/, ")")
+                  depth = nopen - nclose
+                  if (depth > 0) {
+                    in_find = 1
+                  }
+                  next
+                }
+                print
+              }
+            ' "$cm" > "$cm.nopydoc" && mv "$cm.nopydoc" "$cm" || exit 1
+          done
+          # vhdlparser's generator is optional. The release tree already
+          # has the parser sources. Drop that target so make does not
+          # stop on vhdlparser/CMakeFiles/vhdlparser.dir/all.
+          sed -i '/add_subdirectory[[:space:]]*([[:space:]]*vhdlparser[[:space:]]*)/d' CMakeLists.txt
+          sed -i '/^[[:space:]]*vhdlparser[[:space:]]*$/d' src/CMakeLists.txt
+        '';
+      });
 
       # A // on the llvmPackages alias does not change
       # llvmPackages_21, so compiler-rt-libc and tblgen kept the same
@@ -4563,8 +4559,7 @@ let
             nativeBuildInputs = map (
               dep:
               if
-                builtins.isAttrs dep
-                && ((dep.pname or "") == "ninja" || lib.hasPrefix "ninja-" (dep.name or ""))
+                builtins.isAttrs dep && ((dep.pname or "") == "ninja" || lib.hasPrefix "ninja-" (dep.name or ""))
               then
                 final.ninja
               else

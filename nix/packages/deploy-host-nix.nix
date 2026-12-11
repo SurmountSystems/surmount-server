@@ -19,10 +19,7 @@ let
     || builtins.match ".*[Dd]eterminate.*" (channelNix.pname or "") != null
     || builtins.match ".*[Dd]eterminate.*" ((channelNix.meta or { }).description or "") != null;
   pinnedNixFromChannel =
-    if channelNix.version == "2.36.0" && !channelIsDeterminate then
-      channelNix
-    else
-      null;
+    if channelNix.version == "2.36.0" && !channelIsDeterminate then channelNix else null;
   pinnedNixTarball = pkgs.fetchurl {
     url = "https://releases.nixos.org/nix/nix-2.36.0/nix-2.36.0-x86_64-linux.tar.xz";
     hash = "sha256-xNGu0Ij2Kqcpgjz/oyaeiA3mzmEC/suJCfKCHu2y8us=";

@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use surmount_deploy_host::{
-    vendor_store_nix_argv, flake_system_command, pinned_nix_executable, resolve_tool,
+    flake_system_command, pinned_nix_executable, resolve_tool, vendor_store_nix_argv,
 };
 
 const VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
@@ -135,8 +135,8 @@ fn flake_system_eval_enables_nix_command() {
             "nix",
             "flake-system eval must not exec PATH-only nix when vendor store is present: {program:?}"
         );
-        let pin = pinned_nix_executable()
-            .expect("vendor store present must yield pinned nix-2.36.0");
+        let pin =
+            pinned_nix_executable().expect("vendor store present must yield pinned nix-2.36.0");
         assert_eq!(
             program,
             pin.as_path(),

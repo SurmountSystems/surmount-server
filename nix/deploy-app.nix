@@ -3,7 +3,11 @@
 # The program execs the deploy-rs `deploy` binary for node mail-vps.
 # Rollback flags stay on the node in nix/deploy-node.nix.
 # This file does not activate a profile and does not import upstream checks.
-{ pkgs, system, deploy-rs }:
+{
+  pkgs,
+  system,
+  deploy-rs,
+}:
 let
   deployBin = deploy-rs.packages.${system}.deploy-rs;
   # deploy-rs evaluates a path: flake of the root-owned staging directory.
@@ -18,7 +22,13 @@ let
   nodeArg = "path:${stagingDir}#mail-vps";
   stagePathFlake = ''
     export SURMOUNT_HOST_LOCAL_DIR="''${SURMOUNT_HOST_LOCAL_DIR:-${hostLocalDefault}}"
-    PATH=${pkgs.lib.makeBinPath [ pkgs.rsync pkgs.coreutils pkgs.gnugrep ]}:$PATH \
+    PATH=${
+      pkgs.lib.makeBinPath [
+        pkgs.rsync
+        pkgs.coreutils
+        pkgs.gnugrep
+      ]
+    }:$PATH \
       ${pkgs.bash}/bin/bash ${./deploy-rs-stage-path-flake.sh} \
       '${vendorCheckout}' '${stagingDir}' "$SURMOUNT_HOST_LOCAL_DIR" \
       ${./path-flake-rsync-excludes.txt} || exit 1
@@ -63,6 +73,9 @@ let
   # no-ops nix copy --to ssh:// and ssh-ng:// onto live NVMe.
   # Dry-activate local-exec ssh stub is writeShellScriptBin ssh,
   # not OpenSSH, and must not nsenter pid 1 (live NVMe mount).
+  # Bound child uses local?store=/nix/store&state=<vendor>/nix/var/nix
+  # (vendor DB). Nested --store "$extra" stays skipped when bound
+  # (chown recapture 2026-12-08). Unbound keeps --store "$extra".
   childNixArgs = ''
     extra='${vendorStore}'
     extra_nix='${vendorNixStore}'
@@ -72,6 +85,8 @@ let
     if [ "$("$stat" -c '%d:%i' /nix/store)" != "$("$stat" -c '%d:%i' "$extra_nix")" ]; then
       store_args=(--store "$extra")
       ca="$extra$ca"
+    else
+      store_args=(--store "local?store=/nix/store&state=''${extra}/nix/var/nix")
     fi
     export SSL_CERT_FILE="$ca"
     export NIX_SSL_CERT_FILE="$ca"
@@ -212,44 +227,44 @@ let
   # --dry-run after -- would send it to nix build and would not realize
   # the profile. Map incoming --dry-run onto --dry-activate.
   surmountExecLine = ''
-    export PATH=${childNixPath}/bin:/run/current-system/sw/bin:$PATH
-    export NIX_CONFIG="experimental-features = nix-command flakes
-require-drop-supplementary-groups = false
-extra-system-features = gccarch-x86-64-v3"
-    export NIX_SSL_CERT_FILE='${vendorCa}'
-    export SSL_CERT_FILE='${vendorCa}'
-    dry_activate=0
-    for a in "$@"; do
-      if [ "$a" = "--dry-run" ]; then
-        dry_activate=1
-      fi
-    done
-    if [ "$dry_activate" -eq 1 ]; then
-      export SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1
-      ${stagePathFlake}
-      exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' --dry-activate
-    fi
-    if ! test -r "''${SURMOUNT_BUILDER_SECRET_KEY_FILE:-}"; then
-      echo "SURMOUNT_BUILDER_SECRET_KEY_FILE is unset or unreadable" >&2
-      exit 1
-    fi
-    extra='${vendorStore}'
-    extra_nix='${vendorNixStore}'
-    stat='${pkgs.coreutils}/bin/stat'
-    if [ -z "''${SURMOUNT_FROZEN_SSH:-}" ]; then
-      if [ -x ${liveSsh} ]; then
-        SURMOUNT_FROZEN_SSH=$(${pkgs.coreutils}/bin/readlink -f ${liveSsh})
-      fi
-      if [ -n "$SURMOUNT_FROZEN_SSH" ] && [ "$("$stat" -c '%d:%i' /nix/store)" != "$("$stat" -c '%d:%i' "$extra_nix")" ]; then
-        ${pkgs.nix}/bin/nix \
-          --extra-experimental-features 'nix-command flakes' \
-          --store "$extra" \
-          copy "$SURMOUNT_FROZEN_SSH" || exit 1
-      fi
-      export SURMOUNT_FROZEN_SSH
-    fi
-    ${stagePathFlake}
-    exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' "$@"
+        export PATH=${childNixPath}/bin:/run/current-system/sw/bin:$PATH
+        export NIX_CONFIG="experimental-features = nix-command flakes
+    require-drop-supplementary-groups = false
+    extra-system-features = gccarch-x86-64-v3"
+        export NIX_SSL_CERT_FILE='${vendorCa}'
+        export SSL_CERT_FILE='${vendorCa}'
+        dry_activate=0
+        for a in "$@"; do
+          if [ "$a" = "--dry-run" ]; then
+            dry_activate=1
+          fi
+        done
+        if [ "$dry_activate" -eq 1 ]; then
+          export SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1
+          ${stagePathFlake}
+          exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' --dry-activate
+        fi
+        if ! test -r "''${SURMOUNT_BUILDER_SECRET_KEY_FILE:-}"; then
+          echo "SURMOUNT_BUILDER_SECRET_KEY_FILE is unset or unreadable" >&2
+          exit 1
+        fi
+        extra='${vendorStore}'
+        extra_nix='${vendorNixStore}'
+        stat='${pkgs.coreutils}/bin/stat'
+        if [ -z "''${SURMOUNT_FROZEN_SSH:-}" ]; then
+          if [ -x ${liveSsh} ]; then
+            SURMOUNT_FROZEN_SSH=$(${pkgs.coreutils}/bin/readlink -f ${liveSsh})
+          fi
+          if [ -n "$SURMOUNT_FROZEN_SSH" ] && [ "$("$stat" -c '%d:%i' /nix/store)" != "$("$stat" -c '%d:%i' "$extra_nix")" ]; then
+            ${pkgs.nix}/bin/nix \
+              --extra-experimental-features 'nix-command flakes' \
+              --store "$extra" \
+              copy "$SURMOUNT_FROZEN_SSH" || exit 1
+          fi
+          export SURMOUNT_FROZEN_SSH
+        fi
+        ${stagePathFlake}
+        exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' "$@"
   '';
   # writeShellScript is a derivation. Flake apps require program to be
   # the executable store path. This script's output is that file.

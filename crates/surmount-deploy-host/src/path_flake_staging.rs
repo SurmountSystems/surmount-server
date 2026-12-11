@@ -44,8 +44,7 @@ pub fn vendor_rsync_chown_args() -> Vec<String> {
 /// rsync exclude patterns for path: flake staging, one per line. The same
 /// file is the `--exclude-from` list of `nix/deploy-rs-stage-path-flake.sh`
 /// (deploy-rs path), so both staging paths drop the same files.
-const PATH_FLAKE_RSYNC_EXCLUDES: &str =
-    include_str!("../../../nix/path-flake-rsync-excludes.txt");
+const PATH_FLAKE_RSYNC_EXCLUDES: &str = include_str!("../../../nix/path-flake-rsync-excludes.txt");
 
 fn exclude_patterns() -> impl Iterator<Item = &'static str> {
     PATH_FLAKE_RSYNC_EXCLUDES
@@ -228,10 +227,7 @@ mod tests {
             "must not delete leftover checkout vendor: {bash}"
         );
         assert_eq!(PATH_FLAKE_STAGING_DIR, "/root/surmount-path-flake");
-        assert_eq!(
-            vendor_path_flake_dest().as_os_str(),
-            VENDOR_PATH_FLAKE_DEST
-        );
+        assert_eq!(vendor_path_flake_dest().as_os_str(), VENDOR_PATH_FLAKE_DEST);
         assert!(vendor_rsync_chown_args().is_empty());
     }
 

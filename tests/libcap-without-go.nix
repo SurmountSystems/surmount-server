@@ -28,8 +28,7 @@ let
     in
     go 0;
 
-  hasPrefix =
-    prefix: text: builtins.substring 0 (builtins.stringLength prefix) text == prefix;
+  hasPrefix = prefix: text: builtins.substring 0 (builtins.stringLength prefix) text == prefix;
 
   mustThrow =
     name: value:
@@ -41,9 +40,7 @@ let
   mustPass =
     name: value:
     if
-      builtins.isString value
-      && hasInfix "GOLANG=no" value
-      && hasInfix "nativeBuildInputs-no-go" value
+      builtins.isString value && hasInfix "GOLANG=no" value && hasInfix "nativeBuildInputs-no-go" value
     then
       name + " " + value
     else
@@ -205,8 +202,7 @@ let
   webNativeOk =
     if webBad != [ ] then
       throw (
-        "splora-web nativeBuildInputs still include "
-        + builtins.concatStringsSep "," (map depName webBad)
+        "splora-web nativeBuildInputs still include " + builtins.concatStringsSep "," (map depName webBad)
       )
     else
       "splora-web-native-no-dart-sass-buf-go";

@@ -319,7 +319,10 @@ mod tests {
         );
         assert_eq!(nix_cli_version("dddd-determinate-nix-"), None);
         assert_eq!(nix_cli_version("dddd-determinate-nix-3..24"), None);
-        assert_eq!(nix_cli_version("4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0"), None);
+        assert_eq!(
+            nix_cli_version("4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0"),
+            None
+        );
     }
 
     #[test]

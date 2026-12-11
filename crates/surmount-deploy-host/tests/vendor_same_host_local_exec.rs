@@ -8,9 +8,9 @@
 use std::path::Path;
 
 use surmount_deploy_host::{
-    ExecHere, LOCAL_SHELL, already_root_on_target, default_ssh_binary, vendor_root_local_exec,
-    hostname_from_files, remote_exec_argv_for_checkout, same_host_checkout_skips_tree_copy,
-    tree_rsync_argv,
+    ExecHere, LOCAL_SHELL, already_root_on_target, default_ssh_binary, hostname_from_files,
+    remote_exec_argv_for_checkout, same_host_checkout_skips_tree_copy, tree_rsync_argv,
+    vendor_root_local_exec,
 };
 
 const CHECKOUT: &str = "/mnt/hdd/projects/server";
@@ -84,10 +84,7 @@ fn vendor_store_same_host_dry_run_does_not_spawn_ssh() {
     assert_local_no_ssh(&argv);
 
     let rsync = tree_rsync_argv(Path::new(CHECKOUT), TARGET, REMOTE_DIR, chroot);
-    assert!(
-        rsync.is_none(),
-        "must not rsync the vendor tree: {rsync:?}"
-    );
+    assert!(rsync.is_none(), "must not rsync the vendor tree: {rsync:?}");
     assert!(same_host_checkout_skips_tree_copy(CHECKOUT, TARGET, chroot));
 }
 
@@ -107,11 +104,7 @@ fn vendor_store_sandbox_without_root_euid_still_local_execs() {
 
 #[test]
 fn horizon_still_spawns_ssh_when_local_exec_cannot_apply() {
-    assert!(!vendor_root_local_exec(
-        TARGET,
-        here("horizon", 0),
-        LAPTOP
-    ));
+    assert!(!vendor_root_local_exec(TARGET, here("horizon", 0), LAPTOP));
     let argv = plan("horizon", 0, LAPTOP);
     assert_eq!(argv.first().map(String::as_str), Some("ssh"), "{argv:?}");
     assert!(argv.iter().any(|arg| arg == TARGET), "{argv:?}");

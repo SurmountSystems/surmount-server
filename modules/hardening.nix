@@ -135,11 +135,34 @@ in
       # nixpkgs. That import built python3. Top-level python3 stays a
       # throw. Do not install nix/packages/qemu-guest-agent.nix.
       # The upstream unit runs ${package}/bin/qemu-ga.
-      services.qemuGuest.package = pkgs.runCommand "qemu-ga-10.2.4" { } ''
-        mkdir -p $out/bin
-        cp ${../nix/packages/qemu-ga-10.2.4} $out/bin/qemu-ga
-        chmod +x $out/bin/qemu-ga
-      '';
+      # systemd-minimal-libs is not a nixpkgs attr; systemdLibs is
+      # that package (libudev.so.1). patchelf is the binary.
+      # autoPatchelfHook pulls python3, which this mail host eval
+      # refuses. See also nix/packages/stalwart-mail.nix.
+      services.qemuGuest.package =
+        let
+          qemuGaLibs = [
+            pkgs.glibc
+            pkgs.glib
+            pkgs.systemdLibs
+            pkgs.numactl
+            pkgs.liburing
+          ];
+        in
+        pkgs.runCommand "qemu-ga-10.2.4"
+          {
+            nativeBuildInputs = [ pkgs.patchelf ];
+            buildInputs = qemuGaLibs;
+          }
+          ''
+            mkdir -p $out/bin
+            cp ${../nix/packages/qemu-ga-10.2.4} $out/bin/qemu-ga
+            chmod +x $out/bin/qemu-ga
+            patchelf \
+              --set-interpreter "$(< ${pkgs.stdenv.cc}/nix-support/dynamic-linker)" \
+              --set-rpath "${lib.makeLibraryPath qemuGaLibs}" \
+              "$out/bin/qemu-ga"
+          '';
       # Stock nixpkgs only starts the unit via udev SYSTEMD_WANTS on the
       # virtio port. After a switch that udev event has already fired, so
       # the unit stays dead. Want multi-user so SHC inject works on boot

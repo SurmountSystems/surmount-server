@@ -160,10 +160,8 @@ in
     inherit cargoDeps cargoHash;
   };
   meta.description = "Splora Trunk client bundle from frontend/web. Not wasm-pack and not cargo-leptos.";
-})
-.overrideAttrs
-(
-  old: {
+}).overrideAttrs
+  (old: {
     # Trunk derivation only. buildTrunkPackage forwards its arguments
     # to buildDepsOnly, and that deps derivation already built.
     # Pin 3081120 frontend/web/src/browser.rs already annotates the
@@ -184,16 +182,17 @@ in
           else
             "";
       in
-      pname != "dart-sass"
-      && name != "dart-sass"
-      && !(lib.hasPrefix "dart-sass-" name)
+      pname != "dart-sass" && name != "dart-sass" && !(lib.hasPrefix "dart-sass-" name)
     ) (old.nativeBuildInputs or [ ]);
-    preConfigure = lib.replaceStrings [
-      "TRUNK_TOOLS_SASS=$(sass --version | head -n1)\n"
-      "export TRUNK_TOOLS_SASS\n"
-    ] [
-      ""
-      ""
-    ] (old.preConfigure or "");
-  }
-)
+    preConfigure =
+      lib.replaceStrings
+        [
+          "TRUNK_TOOLS_SASS=$(sass --version | head -n1)\n"
+          "export TRUNK_TOOLS_SASS\n"
+        ]
+        [
+          ""
+          ""
+        ]
+        (old.preConfigure or "");
+  })

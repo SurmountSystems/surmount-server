@@ -32,7 +32,8 @@ stdenv.mkDerivation (finalAttrs: {
 
   nativeBuildInputs = [
     pkgconf
-  ] ++ lib.optionals (!embedSamurai) [ samurai ];
+  ]
+  ++ lib.optionals (!embedSamurai) [ samurai ];
 
   buildInputs = [
     curl

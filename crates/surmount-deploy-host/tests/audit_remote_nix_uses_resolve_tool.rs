@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use surmount_deploy_host::{
-    vendor_store_nix_argv, missing_program_message, nix_build_args, nix_build_command,
-    pinned_nix_executable, resolve_tool, spawn_failure_message, spawn_nix_build_command,
-    try_nix_build_command,
+    missing_program_message, nix_build_args, nix_build_command, pinned_nix_executable,
+    resolve_tool, spawn_failure_message, spawn_nix_build_command, try_nix_build_command,
+    vendor_store_nix_argv,
 };
 
 const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";

@@ -55,11 +55,13 @@ else
     # The 2.44 expression lists python3Minimal. Keep that input.
     # Append the Rust program and rewrite the three Makerules recipes
     # that used to run scripts/gen-as-const.py under $(PYTHON).
-    glibc = (callPackage glibcDir {
-      stdenv = final.gccStdenv;
-      linuxHeaders = final.linuxHeaders;
-    }).overrideAttrs (old: {
-      nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ genAsConst ];
-      postPatch = (old.postPatch or "") + genAsConst.makerulesEdit;
-    });
+    glibc =
+      (callPackage glibcDir {
+        stdenv = final.gccStdenv;
+        linuxHeaders = final.linuxHeaders;
+      }).overrideAttrs
+        (old: {
+          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ genAsConst ];
+          postPatch = (old.postPatch or "") + genAsConst.makerulesEdit;
+        });
   }

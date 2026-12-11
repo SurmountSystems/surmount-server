@@ -137,9 +137,7 @@ pub fn nix_build_command(root: &Path, nix_args: &[String]) -> Command {
     crate::tool_path::apply_nix_library_path(&mut cmd, &nix);
     cmd.arg("--extra-experimental-features");
     cmd.arg(crate::nix_store_flags::NIX_COMMAND_FLAKES);
-    cmd.args(crate::nix_store_flags::vendor_store_nix_argv(
-        VENDOR_STORE,
-    ));
+    cmd.args(crate::nix_store_flags::vendor_store_nix_argv(VENDOR_STORE));
     cmd.args(nix_args);
     apply_job_env(&mut cmd);
     cmd.current_dir(root);

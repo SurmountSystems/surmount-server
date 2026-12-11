@@ -137,8 +137,8 @@ const VENDOR_NIX_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 pub fn flake_lock_update_input_command(dir: &Path, input: &str) -> Command {
     let program = crate::tool_path::resolve_tool("nix");
     let mut cmd = Command::new(&program);
-    let store = crate::paths::outer_vendor_store_uri()
-        .unwrap_or_else(|| VENDOR_NIX_STORE.to_string());
+    let store =
+        crate::paths::outer_vendor_store_uri().unwrap_or_else(|| VENDOR_NIX_STORE.to_string());
     cmd.args(crate::nix_store_flags::vendor_store_nix_argv(&store));
     cmd.args([
         "--extra-experimental-features",

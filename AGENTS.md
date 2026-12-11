@@ -788,10 +788,14 @@ locale/gen-translit.py still need an interpreter. Top-level
 python3Minimal stays a throw. This is not a claim that the mail host
 has no Python left.
 
-No cargo-audit ignore remains. Transitive crates count. `just
-audit-remote` is the command. paste RUSTSEC-2024-0436 and heapless
-0.8.0 are fixed or the report stops and names them. The ignore does
-not go back.
+Transitive crates count. `just audit-remote` is the command.
+No cargo-audit ignore was kept until 2026-12-10. Operator decision
+2026-12-10, review by 2027-03-10: ten IDs are ignored, only those (heapless
+0.8.0 RUSTSEC-2026-0574 to 0582 via nostr and faster-hex, compiled out with
+our features, no nostr release fixes it; paste RUSTSEC-2024-0436 via leptos
+0.8 and the 0.9 RC). `--deny warnings` stays, so any other advisory fails.
+Same ignores in deny.toml. deny.toml also has per-crate license exceptions:
+CDLA-Permissive-2.0 for webpki-root-certs and BSL-1.0 for xxhash-rust.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
@@ -921,6 +925,10 @@ Vendor dry-run of a different client is not evidence that `just deploy` is safe.
 ## Vendor helper is justfile thin SSH plus vendor nix --store run .#deploy-rs-switch (operator 2026-12-09)
 
 The vendor helper is horizon justfile thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`. The dry-run recipe adds `--dry-run`. Realize belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/vendor-deploy.sh`. Horizon `just deploy` and `just deploy-dry-run` stay thin SSH to vendor checkout `/mnt/hdd/projects/server`. Inner command is vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `run .#deploy-rs-switch`, with `--dry-run` on the dry-run recipe (`nix/deploy-app.nix` maps `--dry-run` onto `--dry-activate`). 32 jobs, nice 19, idle ionice. Flake ref `.` from that cwd selects `apps.deploy-rs-switch`. deploy-rs then evaluates `path:/root/surmount-path-flake#mail-vps`, a root-owned 0700 staging directory that `nix/deploy-rs-stage-path-flake.sh` fills with the vendor checkout minus `vendor/`, `.git`, `target` and `result*`, plus host-local copied from `SURMOUNT_HOST_LOCAL_DIR` (default `/root/surmount-server/host-local`). A `git+file:` flake of the vendor checkout drops gitignored host-local. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents still must not run real `just deploy`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
+## Bound child Nix uses vendor state (operator 2026-12-11)
+
+When `nix run --store <vendor> .#deploy-rs-switch` has already bound vendor files over `/nix/store`, child Nix must pass `--store local?store=/nix/store&state=<vendor>/nix/var/nix` so the vendor DB at `<vendor>/nix/var/nix/db/db.sqlite` is used. Nested `--store <vendor>` stays skipped when bound (chown recapture 2026-12-08). When unbound, keep `--store "$extra"`. The same `store_args` from `nix/deploy-app.nix` is used at store sign, child nix, and nix-instantiate. Do not talk to the live daemon. Vendor store path: `/mnt/hdd/projects/server/vendor/nix-store`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Vendor sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)
 

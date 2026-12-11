@@ -108,8 +108,7 @@ fn vendor_helper_realizes_deploy_rs_before_exec() {
     );
 
     assert!(
-        deploy_cmd.contains(&format!("--store {VENDOR_STORE}"))
-            && deploy_cmd.contains(RUN_SWITCH),
+        deploy_cmd.contains(&format!("--store {VENDOR_STORE}")) && deploy_cmd.contains(RUN_SWITCH),
         "just deploy inner must be vendor `--store {VENDOR_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
     assert!(

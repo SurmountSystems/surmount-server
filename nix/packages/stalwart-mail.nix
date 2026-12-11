@@ -105,11 +105,13 @@ stdenv.mkDerivation (finalAttrs: {
   postFixup = ''
     patchelf \
       --set-interpreter "$(< $NIX_CC/nix-support/dynamic-linker)" \
-      --set-rpath "${lib.makeLibraryPath [
-        openssl
-        zlib
-        stdenv.cc.cc.lib
-      ]}" \
+      --set-rpath "${
+        lib.makeLibraryPath [
+          openssl
+          zlib
+          stdenv.cc.cc.lib
+        ]
+      }" \
       "$out/bin/stalwart"
   '';
 

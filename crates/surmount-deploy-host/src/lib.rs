@@ -10,13 +10,13 @@ mod keys;
 mod local_on_target;
 mod machine_host_local;
 mod mail_host_nix_pin;
-mod pinned_nix_version;
 mod nix_conf;
 mod nix_store_flags;
 mod nixos_rebuild_bin;
 mod path_flake_staging;
 mod paths;
 mod pinned_nix;
+mod pinned_nix_version;
 mod recipe_batch_01;
 mod recipe_batch_02;
 mod recipe_batch_03;
@@ -42,20 +42,19 @@ pub use error::ToolError;
 pub use flake_system::flake_system_command;
 pub use keys::{check_host_local, count_authorized_key_lines};
 pub use local_on_target::{
-    ExecHere, LOCAL_SHELL, already_root_on_target, vendor_root_local_exec, hostname_from_files,
-    nix_build_dir, remote_exec_argv, remote_exec_argv_for_checkout, rsync_dest, rsync_invokes_ssh,
-    same_host_checkout_skips_tree_copy,
+    ExecHere, LOCAL_SHELL, already_root_on_target, hostname_from_files, nix_build_dir,
+    remote_exec_argv, remote_exec_argv_for_checkout, rsync_dest, rsync_invokes_ssh,
+    same_host_checkout_skips_tree_copy, vendor_root_local_exec,
 };
 pub use nix_store_flags::{
-    vendor_store_nix_argv, vendor_store_nix_options, nix_store_on_config_show,
-    vendor_chroot_store_nix_args,
+    nix_store_on_config_show, vendor_chroot_store_nix_args, vendor_store_nix_argv,
+    vendor_store_nix_options,
 };
 pub use nixos_rebuild_bin::build_line_in_store;
 pub use path_flake_staging::{
-    VENDOR_PATH_FLAKE_DEST, PATH_FLAKE_STAGING_DIR, vendor_path_flake_dest,
-    vendor_path_flake_ref, vendor_rsync_chown_args, vendor_rsync_exclude_args,
-    vendor_source_tree_for_inner_nix, has_vendor_nix_store, path_colon_parts,
-    vendor_guard_bash,
+    PATH_FLAKE_STAGING_DIR, VENDOR_PATH_FLAKE_DEST, has_vendor_nix_store, path_colon_parts,
+    vendor_guard_bash, vendor_path_flake_dest, vendor_path_flake_ref, vendor_rsync_chown_args,
+    vendor_rsync_exclude_args, vendor_source_tree_for_inner_nix,
 };
 pub use paths::{
     assert_safe_token, discover_repo_root, is_path_under_root, is_public_product_path, realpath_m,

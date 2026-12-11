@@ -8,7 +8,11 @@
 # A call that omits app imports just-recipe-apps.nix and wraps that
 # file's deploy-dry-run program. just-recipe-apps.nix must pass app.
 # Omitting app from that file recurses.
-{ self, system, app ? null }:
+{
+  self,
+  system,
+  app ? null,
+}:
 let
   checks = import ../tests/dry-run-reveals-deploy.nix;
   gate = (checks.withFlake self).ok;

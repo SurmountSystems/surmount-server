@@ -7,8 +7,8 @@
 //! dangling path.
 
 use surmount_deploy_host::{
-    build_line_in_store, vendor_store_nix_argv, vendor_store_nix_options,
-    nix_store_on_config_show, vendor_chroot_store_nix_args,
+    build_line_in_store, nix_store_on_config_show, vendor_chroot_store_nix_args,
+    vendor_store_nix_argv, vendor_store_nix_options,
 };
 
 const VENDOR_STORE: &str = "local:///mnt/hdd/projects/server/vendor/nix-store";
@@ -33,9 +33,8 @@ fn path_is_vendor_readable(path: &str) -> bool {
 }
 
 fn shell_ssl_cert_file(cmd: &str) -> bool {
-    cmd.contains(&format!(
-        "--option ssl-cert-file {VENDOR_SSL_CERT_FILE}"
-    )) && !cmd.contains(&format!("--option ssl-cert-file {HOST_DANGLING_CA}"))
+    cmd.contains(&format!("--option ssl-cert-file {VENDOR_SSL_CERT_FILE}"))
+        && !cmd.contains(&format!("--option ssl-cert-file {HOST_DANGLING_CA}"))
 }
 
 #[test]
@@ -63,10 +62,7 @@ fn vendor_store_inner_nix_uses_vendor_ssl_cert_file() {
         }
     }
     assert_eq!(store_lines, 3, "{got}");
-    assert!(
-        got.contains(&format!("--store {VENDOR_STORE}")),
-        "{got}"
-    );
+    assert!(got.contains(&format!("--store {VENDOR_STORE}")), "{got}");
     let unchanged = nix_store_on_config_show(script, None);
     assert_eq!(unchanged, script);
 

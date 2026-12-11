@@ -3,8 +3,7 @@
 //! `cargo test -p surmount-vendor-store --test occupancy_count`
 
 use surmount_vendor_store::{
-    VENDOR_NIX_STORE, VENDOR_NIX_STORE_URI, vendor_store_occupancy_count,
-    vendor_store_ok,
+    VENDOR_NIX_STORE, VENDOR_NIX_STORE_URI, vendor_store_occupancy_count, vendor_store_ok,
 };
 
 const STORE_PATH_ARGV: &str =
@@ -56,10 +55,7 @@ fn occupancy_count_is_zero_for_occupancy_probe_self() {
 
 #[test]
 fn occupancy_count_is_zero_for_path_flake_without_vendor_store() {
-    assert_eq!(
-        vendor_store_occupancy_count(PATH_FLAKE_WITHOUT_STORE),
-        0
-    );
+    assert_eq!(vendor_store_occupancy_count(PATH_FLAKE_WITHOUT_STORE), 0);
 }
 
 #[test]

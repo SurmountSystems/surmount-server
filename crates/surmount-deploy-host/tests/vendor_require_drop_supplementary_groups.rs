@@ -6,8 +6,8 @@
 //! class as `--extra-experimental-features 'nix-command flakes'`.
 
 use surmount_deploy_host::{
-    build_line_in_store, vendor_store_nix_argv, vendor_store_nix_options,
-    nix_store_on_config_show, vendor_chroot_store_nix_args,
+    build_line_in_store, nix_store_on_config_show, vendor_chroot_store_nix_args,
+    vendor_store_nix_argv, vendor_store_nix_options,
 };
 
 const VENDOR_STORE: &str = "local:///mnt/hdd/projects/server/vendor/nix-store";
@@ -48,10 +48,7 @@ fn vendor_store_inner_nix_skips_setgroups() {
         }
     }
     assert_eq!(store_lines, 3, "{got}");
-    assert!(
-        got.contains(&format!("--store {VENDOR_STORE}")),
-        "{got}"
-    );
+    assert!(got.contains(&format!("--store {VENDOR_STORE}")), "{got}");
     let unchanged = nix_store_on_config_show(script, None);
     assert_eq!(unchanged, script);
 

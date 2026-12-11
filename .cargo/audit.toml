@@ -1,13 +1,25 @@
-# Decision 2026-09-26. Updated 2026-11-25.
+# Decision 2026-12-10, review by 2027-03-10. Supersedes the 2026-11-25
+# "no ignore" decision. Exactly these ten IDs are ignored. Any other
+# advisory still fails (--deny warnings). Same list in deny.toml and in
+# flake.nix checks.*.cargo-audit, which writes its own copy of this table.
 #
-# No advisory ignore. Do not add an ignore list back.
-# RUSTSEC-2024-0436 (paste 1.0.15) has no patched version.
-# https://rustsec.org/advisories/RUSTSEC-2024-0436
-# heapless 0.8.0 is not in the patched range >=0.9.4.
-# faster-hex 0.10.1 requires heapless 0.8, so 0.9.4 does not resolve.
+# heapless 0.8.0 (RUSTSEC-2026-0574 to 0582): pulled by nostr 0.45.10
+# through faster-hex 0.10.x. Its code is compiled out with our features.
+# No nostr release fixes it (0.45.10 is the newest).
+# paste 1.0.15 (RUSTSEC-2024-0436): unmaintained. leptos 0.8 and the
+# 0.9 release candidate both depend on it.
 # RUSTSEC-2026-0173 (proc-macro-error2) is not in this lock.
-#
-# The hermetic check is flake.nix checks.*.cargo-audit. That derivation
-# does not read this file. It does not pass an advisory skip flag. It
-# still passes --deny warnings. A local cargo-audit that reads this
-# file also has no advisory skip list.
+
+[advisories]
+ignore = [
+  "RUSTSEC-2026-0574",
+  "RUSTSEC-2026-0575",
+  "RUSTSEC-2026-0576",
+  "RUSTSEC-2026-0577",
+  "RUSTSEC-2026-0578",
+  "RUSTSEC-2026-0579",
+  "RUSTSEC-2026-0580",
+  "RUSTSEC-2026-0581",
+  "RUSTSEC-2026-0582",
+  "RUSTSEC-2024-0436",
+]
