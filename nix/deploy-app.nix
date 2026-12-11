@@ -69,13 +69,14 @@ let
   # that path (EXTRA_HAS_LIVE_SSH=no). Vendor --store bind
   # makes live ssh dangle. Wrap PATH must not add OpenSSH (linux-pam
   # / systemd / util-linux recursion). Wrap PATH has pkgs.coreutils.
-  # Dry-run sets SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 so child nix
-  # no-ops nix copy --to ssh:// and ssh-ng:// onto live NVMe.
-  # Dry-activate local-exec ssh stub is writeShellScriptBin ssh,
-  # not OpenSSH, and must not nsenter pid 1 (live NVMe mount).
+  # Child nix always runs real nix copy --to ssh:// and ssh-ng://.
+  # Sign on horizon, not on the target. Store sign stays interpolated
+  # with store_args so the bound vendor DB is used when a key is
+  # readable; the wrap does not require the key on surmount-1.
   # Bound child uses local?store=/nix/store&state=<vendor>/nix/var/nix
   # (vendor DB). Nested --store "$extra" stays skipped when bound
   # (chown recapture 2026-12-08). Unbound keeps --store "$extra".
+  # Occupancy serialized: do not overlap vendor --store clients.
   childNixArgs = ''
     extra='${vendorStore}'
     extra_nix='${vendorNixStore}'
@@ -109,27 +110,22 @@ let
       fi
       prev="$a"
     done
-    if [ "''${SURMOUNT_DEPLOY_RS_DRY_ACTIVATE:-}" = 1 ] && [ "$is_copy" -eq 1 ] && [ "$to_ssh" -eq 1 ]; then
-      exit 0
-    fi
     if [ "$is_copy" -eq 1 ] && [ "$to_ssh" -eq 1 ]; then
-      if ! test -r "''${SURMOUNT_BUILDER_SECRET_KEY_FILE:-}"; then
-        echo "SURMOUNT_BUILDER_SECRET_KEY_FILE is unset or unreadable" >&2
-        exit 1
+      if test -r "''${SURMOUNT_BUILDER_SECRET_KEY_FILE:-}"; then
+        for a in "$@"; do
+          case "$a" in
+            /nix/store/*)
+              ${pkgs.nix}/bin/nix store sign \
+                --extra-experimental-features 'nix-command flakes' \
+                "''${store_args[@]}" \
+                --option build-users-group "" \
+                --option require-drop-supplementary-groups false \
+                --key-file "$SURMOUNT_BUILDER_SECRET_KEY_FILE" \
+                -r "$a" || exit 1
+              ;;
+          esac
+        done
       fi
-      for a in "$@"; do
-        case "$a" in
-          /nix/store/*)
-            ${pkgs.nix}/bin/nix store sign \
-              --extra-experimental-features 'nix-command flakes' \
-              "''${store_args[@]}" \
-              --option build-users-group "" \
-              --option require-drop-supplementary-groups false \
-              --key-file "$SURMOUNT_BUILDER_SECRET_KEY_FILE" \
-              -r "$a" || exit 1
-            ;;
-        esac
-      done
     fi
     exec ${pkgs.nix}/bin/nix \
       --extra-experimental-features 'nix-command flakes' \
@@ -155,53 +151,12 @@ let
       --option cores 32 \
       "$@"
   '';
-  # Vendor dry-activate local-exec. Not OpenSSH. deploy-rs still
-  # Command::new("ssh") after the profile is already in vendor
-  # store. Live /run/current-system/sw/bin/ssh dangles under vendor
-  # --store bind. Do not nsenter pid 1 (live NVMe /nix/store).
-  # Recapture START=2026-12-09T05:09:39Z END=2026-12-09T05:10:37Z
-  # EXIT=1 unique remaining: exec: -o: invalid option then
-  # Could not find executable ssh. deploy-rs argv is
-  # ssh root@surmount-1 -o IdentityFile=... activate-rs ... as one
-  # remote string. Destination may precede -o. Skip destination then
-  # opts, then eval the remote command locally.
+  # Real frozen ssh. deploy-rs Command::new("ssh") after the profile
+  # is already in vendor store. Live /run/current-system/sw/bin/ssh
+  # dangles under vendor --store bind. Do not nsenter pid 1. Do not
+  # stub dry-run ssh. Occupancy serialized: do not overlap vendor
+  # --store clients.
   childSsh = pkgs.writeShellScriptBin "ssh" ''
-    if [ "''${SURMOUNT_DEPLOY_RS_DRY_ACTIVATE:-}" = 1 ]; then
-      destination_seen=0
-      while [ "$#" -gt 0 ]; do
-        case "$1" in
-          -o|-i|-p|-l|-F|-E|-J|-w|-b|-B|-c|-D|-e|-I|-L|-m|-O|-Q|-R|-S|-W)
-            shift
-            if [ "$#" -gt 0 ]; then
-              shift
-            fi
-            ;;
-          --)
-            shift
-            break
-            ;;
-          -*)
-            shift
-            ;;
-          *)
-            if [ "$destination_seen" -eq 0 ]; then
-              destination_seen=1
-              shift
-            else
-              break
-            fi
-            ;;
-        esac
-      done
-      if [ "$#" -eq 0 ]; then
-        exit 0
-      fi
-      if [ "$#" -eq 1 ]; then
-        eval "$1"
-        exit $?
-      fi
-      exec "$@"
-    fi
     if [ -z "''${SURMOUNT_FROZEN_SSH:-}" ]; then
       echo "Could not find executable 'ssh'" >&2
       exit 127
@@ -227,7 +182,10 @@ let
   # --dry-activate. Clap has no --dry-run. extra_build_args is last=true.
   # Recapture EXIT=2 was: unexpected argument --dry-run. Passing
   # --dry-run after -- would send it to nix build and would not realize
-  # the profile. Map incoming --dry-run onto --dry-activate.
+  # the profile. Map incoming --dry-run onto --dry-activate only.
+  # Occupancy serialized: do not overlap vendor --store clients.
+  # Both dry-run and real copy frozen live ssh into the vendor store.
+  # Sign is on horizon, not here. Do not require the secret key.
   surmountExecLine = ''
         export PATH=${childNixPath}/bin:/run/current-system/sw/bin:$PATH
         export NIX_CONFIG="experimental-features = nix-command flakes
@@ -236,20 +194,14 @@ let
         export NIX_SSL_CERT_FILE='${vendorCa}'
         export SSL_CERT_FILE='${vendorCa}'
         dry_activate=0
+        filtered=()
         for a in "$@"; do
           if [ "$a" = "--dry-run" ]; then
             dry_activate=1
+          else
+            filtered+=("$a")
           fi
         done
-        if [ "$dry_activate" -eq 1 ]; then
-          export SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1
-          ${stagePathFlake}
-          exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' --dry-activate
-        fi
-        if ! test -r "''${SURMOUNT_BUILDER_SECRET_KEY_FILE:-}"; then
-          echo "SURMOUNT_BUILDER_SECRET_KEY_FILE is unset or unreadable" >&2
-          exit 1
-        fi
         extra='${vendorStore}'
         extra_nix='${vendorNixStore}'
         stat='${pkgs.coreutils}/bin/stat'
@@ -265,7 +217,10 @@ let
           export SURMOUNT_FROZEN_SSH
         fi
         ${stagePathFlake}
-        exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' "$@"
+        if [ "$dry_activate" -eq 1 ]; then
+          exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' --dry-activate
+        fi
+        exec ${deployBin}/bin/deploy --skip-checks --checksigs '${nodeArg}' "''${filtered[@]}"
   '';
   # writeShellScript is a derivation. Flake apps require program to be
   # the executable store path. This script's output is that file.

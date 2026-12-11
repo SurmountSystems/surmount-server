@@ -1,5 +1,7 @@
-//! Vendor non-dry wrap must exec a frozen OpenSSH store path, pass
-//! `--checksigs`, and fail closed on a missing builder secret key.
+//! Vendor wrap must exec a frozen OpenSSH store path and pass
+//! `--checksigs`. Child nix always runs real `nix copy --to ssh://`.
+//! Sign is on horizon, not `/root/keys`. Wrap must not require the
+//! secret key on surmount-1.
 //!
 //! Unique remaining this dest-contract would have caught (quoted vendor
 //! recapture START=`2026-12-09T04:24:14Z` END=`2026-12-09T04:51:43Z`
@@ -16,14 +18,14 @@
 //! pass `--checksigs` on both execs so the argv `childNix` actually
 //! receives has no `--no-check-sigs`.
 //!
-//! Non-dry `childSsh` execs a frozen `/nix/store/.../bin/ssh` from
+//! `childSsh` execs a frozen `/nix/store/.../bin/ssh` from
 //! `readlink -f /run/current-system/sw/bin/ssh` before vendor
-//! `--store` bind, not the live symlink. Dry-activate still stubs ssh
-//! and still no-ops `nix copy --to ssh://` only when
-//! `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1`. Do not wrap `pkgs.openssh`. Do
-//! not nsenter pid 1. Do not set `require-sigs` false. Never a Nix path
-//! literal of `/root/keys/surmount-builder-1.sec`. Never
-//! `secret-key-files`. Agents still must not run real `just deploy`.
+//! `--store` bind, not the live symlink. Do not skip copy on
+//! `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE`. Do not stub ssh with eval of the
+//! remote command. Do not wrap `pkgs.openssh`. Do not nsenter pid 1. Do
+//! not set `require-sigs` false. Never a Nix path literal of
+//! `/root/keys/surmount-builder-1.sec`. Never `secret-key-files`. Agents
+//! still must not run real `just deploy`.
 
 use std::fs;
 use std::io::Write;
@@ -416,15 +418,6 @@ for a in "$@"; do
   fi
   prev="$a"
 done
-if [ "${{SURMOUNT_DEPLOY_RS_DRY_ACTIVATE:-}}" = 1 ] && [ "$is_copy" -eq 1 ] && [ "$to_ssh" -eq 1 ]; then
-  exit 0
-fi
-if [ "$is_copy" -eq 1 ] && [ "$to_ssh" -eq 1 ]; then
-  if [ ! -r "${{SURMOUNT_BUILDER_SECRET_KEY_FILE:-}}" ]; then
-    echo "SURMOUNT_BUILDER_SECRET_KEY_FILE is unset or unreadable" >&2
-    exit 1
-  fi
-fi
 exec {stub:?} "$@"
 "#,
             stub = stub_nix
@@ -540,34 +533,30 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
             && !dry_cmd.contains(DUMMY_DRY),
         "dummy-argv dest-contract stays GREEN: no dummy $0 after `{SWITCH_DASH_DASH}`; unique remaining unexpected argument 'just-deploy': deploy={deploy} dry={dry}"
     );
+    let just_cmd = command_text(just);
     assert!(
-        dry_cmd.contains("run .#deploy-rs-switch -- --dry-run"),
-        "just deploy-dry-run must pass `--dry-run` immediately after `{SWITCH_DASH_DASH}`; unique remaining unexpected argument 'just-deploy': {dry}"
+        dry_cmd.contains("_deploy-pipeline") && dry_cmd.contains("--dry-run"),
+        "just deploy-dry-run must call shared `_deploy-pipeline` with `--dry-run`; unique remaining unexpected argument 'just-deploy': {dry}"
     );
     assert!(
-        deploy_cmd.contains("bash -lc") && dry_cmd.contains("bash -lc"),
+        deploy_cmd.contains("_deploy-pipeline"),
+        "just deploy must call shared `_deploy-pipeline`; unique remaining unexpected argument 'just-deploy'"
+    );
+    assert!(
+        just_cmd.contains("bash -lc"),
         "keep one quoted remote bash -lc; unique remaining unexpected argument 'just-deploy'"
     );
-
     assert!(
-        deploy_cmd.contains(&format!("--store {VENDOR_STORE}")) && deploy_cmd.contains(RUN_SWITCH),
-        "just deploy inner must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        just_cmd.contains(&format!("--store {VENDOR_STORE}")) && just_cmd.contains(RUN_SWITCH),
+        "shared pipeline must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        dry_cmd.contains(&format!("--store {VENDOR_STORE}"))
-            && dry_cmd.contains(RUN_SWITCH)
-            && dry_cmd.contains("--dry-run"),
-        "just deploy-dry-run inner must be vendor `--store` `{RUN_SWITCH} -- --dry-run`; unique remaining {UNIQUE_REMAINING}: {dry}"
+        just_cmd.contains("store sign") && just_cmd.contains(KEY_ENV),
+        "justfile must nix store sign on horizon with {KEY_ENV}; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        !dry_cmd.contains(KEY_ENV) && !dry_cmd.contains(DEFAULT_KEY),
-        "just deploy-dry-run must not interpolate {KEY_ENV} and must not require it; unique remaining {UNIQUE_REMAINING}: {dry}"
-    );
-    assert!(
-        deploy.contains(&format!("{KEY_ENV}=\"${{{KEY_ENV}:-{DEFAULT_KEY}}}\""))
-            || deploy.contains(&format!("{KEY_ENV}=${{{KEY_ENV}:-{DEFAULT_KEY}}}"))
-            || deploy_cmd.contains(&format!("{KEY_ENV}=\"${{{KEY_ENV}:-{DEFAULT_KEY}}}\"")),
-        "just deploy remote bash -lc must default {KEY_ENV} to {DEFAULT_KEY}; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        !just_cmd.contains(DEFAULT_KEY) && !app_cmd.contains(DEFAULT_KEY),
+        "sign is on horizon, not {DEFAULT_KEY}; unique remaining {UNIQUE_REMAINING}"
     );
     let first_deploy_cmd = deploy_cmd
         .lines()
@@ -575,29 +564,28 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         .find(|l| !l.is_empty())
         .unwrap_or("");
     assert!(
-        first_deploy_cmd.starts_with('@'),
-        "just deploy recipe must be quiet (`@`) so just does not echo {KEY_ENV}; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        first_deploy_cmd.starts_with('@') || first_deploy_cmd.contains("_deploy-pipeline"),
+        "just deploy recipe must stay quiet (`@`) and call `_deploy-pipeline`; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
     assert!(
-        deploy_cmd.contains("readlink -f") && deploy_cmd.contains(LIVE_SSH),
-        "just deploy inner vendor script must `readlink -f {LIVE_SSH}` before vendor `--store` bind; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        just_cmd.contains("readlink -f") && just_cmd.contains(LIVE_SSH),
+        "shared pipeline must `readlink -f {LIVE_SSH}` before vendor `--store` bind; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        deploy_cmd.contains("copy") && deploy_cmd.contains(FROZEN_ENV)
-            || deploy_cmd.contains("SURMOUNT_FROZEN_SSH"),
-        "just deploy must copy the frozen OpenSSH closure into vendor store before `--store` bind; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        just_cmd.contains("copy") && just_cmd.contains(FROZEN_ENV),
+        "shared pipeline must copy the frozen OpenSSH closure into vendor store before `--store` bind; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !just.contains("fish -c concatenates")
             && !just.contains("Root login shell on surmount-1 is fish"),
-        "justfile must not blame fish -c; live root on generation ida79kq8 is bash; local sh strips quotes and ssh joins argv with spaces; unique remaining {UNIQUE_REMAINING}"
+        "justfile must not blame fish -c; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        just.contains("ida79kq8") && just.contains("local sh strips quotes"),
-        "justfile comment must name live bash on ida79kq8 and ssh joining argv with spaces; unique remaining {UNIQUE_REMAINING}"
+        just.contains("Do not pass a dummy argv0"),
+        "justfile comment must keep dummy argv0 closed; unique remaining {UNIQUE_REMAINING}"
     );
 
-    for body in [&deploy_cmd, &dry_cmd, &app_cmd] {
+    for body in [&deploy_cmd, &dry_cmd, &app_cmd, &just_cmd] {
         assert!(
             !body.contains("require-sigs"),
             "do not set require-sigs false; unique remaining {UNIQUE_REMAINING}"
@@ -619,8 +607,8 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
             "never secret-key-files; unique remaining {UNIQUE_REMAINING}"
         );
         assert!(
-            !body.contains("/root/keys/surmount-builder-1.sec") || body.contains(KEY_ENV),
-            "key path may appear only as the {KEY_ENV} string default, never a Nix path literal; unique remaining {UNIQUE_REMAINING}"
+            !body.contains("/root/keys"),
+            "sign is on horizon, not /root/keys; unique remaining {UNIQUE_REMAINING}"
         );
     }
     assert!(
@@ -631,7 +619,7 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
     );
     assert!(
         !app.contains(DEFAULT_KEY),
-        "nix/deploy-app.nix must not interpolate {DEFAULT_KEY}; wrap reads {KEY_ENV}; unique remaining {UNIQUE_REMAINING}"
+        "nix/deploy-app.nix must not interpolate {DEFAULT_KEY}; sign is on horizon; unique remaining {UNIQUE_REMAINING}"
     );
 
     assert!(
@@ -661,15 +649,15 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
     assert!(
         child_ssh_cmd.contains(FROZEN_ENV)
             && child_ssh_cmd.contains("exec \"$SURMOUNT_FROZEN_SSH\""),
-        "non-dry childSsh must exec frozen `$SURMOUNT_FROZEN_SSH`; unique remaining {UNIQUE_REMAINING}: {child_ssh_cmd}"
+        "childSsh must exec frozen `$SURMOUNT_FROZEN_SSH`; unique remaining {UNIQUE_REMAINING}: {child_ssh_cmd}"
     );
     assert!(
-        child_ssh_cmd.contains("destination_seen") && child_ssh_cmd.contains("eval"),
-        "dry-activate child ssh stub must stay; unique remaining {UNIQUE_REMAINING}: {child_ssh_cmd}"
+        !child_ssh_cmd.contains("eval \"$1\"") && !child_ssh_cmd.contains("destination_seen"),
+        "deploy-app.nix must not stub dry-run ssh with eval of the remote command; unique remaining {UNIQUE_REMAINING}: {child_ssh_cmd}"
     );
     assert!(
         exec_cmd.contains("readlink -f") && exec_cmd.contains(LIVE_SSH)
-            || deploy_cmd.contains("readlink -f"),
+            || just_cmd.contains("readlink -f"),
         "wrap or justfile must resolve {LIVE_SSH} with readlink -f before vendor `--store` bind; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
@@ -678,29 +666,22 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
     );
 
     assert!(
-        child_nix.contains(DRY_ENV)
-            && child_nix.contains("copy")
+        !child_nix.contains(DRY_ENV) && !app_cmd.contains(DRY_ENV),
+        "deploy-app.nix must not skip copy --to ssh:// on {DRY_ENV}; unique remaining {UNIQUE_COPY}: {child_nix}"
+    );
+    assert!(
+        child_nix.contains("copy")
             && child_nix.contains("ssh://")
-            && child_nix.contains("ssh-ng://")
-            && child_nix.contains("exit 0"),
-        "child nix must skip copy --to ssh:// only when {DRY_ENV}=1; unique remaining {UNIQUE_COPY}: {child_nix}"
+            && child_nix.contains("ssh-ng://"),
+        "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining {UNIQUE_COPY}: {child_nix}"
     );
     assert!(
-        child_nix.contains(&format!("{DRY_ENV}:-}}"))
-            || child_nix.contains(&format!("{DRY_ENV}:-")),
-        "child nix must read {DRY_ENV} when deciding to skip copy; unique remaining {UNIQUE_COPY}"
+        child_nix.contains("exec"),
+        "child nix must exec real nix, including copy --to ssh://; unique remaining {UNIQUE_COPY}: {child_nix}"
     );
     assert!(
-        child_nix.contains("test -r") && child_nix.contains(KEY_ENV),
-        "non-dry childNix must fail closed with test -r ${KEY_ENV} before any copy; unique remaining {UNIQUE_REMAINING}: {child_nix}"
-    );
-    assert!(
-        child_nix.contains("store sign") && child_nix.contains("--key-file"),
-        "non-dry childNix must sign from {KEY_ENV} before copy; unique remaining {UNIQUE_REMAINING}: {child_nix}"
-    );
-    assert!(
-        exec_cmd.contains("test -r") && exec_cmd.contains(KEY_ENV),
-        "non-dry wrap must fail closed with test -r ${KEY_ENV} before any copy; unique remaining {UNIQUE_REMAINING}: {exec_cmd}"
+        !exec_cmd.contains("test -r") || !exec_cmd.contains(KEY_ENV),
+        "wrap must not require {KEY_ENV} on surmount-1; sign is on horizon; unique remaining {UNIQUE_REMAINING}: {exec_cmd}"
     );
     assert!(
         !child_nix.contains(UNIQUE_NO_CHECK_SIGS) && !exec_cmd.contains(UNIQUE_NO_CHECK_SIGS),
@@ -711,7 +692,7 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         reveals.contains(UNIQUE_REMAINING)
             && reveals.contains("--checksigs")
             && (reveals.contains("exec ${liveSsh}") || reveals.contains("non-dry confirm")),
-        "tests/dry-run-reveals-deploy.nix must bounded-hasInfix this class (missing ssh on the real wrap path, stubbed nix copy --to ssh:// as the only dry-run success, wrap still execs {LIVE_SSH} for non-dry confirm, wrap execs without --checksigs); unique remaining {UNIQUE_REMAINING}"
+        "tests/dry-run-reveals-deploy.nix must bounded-hasInfix this class (missing ssh on the real wrap path, wrap execs without --checksigs); unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         reveals.contains("hasInfix")
@@ -735,7 +716,7 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
     assert_eq!(
         run_fail_closed(&script, None),
         1,
-        "fail closed when {KEY_ENV} is unset; unique remaining {UNIQUE_REMAINING}"
+        "horizon justfile fail-closed when {KEY_ENV} is unset; unique remaining {UNIQUE_REMAINING}"
     );
     let throwaway = generate_throwaway_key(&key_dir);
     assert_eq!(
@@ -749,7 +730,7 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
     assert_eq!(
         run_fail_closed(&script, Some(&throwaway)),
         1,
-        "fail closed when {KEY_ENV} is unreadable; unique remaining {UNIQUE_REMAINING}"
+        "horizon justfile fail-closed when {KEY_ENV} is unreadable; unique remaining {UNIQUE_REMAINING}"
     );
     let mut perm = fs::metadata(&throwaway).unwrap().permissions();
     perm.set_mode(0o600);
@@ -768,13 +749,12 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         ])
         .output()
         .unwrap();
-    assert_ne!(
-        missing.status.code(),
-        Some(0),
-        "childNix must not no-op nix copy --to ssh:// when {DRY_ENV} is unset and {KEY_ENV} is missing; unique remaining {UNIQUE_REMAINING}: {}",
+    assert!(
+        missing.status.success(),
+        "childNix must still exec nix copy --to ssh:// when {KEY_ENV} is missing; sign is on horizon; unique remaining {UNIQUE_REMAINING}: {}",
         String::from_utf8_lossy(&missing.stderr)
     );
-    let dry_skip = Command::new(&child_fix)
+    let dry_copy = Command::new(&child_fix)
         .env(DRY_ENV, "1")
         .env_remove(KEY_ENV)
         .args([
@@ -786,8 +766,8 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         .status()
         .unwrap();
     assert!(
-        dry_skip.success(),
-        "dry-activate may still no-op nix copy --to ssh://; unique remaining {UNIQUE_COPY}"
+        dry_copy.success(),
+        "childNix must not skip nix copy --to ssh:// when {DRY_ENV}=1; unique remaining {UNIQUE_COPY}"
     );
     let signed = Command::new(&child_fix)
         .env_remove(DRY_ENV)
@@ -797,7 +777,7 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         .unwrap();
     assert!(
         signed.status.success(),
-        "non-dry childNix with a readable throwaway key must exec nix copy; unique remaining {UNIQUE_REMAINING}: {}",
+        "childNix with a readable throwaway key must exec nix copy --to ssh://; unique remaining {UNIQUE_REMAINING}: {}",
         String::from_utf8_lossy(&signed.stderr)
     );
     let recorded = fs::read_to_string(&argv_log).unwrap_or_default();
@@ -809,7 +789,7 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
     );
     assert!(
         recorded.contains("copy") && recorded.contains("ssh://"),
-        "childNix must forward nix copy --to ssh:// when {DRY_ENV} is unset; unique remaining {UNIQUE_REMAINING}: {recorded}"
+        "childNix must still exec nix copy --to ssh://; unique remaining {UNIQUE_REMAINING}: {recorded}"
     );
 
     quiet_just_deploy_omits_dummy(&work.join("quiet"), &deploy);

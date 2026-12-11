@@ -1,8 +1,10 @@
 # Fail closed unless the mail-vps deploy-rs profile asks for rollback,
-# its activate path is a derivation, and the switch app execs deploy-rs.
-# A missing flag throws. Refuses check-jsonschema and deployChecks.
+# its activate path is a derivation, and leftover vendor wrap execs
+# deploy-rs. just deploy inner is the 4-step pipeline, not leftover
+# vendor run .#deploy-rs-switch. A missing flag throws. Refuses
+# check-jsonschema and deployChecks.
 #
-#   nix-instantiate --eval --strict tests/deploy-rs-rollback.nix
+#   nix-instantiate --eval --strict --builders '' tests/deploy-rs-rollback.nix
 #
 # The flake check calls this file with { lib, deploy }. That call runs
 # the same source checks plus the evaluated node. Standalone eval does
@@ -59,6 +61,70 @@ let
 
   hasLine = needle: builtins.any (line: line == needle) (splitLines justText);
 
+  startsComment =
+    line:
+    let
+      t = builtins.head (
+        builtins.match "[[:space:]]*(.*)" line ++ [ line ]
+      );
+    in
+    t != "" && builtins.substring 0 1 t == "#";
+
+  commandLinesOf =
+    text:
+    builtins.concatStringsSep "\n" (
+      builtins.filter (line: line != "" && !(startsComment line)) (splitLines text)
+    );
+
+  recipeBody =
+    just: header:
+    let
+      lines = splitLines just;
+      take =
+        found: acc: rest:
+        if rest == [ ] then
+          acc
+        else
+          let
+            line = builtins.head rest;
+            rest' = builtins.tail rest;
+            first = if line == "" then "" else builtins.substring 0 1 line;
+          in
+          if !found then
+            if line == header then
+              take true acc rest'
+            else
+              take false acc rest'
+          else if line == "" || first == " " || first == "\t" then
+            take true (acc ++ [ line ]) rest'
+          else
+            acc;
+    in
+    builtins.concatStringsSep "\n" (take false [ ] lines);
+
+  indexOf =
+    needle: hay:
+    let
+      parts = builtins.split (escapeRegex needle) hay;
+    in
+    if builtins.length parts == 1 then
+      null
+    else
+      builtins.stringLength (builtins.elemAt parts 0);
+
+  pipelineBody = recipeBody justText "_deploy-pipeline extra_deploy_flag *args:";
+  pipelineCmd = commandLinesOf pipelineBody;
+  deployBody = recipeBody justText "deploy *args:";
+  dryBody = recipeBody justText "deploy-dry-run *args:";
+  vendorStore = "/mnt/hdd/projects/server/vendor/nix-store";
+  sshNgSignStore = "ssh-ng://root@surmount-1?remote-store=" + vendorStore;
+  activatable = "deploy.nodes.mail-vps.profiles.system.path";
+  iBuild = indexOf activatable pipelineCmd;
+  iRehearse = indexOf "deploy-copy-rehearsal" pipelineCmd;
+  iSign = indexOf "store sign" pipelineCmd;
+  iDaemon = indexOf "--to daemon" pipelineCmd;
+  iRemote = indexOf "--remote-build" pipelineCmd;
+
   sourceProblems =
     if hasInfix "check-jsonschema" nodeText || hasInfix "deployChecks" nodeText then
       "nix/deploy-node.nix must not reference check-jsonschema or deployChecks"
@@ -108,13 +174,13 @@ let
     else if hasInfix "deploy = import ./nix/deploy-app.nix" flakeText then
       "horizon apps.deploy must not interpolate nix/deploy-app.nix"
     else if !hasInfix "deploy-rs-switch = import ./nix/deploy-app.nix" flakeText then
-      "flake apps.deploy-rs-switch must import nix/deploy-app.nix"
+      "leftover vendor tool flake apps.deploy-rs-switch must import nix/deploy-app.nix; not just deploy inner"
     else if !hasInfix "vendorDryRun = false" flakeText then
-      "horizon apps.deploy vendor inner must set vendorDryRun = false"
+      "leftover horizon nix run .#deploy vendor inner must set vendorDryRun = false; not just deploy inner"
     else if !hasInfix "run .#deploy-rs-switch" horizonText then
-      "horizon vendor SSH driver must run .#deploy-rs-switch"
+      "leftover horizon nix run .#deploy driver may run leftover vendor .#deploy-rs-switch; just deploy inner must not"
     else if !hasInfix "--dry-run" horizonText then
-      "horizon vendor dry-run inner must pass --dry-run so dry-run realizes deploy-rs on vendor"
+      "leftover horizon nix run .#deploy-dry-run driver must pass --dry-run; not just deploy inner"
     else if hasInfix ''"deploy"'' appsText then
       "nix run .#deploy must not be the surmount-deploy-host argv0 symlink"
     else if !hasInfix ''"deploy-dry-run"'' appsText then
@@ -127,15 +193,57 @@ let
       "just deploy recipe is missing"
     else if !hasLine "deploy-dry-run *args:" then
       "just deploy-dry-run recipe is missing"
+    else if pipelineBody == "" then
+      "just deploy must use _deploy-pipeline extra_deploy_flag *args:"
+    else if !hasInfix "_deploy-pipeline" deployBody then
+      "just deploy must call _deploy-pipeline"
+    else if !hasInfix "_deploy-pipeline" dryBody then
+      "just deploy-dry-run must call _deploy-pipeline"
+    else if !hasInfix "--dry-run" dryBody then
+      "just deploy-dry-run must pass --dry-run into _deploy-pipeline"
+    else if hasInfix "--dry-run" deployBody then
+      "just deploy must not pass --dry-run into _deploy-pipeline"
+    else if hasInfix "run .#deploy-rs-switch" pipelineCmd then
+      "just deploy inner must not be leftover vendor run .#deploy-rs-switch"
+    else if !hasInfix activatable pipelineCmd then
+      "just deploy step 1 must vendor-store build deploy.nodes.mail-vps.profiles.system.path"
+    else if !hasInfix ("--store " + vendorStore) pipelineCmd then
+      "just deploy step 1 must use vendor --store"
+    else if !hasInfix "deploy-copy-rehearsal" pipelineCmd then
+      "just deploy step 2 must run deploy-copy-rehearsal before --to daemon"
+    else if !hasInfix "store sign" pipelineCmd || !hasInfix sshNgSignStore pipelineCmd then
+      "just deploy step 3 must nix store sign via ssh-ng://root@surmount-1?remote-store=vendor"
+    else if !hasInfix "SURMOUNT_BUILDER_SECRET_KEY_FILE" pipelineCmd then
+      "just deploy step 3 must sign with SURMOUNT_BUILDER_SECRET_KEY_FILE"
+    else if !hasInfix "--to daemon" pipelineCmd then
+      "just deploy step 4 must --to daemon before horizon deploy-rs"
+    else if !hasInfix "--skip-checks" pipelineCmd || !hasInfix "--remote-build" pipelineCmd then
+      "just deploy step 4 must run horizon deploy-rs --skip-checks --remote-build from the flake input"
+    else if !hasInfix "IdentityFile" pipelineCmd then
+      "just deploy occupancy IdentityFile lives on horizon"
+    else if hasInfix "ForwardAgent" pipelineCmd then
+      "just deploy must not use ForwardAgent"
+    else if hasInfix "/root/keys" pipelineCmd then
+      "sign is on horizon, not /root/keys"
+    else if hasInfix "require-sigs" pipelineCmd then
+      "do not set require-sigs false"
+    else if hasInfix "path:/mnt/hdd/projects/server" pipelineCmd then
+      "forbidden vendor checkout flake ref path:/mnt/hdd/projects/server"
     else if
-      !hasInfix "IdentityFile" justText
-      || !hasInfix "run .#deploy-rs-switch" justText
-      || !hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" justText
-      || hasInfix ".grok-scratch" justText
+      iBuild == null
+      || iRehearse == null
+      || iSign == null
+      || iDaemon == null
+      || iRemote == null
+      || !(iBuild < iRehearse && iRehearse < iSign && iSign < iDaemon && iDaemon < iRemote)
+    then
+      "just deploy 4-step order must be vendor-store build, rehearsal, ssh-ng store sign, --to daemon, then --remote-build"
+    else if
+      hasInfix ".grok-scratch" justText
       || hasInfix "vendor-deploy-dry-run-systemd.sh" justText
       || hasInfix "script/vendor-deploy.sh" justText
     then
-      "just deploy recipes must be thin SSH to vendor --store run .#deploy-rs-switch"
+      "just deploy must not call grok-scratch or script/vendor-deploy.sh"
     else if builtins.pathExists ../script/vendor-deploy.sh then
       "naive script/vendor-deploy.sh must not be the product helper"
     else

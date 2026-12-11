@@ -87,14 +87,12 @@ Product detail lives under `docs/`. This file is standing law only.
   switch (2026-08-25; narrowed 2026-09-02,
   short names 2026-10-05: `just deploy-dry-run` is required agent work;
   agents may run one `just check-remote` at a time. Agents must not run
-  real `just deploy` unless the operator overrides. Horizon `just deploy`
-  is thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor
-  `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`
-  without `--dry-run`. That is a real switch. Laptop `nix run .#deploy` is
+  `just deploy`. Agents may run `just deploy-dry-run` with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1. Standing `just
+  deploy` law is the four-step pipeline under *Unified just deploy and
+  just deploy-dry-run (operator 2026-12-11)*. Laptop `nix run .#deploy` is
   the old miss, not current recipe law. `just deploy-host` without
   `--dry-run` runs surmount-deploy-host and activates the host. That is a
-  different real switch. Agents must not run either. `just deploy-dry-run`
-  is the same vendor client with `--dry-run`. `just deploy-host -- --dry-run`
+  different real switch. Agents must not run either. `just deploy-host -- --dry-run`
   stays the dry-run. `just deploy-host` has no default target), hypervisor,
   Namecheap **hosted DNSSEC Status** click, or the operator using a TUI they asked to sit in.
   Turning a switch on in the private overlay on horizon
@@ -662,33 +660,29 @@ The explicit equivalent is `just deploy-host -- --dry-run` with the
 target and host-local flags. `just deploy-host` has no default target.
 
 This **narrows** 2026-08-25: dry-run is required agent work. Agents
-must not run real `just deploy` unless the operator overrides.
-Horizon `just deploy` is thin SSH to vendor cwd `/mnt/hdd/projects/server`
-plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store`
-`nix run .#deploy-rs-switch` without `--dry-run`. That is a real switch.
-Laptop `nix run .#deploy` is the old miss, not current recipe law.
-`just deploy-host` with those target flags and no `--dry-run` runs
-surmount-deploy-host and activates the host. That is a different real
-switch. Agents must not run either. `just deploy-dry-run` is the same
-vendor client with `--dry-run`. `just deploy-host -- --dry-run` stays
-the dry-run. Laptop cargo and `BUILD_LOCAL` stay forbidden. Agents may
-run one `just check-remote` at a time. Prove-the-gate leftover law
-stays: do not list a leftover unless the agent cannot do it.
+must not run `just deploy`. Agents may run `just deploy-dry-run` with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1. Standing
+`just deploy` law is the four-step pipeline under *Unified just deploy
+and just deploy-dry-run (operator 2026-12-11)*. Laptop `nix run .#deploy`
+is the old miss, not current recipe law. `just deploy-host` with those
+target flags and no `--dry-run` runs surmount-deploy-host and activates
+the host. That is a different real switch. Agents must not run either.
+`just deploy-host -- --dry-run` stays the dry-run. Laptop cargo and
+`BUILD_LOCAL` stay forbidden. Agents may run one `just check-remote` at
+a time. Prove-the-gate leftover law stays: do not list a leftover unless
+the agent cannot do it.
 
 ## Do not stop before a passing dry-run (operator 2026-11-09)
 
 Never stop until just deploy-dry-run exits 0. The operator will not run
 just deploy until that dry-run passes. Stopping to ask the operator to
 deploy, or ending the task before a green dry-run, wastes the
-operator's time. The agent runs the dry-run. Agents must not run real
-`just deploy` unless the operator overrides. Horizon `just deploy` is
-thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor
-`--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`
-without `--dry-run`. That is a real switch. Laptop `nix run .#deploy` is
+operator's time. The agent runs the dry-run. Agents must not run
+`just deploy`. Agents may run `just deploy-dry-run` with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1. Standing `just
+deploy` law is the four-step pipeline under *Unified just deploy and
+just deploy-dry-run (operator 2026-12-11)*. Laptop `nix run .#deploy` is
 the old miss, not current recipe law. `just deploy-host` without
 `--dry-run` runs surmount-deploy-host and activates the host. That is a
-different real switch. Agents must not run either. `just deploy-dry-run`
-is the same vendor client with `--dry-run`. `just deploy-host -- --dry-run`
+different real switch. Agents must not run either. `just deploy-host -- --dry-run`
 stays the dry-run.
 
 See *A green dry-run is not a successful deploy (operator 2026-11-25)*.
@@ -756,10 +750,9 @@ The proof is a process list during the compile with more than one of
 rustc, cc1, cc1plus, or ninja, and a busy-CPU count from that same
 sample.
 
-Horizon `just deploy-dry-run` is thin SSH plus vendor
-`--store /mnt/hdd/projects/server/vendor/nix-store`
-`nix run .#deploy-rs-switch -- --dry-run`. It is not laptop
-`nix run .#deploy-dry-run`. It must not
+Horizon `just deploy-dry-run` follows the four-step pipeline under
+*Unified just deploy and just deploy-dry-run (operator 2026-12-11)*.
+It is not laptop `nix run .#deploy-dry-run`. It must not
 lead with a second `nix-instantiate` of the mail-host config. The
 checks in `tests/dry-run-reveals-deploy.nix` fail that build from
 inside the Nix graph. A green dry-run is not a successful `just
@@ -914,21 +907,64 @@ Cannot build '/nix/store/ndh915n4qfqpj12fbk3a2s2lxqgisd9j-auditable-cargo-1.100.
 
 That class includes laptop realize of deploy-rs against rustc 1.85.0 / glibc 2.40-66, fetching from the binary cache onto horizon `/nix/store` (python3-minimal-3.12.9 / python3.14), then copying bootstrap `.drv` paths to `ssh-ng://nixbuilder@surmount-1`.
 
-Horizon `apps.deploy` and `apps.deploy-dry-run` are vendor SSH drivers. Vendor-only `apps.deploy-rs-switch` is `nix/deploy-app.nix`. Vendor inner dry-run is vendor `--store` `run .#deploy-rs-switch -- --dry-run`. Vendor inner of `just deploy` is vendor `--store` `run .#deploy-rs-switch` without `--dry-run`. Agents still must not run real `just deploy`.
+Horizon `apps.deploy` and `apps.deploy-dry-run` must not realize deploy-rs as a laptop Nix client. Vendor-only `apps.deploy-rs-switch` is `nix/deploy-app.nix`. Standing `just deploy` and `just deploy-dry-run` follow the four-step pipeline under *Unified just deploy and just deploy-dry-run (operator 2026-12-11)*. Agents must not run `just deploy`.
 
 A green vendor `surmount-deploy-host --dry-run` is not proof `just deploy` will succeed. The dry-run must fail this deploy-rs / horizon-copy / unsigned-cargo class. Do not set `require-sigs` false. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## just deploy and just deploy-dry-run are the same vendor client (operator 2026-12-08)
 
-Vendor dry-run of a different client is not evidence that `just deploy` is safe. `just deploy` and `just deploy-dry-run` are the same vendor client. The difference is `--dry-activate` versus real activate. Agents still must not run real `just deploy`. Horizon justfile recipes must not be laptop `nix run .#deploy` or `nix run .#deploy-dry-run`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+Vendor dry-run of a different client is not evidence that `just deploy` is safe. `just deploy` and `just deploy-dry-run` share the four-step pipeline under *Unified just deploy and just deploy-dry-run (operator 2026-12-11)*. The last-step difference is deploy-rs `--dry-activate` versus a real switch. Agents must not run `just deploy`. Agents may run `just deploy-dry-run` with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1. Horizon justfile recipes must not be laptop `nix run .#deploy` or `nix run .#deploy-dry-run`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Vendor helper is justfile thin SSH plus vendor nix --store run .#deploy-rs-switch (operator 2026-12-09)
 
-The vendor helper is horizon justfile thin SSH to vendor cwd `/mnt/hdd/projects/server` plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `nix run .#deploy-rs-switch`. The dry-run recipe adds `--dry-run`. Realize belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/vendor-deploy.sh`. Horizon `just deploy` and `just deploy-dry-run` stay thin SSH to vendor checkout `/mnt/hdd/projects/server`. Inner command is vendor `--store /mnt/hdd/projects/server/vendor/nix-store` `run .#deploy-rs-switch`, with `--dry-run` on the dry-run recipe (`nix/deploy-app.nix` maps `--dry-run` onto `--dry-activate`). 32 jobs, nice 19, idle ionice. Flake ref `.` from that cwd selects `apps.deploy-rs-switch`. deploy-rs then evaluates `path:/root/surmount-path-flake#mail-vps`, a root-owned 0700 staging directory that `nix/deploy-rs-stage-path-flake.sh` fills with the vendor checkout minus `vendor/`, `.git`, `target` and `result*`, plus host-local copied from `SURMOUNT_HOST_LOCAL_DIR` (default `/root/surmount-server/host-local`). A `git+file:` flake of the vendor checkout drops gitignored host-local. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents still must not run real `just deploy`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+Realize for `apps.deploy-rs-switch` belongs in `nix/deploy-app.nix`. It is not `.grok-scratch`. It is not naive `script/vendor-deploy.sh`. Standing `just deploy` and `just deploy-dry-run` follow the four-step pipeline under *Unified just deploy and just deploy-dry-run (operator 2026-12-11)*. They are not thin SSH to vendor `nix run .#deploy-rs-switch`. 32 jobs, nice 19, idle ionice. Forbidden `path:/mnt/hdd/projects/server`. Do not nest `run .#deploy-dry-run`. Do not set `require-sigs` false. Agents must not run `just deploy`. Agents may run `just deploy-dry-run` with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Bound child Nix uses vendor state (operator 2026-12-11)
 
 When `nix run --store <vendor> .#deploy-rs-switch` has already bound vendor files over `/nix/store`, child Nix must pass `--store local?store=/nix/store&state=<vendor>/nix/var/nix` so the vendor DB at `<vendor>/nix/var/nix/db/db.sqlite` is used. Nested `--store <vendor>` stays skipped when bound (chown recapture 2026-12-08). When unbound, keep `--store "$extra"`. The same `store_args` from `nix/deploy-app.nix` is used at store sign, child nix, and nix-instantiate. Do not talk to the live daemon. Vendor store path: `/mnt/hdd/projects/server/vendor/nix-store`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
+## Unified just deploy and just deploy-dry-run (operator 2026-12-11)
+
+`just deploy` and `just deploy-dry-run` share one pipeline. The only
+last-step difference is deploy-rs `--dry-activate` versus a real switch.
+They are not thin SSH to vendor `nix run .#deploy-rs-switch`. Laptop
+`nix run .#deploy` is the old miss, not current recipe law.
+
+The standing four-step law is this:
+
+1. The vendor store on surmount-1 is the build store for
+   `deploy.nodes.mail-vps.profiles.system.path`. That path is the
+   activatable profile, not the toplevel.
+2. Horizon signs with `~/.ssh/surmount-builder-1.nix-signing.sec` (optional override `SURMOUNT_BUILDER_SECRET_KEY_FILE`) via
+   `nix store sign --store ssh-ng://root@surmount-1?remote-store=<vendor>`.
+   That command uses `NIX_SSHOPTS` and does not use ForwardAgent. The
+   private key never lives on surmount-1. Do not mint new keys.
+3. `--to daemon` on surmount-1 imports the signed closure.
+   `extra-trusted-public-keys` adds `surmount-builder-1` only when live
+   `nix config show trusted-public-keys` lacks that key. `require-sigs`
+   stays true. Trusted keys stay `cache.nixos.org-1` plus the existing
+   builder public key.
+4. Then horizon runs deploy-rs from the flake input with
+   `--skip-checks --remote-build`. The pipeline asserts that the
+   evaluated profile path equals the built activatable path.
+
+`just deploy-copy-rehearsal` runs before `--to daemon`. Dry-run writes
+live `/nix/store` and does not switch `/nix/var/nix/profiles/system`,
+`/run/current-system`, or services.
+
+Horizon exact-syncs `~/.local/share/surmount/host-local` onto
+`/root/surmount-server/host-local`. That copy must not leave stray
+files. That destination is never `/mnt/hdd/projects/server/host-local`.
+This plan must not add host-local to horizon's store.
+
+Agents must not run `just deploy`. Agents may run `just deploy-dry-run`
+with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1.
+
+Do not hardcode `/home/hunter` in the justfile or in deploy scripts. Use
+`SURMOUNT_SSH_KEY` or `home_directory()`. Keep one vendor Nix client.
+Say vendor. A green dry-run is not a successful deploy.
+
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Vendor sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)
 
@@ -976,20 +1012,23 @@ Port 22 stays open. Do not name a VPN product. See also:
 
 ## deploy-rs --checksigs and wrap fail-closed test -r (operator 2026-12-09)
 
-deploy-rs `--skip-checks` without `--checksigs` is the current unsigned
-copy path. This land adds `--checksigs` on both wrap execs
-(`nix/deploy-app.nix` lines 192 and 194). Never wrap-authored
-`--no-check-sigs`. Never `require-sigs` false.
+deploy-rs `--skip-checks` without `--checksigs` was the unsigned copy
+path. After the signed `--to daemon` import, horizon deploy-rs from the
+flake input uses `--skip-checks --remote-build`. That is the standing
+pipeline under *Unified just deploy and just deploy-dry-run (operator
+2026-12-11)*. Never wrap-authored `--no-check-sigs`. Never
+`require-sigs` false.
 
-Key transport is the quiet justfile remote export defaulting to
-`/root/keys/surmount-builder-1.sec`. Path string only. Never a Nix path
+Signing is on horizon with the key at `~/.ssh/surmount-builder-1.nix-signing.sec` (optional override `SURMOUNT_BUILDER_SECRET_KEY_FILE`). The secret
+key never lives on surmount-1. Path string only. Never a Nix path
 literal of that file. Never `secret-key-files`. Agents never read the
-secret. Agents run dest-contract as nixbuilder and cannot touch
-`/root/keys`. Wrap fail-closed `test -r` before any copy.
+secret. Wrap fail-closed `test -r` of that horizon file before any copy.
 
-Dest-contract cannot touch `/root/keys`. Throwaway key in a nixbuilder
-temp dir. Vendor bind replaces only `/nix/store`. See also:
-[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+Dest-contract must not put `/root/keys` or `SURMOUNT_BUILDER_SECRET_KEY_FILE`
+on the SSH payload. Throwaway key in a nixbuilder temp dir is for
+dest-contract only. Vendor bind replaces only `/nix/store`. See also
+[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) and the heading
+*Unified just deploy and just deploy-dry-run (operator 2026-12-11)*.
 
 ## Secrets are host files; host-local is not secrets (operator 2026-12-09)
 
@@ -1029,9 +1068,10 @@ generation 73 (`ida79kq8`) in the boot menu. Later `just deploy` runs keep
 deploy-rs automatic rollback.
 
 After leftover step 0, later deploys are `just deploy-dry-run` then real
-`just deploy`, signed and with `--checksigs` on. Agents still must not run
-real `just deploy` unless the Operator overrides. A green dry-run is not a
-successful deploy. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+`just deploy` under the four-step pipeline in *Unified just deploy and
+just deploy-dry-run (operator 2026-12-11)*. Agents must not run
+`just deploy`. Agents may run `just deploy-dry-run` with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1. A green dry-run is
+not a successful deploy. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Vendor re-sync ownership gate (operator 2026-12-09)
 
@@ -1151,16 +1191,13 @@ nothing, or to wait, when leftover is `just check-remote`, then
 not cancel that slice. Agents never reboot. Keep the Eternal Terminal
 window. Agents may run one `just check-remote` at a time, then named
 eval and `just deploy-dry-run`, and report those results. Agents must
-not run real `just deploy` unless the operator overrides. Horizon
-`just deploy` is thin SSH to vendor cwd `/mnt/hdd/projects/server`
-plus vendor `--store /mnt/hdd/projects/server/vendor/nix-store`
-`nix run .#deploy-rs-switch` without `--dry-run`. That is a real switch.
-Laptop `nix run .#deploy` is the old miss, not current recipe law.
-`just deploy-host` without `--dry-run` runs surmount-deploy-host and
-activates the host. That is a different real switch. Agents must not
-run either. `just deploy-dry-run` is the same vendor client with
-`--dry-run`. `just deploy-host -- --dry-run` stays the dry-run.
-`just deploy-host` has no default target.
+not run `just deploy`. Agents may run `just deploy-dry-run` with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1. Standing `just
+deploy` law is the four-step pipeline under *Unified just deploy and
+just deploy-dry-run (operator 2026-12-11)*. Laptop `nix run .#deploy` is
+the old miss, not current recipe law. `just deploy-host` without
+`--dry-run` runs surmount-deploy-host and activates the host. That is a
+different real switch. Agents must not run either. `just deploy-host -- --dry-run`
+stays the dry-run. `just deploy-host` has no default target.
 
 Comprehensive residual means finish the **named leftover slices**. Do **not**
 invent unlocked tracks. Do not start an MX flip, a DMARC `p=reject`

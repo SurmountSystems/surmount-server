@@ -1,9 +1,44 @@
 # Contract: every just recipe is one nix run line, or a dependency list,
-# except deploy and deploy-dry-run, which are thin SSH to vendor
-# --store run .#deploy-rs-switch, and deploy-copy-rehearsal, which is
-# thin SSH with bulk live path-info --stdin and no deploy-rs-switch.
-# A laptop nix run of those names fails this file.
-{ lib }:
+# except _deploy-pipeline (four-step helper), deploy and deploy-dry-run
+# (call that helper; only --dry-run differs), and deploy-copy-rehearsal
+# (thin SSH with bulk live path-info --stdin). A laptop nix run of those
+# names fails this file. Occupancy serialized: do not overlap vendor
+# --store clients.
+{
+  lib ? rec {
+    inherit (builtins) concatStringsSep filter;
+    hasInfix = needle: hay: builtins.replaceStrings [ needle ] [ "" ] hay != hay;
+    hasPrefix = prefix: s: builtins.substring 0 (builtins.stringLength prefix) s == prefix;
+    splitString = sep: s: builtins.filter builtins.isString (builtins.split sep s);
+    concatMap = f: xs: builtins.concatLists (map f xs);
+    optional = b: x: if b then [ x ] else [ ];
+    trim =
+      s:
+      let
+        isSpace = c: c == " " || c == "\t" || c == "\r";
+        dropLeft =
+          t:
+          if t == "" then
+            t
+          else if isSpace (builtins.substring 0 1 t) then
+            dropLeft (builtins.substring 1 (builtins.stringLength t - 1) t)
+          else
+            t;
+        dropRight =
+          t:
+          let
+            n = builtins.stringLength t;
+          in
+          if t == "" then
+            t
+          else if isSpace (builtins.substring (n - 1) 1 t) then
+            dropRight (builtins.substring 0 (n - 1) t)
+          else
+            t;
+      in
+      dropRight (dropLeft s);
+  },
+}:
 let
   just = builtins.readFile ../justfile;
   apps = builtins.readFile ../nix/just-recipe-apps.nix;
@@ -30,6 +65,7 @@ let
     "e2e:"
     "e2e-host:"
     "publish *args:"
+    "_deploy-pipeline extra_deploy_flag *args:"
     "deploy *args:"
     "deploy-dry-run *args:"
     "deploy-copy-rehearsal toplevel:"
@@ -109,6 +145,9 @@ let
     "deploy"
     "deploy-dry-run"
   ];
+  pipelineRecipes = [
+    "_deploy-pipeline"
+  ];
   copyRehearsalRecipes = [ "deploy-copy-rehearsal" ];
 
   skipLine =
@@ -187,25 +226,54 @@ let
           h = headerOf line;
           body = takeBody (i + 1);
           want = "nix run .#${h.name} -- \"$@\"";
+          isCommentCmd =
+            line:
+            let
+              t = lib.trim line;
+            in
+            t == "" || lib.hasPrefix "#" t;
+          pipelineBlob = builtins.concatStringsSep "\n" (
+            builtins.filter (c: !(isCommentCmd c)) body.cmds
+          );
           cmd = if body.cmds == [ ] then "" else builtins.head body.cmds;
           thinSshProblem =
-            if
-              !(lib.hasInfix "ssh" cmd)
-              || !(lib.hasInfix "IdentityFile" cmd)
-              || !(lib.hasInfix "id_ed25519" cmd)
-              || !(lib.hasInfix "BatchMode=yes" cmd)
-              || !(lib.hasInfix "IdentitiesOnly=yes" cmd)
-              || !(lib.hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" cmd)
-              || !(lib.hasInfix "run .#deploy-rs-switch" cmd)
-              || lib.hasInfix ".grok-scratch" cmd
-              || lib.hasInfix "vendor-deploy-dry-run-systemd.sh" cmd
-              || lib.hasInfix "script/vendor-deploy.sh" cmd
-            then
-              "recipe ${h.name} must be thin SSH to vendor --store run .#deploy-rs-switch, not grok-scratch and not a laptop Nix client: ${cmd}"
-            else if lib.hasInfix "nix run .#" cmd then
+            if lib.hasInfix "nix run .#" cmd then
               "recipe ${h.name} must not be a laptop nix run: ${cmd}"
+            else if !(lib.hasInfix "_deploy-pipeline" cmd) then
+              "recipe ${h.name} must call _deploy-pipeline: ${cmd}"
             else if h.name == "deploy-dry-run" && !(lib.hasInfix "--dry-run" cmd) then
-              "recipe deploy-dry-run vendor inner must pass --dry-run: ${cmd}"
+              "recipe deploy-dry-run must pass --dry-run to _deploy-pipeline: ${cmd}"
+            else if h.name == "deploy" && lib.hasInfix "--dry-run" cmd then
+              "recipe deploy must not pass --dry-run: ${cmd}"
+            else
+              null;
+          pipelineProblem =
+            if
+              !(lib.hasInfix "ssh" pipelineBlob)
+              || !(lib.hasInfix "IdentityFile" pipelineBlob)
+              || !(lib.hasInfix "id_ed25519" pipelineBlob)
+              || !(lib.hasInfix "BatchMode=yes" pipelineBlob)
+              || !(lib.hasInfix "IdentitiesOnly=yes" pipelineBlob)
+              || !(lib.hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" pipelineBlob)
+              || !(lib.hasInfix "store sign" pipelineBlob)
+              || !(lib.hasInfix "ssh-ng://root@surmount-1?remote-store=" pipelineBlob)
+              || !(lib.hasInfix "deploy-copy-rehearsal" pipelineBlob)
+              || !(lib.hasInfix "--to daemon" pipelineBlob)
+              || !(lib.hasInfix "--remote-build" pipelineBlob)
+              || !(lib.hasInfix "extra-trusted-public-keys" pipelineBlob)
+              || !(lib.hasInfix ''"$deploy_bin/bin/deploy"'' pipelineBlob)
+              || lib.hasInfix ''copy --to ssh://root@surmount-1 "$deploy_bin"'' pipelineBlob
+              || lib.hasInfix ''"$target" -- "$deploy_bin/bin/deploy"'' pipelineBlob
+              || lib.hasInfix "run .#deploy-rs-switch" pipelineBlob
+              || lib.hasInfix "path:/mnt/hdd/projects/server" pipelineBlob
+              || lib.hasInfix "/root/keys" pipelineBlob
+              || lib.hasInfix ".grok-scratch" pipelineBlob
+              || lib.hasInfix "vendor-deploy-dry-run-systemd.sh" pipelineBlob
+              || lib.hasInfix "script/vendor-deploy.sh" pipelineBlob
+            then
+              "recipe ${h.name} must be the four-step helper, not /root/keys, not grok-scratch, not a leftover vendor switcher"
+            else if lib.hasInfix "nix run .#" pipelineBlob then
+              "recipe ${h.name} must not be a laptop nix run"
             else
               null;
           copyRehearsalProblem =
@@ -228,10 +296,12 @@ let
           bodyProblem =
             if body.cmds == [ ] then
               if h.deps == "" then "recipe ${h.name} has an empty body" else null
-            else if builtins.length body.cmds != 1 then
+            else if !(builtins.elem h.name pipelineRecipes) && builtins.length body.cmds != 1 then
               "recipe ${h.name} has ${toString (builtins.length body.cmds)} command lines"
             else if builtins.elem h.name thinSshRecipes then
               thinSshProblem
+            else if builtins.elem h.name pipelineRecipes then
+              pipelineProblem
             else if builtins.elem h.name copyRehearsalRecipes then
               copyRehearsalProblem
             else if cmd != want then
@@ -265,6 +335,8 @@ let
     in
     if direct then
       [ ]
+    else if lib.hasPrefix "_" name then
+      [ ]
     else if inApps then
       [ ]
     else
@@ -280,7 +352,19 @@ let
   ) recurseIfReplaced;
 
   fileProblems =
-    (if lib.hasInfix "#!/" just then [ "justfile still has a shebang" ] else [ ])
+    (if lib.hasInfix "#!/usr/bin/env bash" just then [ ] else [ ])
+    ++ (
+      if lib.hasInfix "/root/keys" just then
+        [ "justfile must not put /root/keys on the remote SSH payload" ]
+      else
+        [ ]
+    )
+    ++ (
+      if lib.hasInfix "/home/hunter" just then
+        [ "justfile must not hardcode /home/hunter" ]
+      else
+        [ ]
+    )
     ++ (
       if lib.hasInfix "alias private-data := check-private-data" just then
         [ ]

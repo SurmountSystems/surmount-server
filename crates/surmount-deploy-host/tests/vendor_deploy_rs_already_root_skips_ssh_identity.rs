@@ -16,12 +16,15 @@
 //! SAMPLE=`2026-12-09T04:56:39Z` `ROOT_ID_ED25519=no` `ROOT_SSH_DIR=no`
 //! `HUNTER_ID_ON_GUEST=no`. Occupancy IdentityFile lives on horizon.
 //! Wrap leftover 4 closed: vendor wrap no longer uses `nsenter -t 1 -m`
-//! in `childSsh`. Already-root vendor helper skips ssh IdentityFile.
-//! Dry-activate local-exec is `writeShellScriptBin "ssh"`. Non-dry wrap
-//! execs frozen vendor store ssh (`SURMOUNT_FROZEN_SSH`). Do not put
-//! `pkgs.openssh` on wrap PATH. Do not nsenter pid 1. Do not overrideAttrs
-//! wrap `pkgs.openssh`. Do not set `require-sigs` false. Do not use flake
-//! ref `path:/mnt/hdd/projects/server`. Agents still must not run real
+//! in `childSsh`. Already-root vendor helper does not pass ssh
+//! IdentityFile. Child ssh execs frozen live ssh (`SURMOUNT_FROZEN_SSH`)
+//! via `writeShellScriptBin "ssh"`. Child nix always runs real `nix copy
+//! --to ssh://`. Do not skip copy on `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE`.
+//! Do not stub ssh with eval of the remote command. Sign is on horizon,
+//! not `/root/keys`. Do not put `pkgs.openssh` on wrap PATH. Do not
+//! nsenter pid 1. Do not overrideAttrs wrap `pkgs.openssh`. Do not set
+//! `require-sigs` false. Do not use flake ref
+//! `path:/mnt/hdd/projects/server`. Agents still must not run real
 //! `just deploy`.
 
 const UNIQUE_REMAINING: &str = "no such identity: /root/.ssh/id_ed25519: No such file or directory";
@@ -32,6 +35,10 @@ const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 
 fn app_text() -> &'static str {
     include_str!("../../../nix/deploy-app.nix")
+}
+
+fn just_text() -> &'static str {
+    include_str!("../../../justfile")
 }
 
 fn non_comment_lines(text: &str) -> Vec<&str> {
@@ -57,27 +64,46 @@ fn vendor_deploy_rs_already_root_skips_ssh_identity() {
     );
 
     let app_cmd = command_text(app_text());
+    let just_cmd = command_text(just_text());
     assert!(
-        app_cmd.contains("writeShellScriptBin \"ssh\""),
-        "deploy-app.nix vendor childNixPath must PATH-first writeShellScriptBin ssh so already-root vendor inner execs the remote command locally; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_DENIED}; also {UNIQUE_SSH_CONN}"
+        app_cmd.contains("writeShellScriptBin \"ssh\"") && app_cmd.contains("SURMOUNT_FROZEN_SSH"),
+        "child ssh must exec real frozen ssh via writeShellScriptBin ssh; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_DENIED}; also {UNIQUE_SSH_CONN}"
+    );
+    assert!(
+        !app_cmd.contains("eval \"$1\""),
+        "deploy-app.nix must not stub dry-run ssh with eval of the remote command; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !app_cmd.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE"),
+        "deploy-app.nix must not skip copy --to ssh:// on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        app_cmd.contains("ssh://") && app_cmd.contains("ssh-ng://"),
+        "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app_cmd.contains("nsenter"),
-        "do not nsenter pid 1; leftover 4 closed; already-root ssh stub must eval the remote command locally; unique remaining {UNIQUE_REMAINING}"
+        "do not nsenter pid 1; leftover 4 closed; frozen live ssh must exec SURMOUNT_FROZEN_SSH; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app_cmd.contains("pkgs.openssh"),
-        "do not put pkgs.openssh on vendor wrap PATH; already-root local-exec ssh stub is writeShellScriptBin ssh; unique remaining {UNIQUE_REMAINING}"
+        "do not put pkgs.openssh on vendor wrap PATH; frozen live ssh is writeShellScriptBin ssh; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app_cmd.contains("IdentityFile"),
-        "already-root vendor helper skips ssh IdentityFile; wrap command text must not pass IdentityFile; unique remaining {UNIQUE_REMAINING}"
+        "already-root vendor helper does not pass ssh IdentityFile; wrap command text must not pass IdentityFile; occupancy IdentityFile lives on horizon; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        app_cmd.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE")
-            && app_cmd.contains("-o|-i|")
-            && app_cmd.contains("eval \"$1\""),
-        "dry-activate ssh stub must skip -o IdentityFile then eval the remote command locally; unique remaining {UNIQUE_REMAINING}"
+        !app_cmd.contains("/root/keys") && !just_cmd.contains("/root/keys"),
+        "sign is on horizon, not /root/keys; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        just_cmd.contains("store sign") && just_cmd.contains("SURMOUNT_BUILDER_SECRET_KEY_FILE"),
+        "justfile must nix store sign on horizon with SURMOUNT_BUILDER_SECRET_KEY_FILE; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        app_cmd.contains("--checksigs"),
+        "deploy-app.nix must keep --checksigs; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app_cmd.contains("require-sigs"),

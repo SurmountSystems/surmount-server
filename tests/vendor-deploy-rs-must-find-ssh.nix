@@ -1,7 +1,9 @@
-# Vendor `run .#deploy-rs-switch -- --dry-run` must find ssh after
-# the profile builds, without wrapping OpenSSH, and must not nix copy
-# the profile onto live NVMe /nix/store. Eval-only. Does not build the
-# mail host.
+# Leftover vendor tool `.#deploy-rs-switch` must find ssh after the
+# profile builds, without wrapping OpenSSH. This dest-contract is not
+# just deploy. just deploy inner is the 4-step pipeline. Child nix
+# always runs real nix copy --to ssh:// and ssh-ng://. Child ssh execs
+# frozen live ssh. Sign is on horizon, not /root/keys. Eval-only. Does
+# not build the mail host.
 #
 # Recapture START=2026-12-09T04:24:14Z END=2026-12-09T04:51:43Z EXIT=1
 # unique remaining:
@@ -13,13 +15,13 @@
 # openssh-10.5p1 43zp0r02. Vendor store does not contain that path
 # (SAMPLE=2026-12-09T04:55:33Z EXTRA_HAS_LIVE_SSH=no). Vendor
 # --store bind makes live ssh dangle. Wrap PATH must not add OpenSSH.
-# Wrap PATH has pkgs.coreutils. Dry-run sets
-# SURMOUNT_DEPLOY_RS_DRY_ACTIVATE so child nix no-ops nix copy --to
-# ssh:// and ssh-ng:// onto NVMe. Local-exec ssh stub is
-# writeShellScriptBin ssh. Do not nsenter pid 1. Do not overrideAttrs
-# wrap. Do not set require-sigs false.
+# Wrap PATH has pkgs.coreutils. Frozen live ssh is SURMOUNT_FROZEN_SSH
+# via writeShellScriptBin ssh. Do not stub dry-run ssh with eval of
+# the remote command. Do not skip copy on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE.
+# Do not nsenter pid 1. Do not overrideAttrs wrap. Do not set
+# require-sigs false. See also GitHub issue 50.
 #
-#   nix-instantiate --eval --strict -A ok tests/vendor-deploy-rs-must-find-ssh.nix
+#   nix-instantiate --eval --strict --builders '' tests/vendor-deploy-rs-must-find-ssh.nix
 let
   hasInfix =
     needle: hay:
@@ -44,6 +46,7 @@ let
   uniqueCopy = "Failed to push profile system to node mail-vps: Copy exited with status 1";
 
   app = builtins.readFile ../nix/deploy-app.nix;
+  flake = builtins.readFile ../flake.nix;
   startsComment =
     line:
     let
@@ -60,6 +63,7 @@ let
     t != "" && builtins.substring 0 1 t == "#";
   commandLines = builtins.filter (line: !startsComment line) (splitLines app);
   commandText = builtins.concatStringsSep "\n" commandLines;
+  leftoverSwitchImport = "deploy-rs-switch = import ./nix/deploy-app.nix";
 in
 assert hasInfix uniqueRemaining uniqueRemaining;
 assert hasInfix uniqueSshConn uniqueSshConn;
@@ -89,28 +93,48 @@ assert
     + uniqueCopy
   );
 assert
-  hasInfix "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" commandText
+  !(hasInfix "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" commandText)
   || throw (
-    "deploy-app.nix must set SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 on vendor dry-activate so child nix can skip ssh copy onto NVMe; unique remaining "
+    "deploy-app.nix must not skip copy --to ssh:// on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE; unique remaining "
     + uniqueCopy
   );
 assert
   hasInfix "ssh://" commandText && hasInfix "ssh-ng://" commandText
   || throw (
-    "deploy-app.nix child nix must recognize nix copy --to ssh:// and ssh-ng:// during dry-activate; unique remaining "
-    + uniqueCopy
+    "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining " + uniqueCopy
   );
 assert
-  hasInfix "writeShellScriptBin \"ssh\"" commandText
+  hasInfix "SURMOUNT_FROZEN_SSH" commandText
+  && hasInfix "writeShellScriptBin \"ssh\"" commandText
   || throw (
-    "dry-activate local-exec ssh stub must be writeShellScriptBin ssh, not pkgs.openssh; unique remaining "
+    "child ssh must exec real frozen ssh via writeShellScriptBin ssh, not pkgs.openssh; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  !(hasInfix "eval \"$1\"" commandText)
+  || throw (
+    "deploy-app.nix must not stub dry-run ssh with eval of the remote command; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  hasInfix "--checksigs" commandText
+  || throw ("deploy-app.nix must keep --checksigs; unique remaining " + uniqueRemaining);
+assert
+  !(hasInfix "/root/keys" commandText)
+  || throw (
+    "sign is on horizon, not /root/keys; deploy-app.nix must not put /root/keys on the wrap; unique remaining "
+    + uniqueRemaining
+  );
+assert
+  builtins.any (line: hasInfix leftoverSwitchImport line) (splitLines flake)
+  || throw (
+    "leftover vendor tool flake apps.deploy-rs-switch must import nix/deploy-app.nix; not just deploy inner; unique remaining "
     + uniqueRemaining
   );
 assert
   !(hasInfix "nsenter" commandText)
   || throw (
-    "dry-activate local-exec must not nsenter pid 1 mount namespace (live NVMe /nix/store); unique remaining "
-    + uniqueCopy
+    "frozen live ssh must not nsenter pid 1 mount namespace; unique remaining " + uniqueCopy
   );
 assert
   !(hasInfix "require-sigs" commandText)

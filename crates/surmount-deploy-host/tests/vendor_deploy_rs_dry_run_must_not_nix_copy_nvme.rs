@@ -17,12 +17,14 @@
 //! (`SAMPLE=2026-12-09T04:55:33Z` `EXTRA_HAS_LIVE_SSH=no`). Vendor
 //! `--store` bind makes live ssh dangle. Wrapping `pkgs.openssh` is
 //! forbidden (linux-pam / systemd / util-linux recursion). Wrap PATH
-//! still has `pkgs.coreutils`. Dry-run destination is vendor store
-//! dry-activate: child nix no-ops `nix copy --to ssh://` /
-//! `ssh-ng://` when `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1`. A local-exec
-//! `ssh` stub is not OpenSSH. Do not set `require-sigs` false. Do not
-//! use flake ref `path:/mnt/hdd/projects/server`. Agents still must
-//! not run real `just deploy`.
+//! still has `pkgs.coreutils`. Child nix always runs real `nix copy
+//! --to ssh://` and `ssh-ng://`. Child ssh execs frozen live ssh
+//! (`SURMOUNT_FROZEN_SSH`). Do not skip copy on
+//! `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE`. Do not stub ssh with eval of the
+//! remote command. Sign is on horizon, not `/root/keys`. Do not set
+//! `require-sigs` false. Do not use flake ref
+//! `path:/mnt/hdd/projects/server`. Agents still must not run real
+//! `just deploy`.
 
 const UNIQUE_REMAINING: &str = "Could not find executable 'ssh'";
 const UNIQUE_SSH_CONN: &str = "failed to start SSH connection to 'surmount-1'";
@@ -35,6 +37,7 @@ const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 const RUN_SWITCH: &str = "run .#deploy-rs-switch";
 const LIVE_SSH_PATH: &str = "/run/current-system/sw/bin";
+const FROZEN_ENV: &str = "SURMOUNT_FROZEN_SSH";
 const DRY_ACTIVATE_ENV: &str = "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE";
 
 fn just_text() -> &'static str {
@@ -106,15 +109,26 @@ fn vendor_deploy_rs_dry_run_must_not_nix_copy_nvme() {
     let app = app_text();
     let dry = recipe_body(just, "deploy-dry-run");
     let dry_cmd = command_text(&dry);
+    let just_cmd = command_text(just);
     let app_cmd = command_text(app);
     let reveals = reveals_text();
     let extra_ssh_nix = vendor_ssh_nix_text();
 
     assert!(
-        dry_cmd.contains(&format!("--store {VENDOR_STORE}"))
-            && dry_cmd.contains(RUN_SWITCH)
-            && dry_cmd.contains("--dry-run"),
-        "just deploy-dry-run inner must be vendor `--store` `{RUN_SWITCH} -- --dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
+        dry_cmd.contains("_deploy-pipeline") && dry_cmd.contains("--dry-run"),
+        "just deploy-dry-run must call shared `_deploy-pipeline` with `--dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
+    );
+    assert!(
+        just_cmd.contains(&format!("--store {VENDOR_STORE}")) && just_cmd.contains(RUN_SWITCH),
+        "shared pipeline must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}"
+    );
+    assert!(
+        just_cmd.contains("store sign") && just_cmd.contains("SURMOUNT_BUILDER_SECRET_KEY_FILE"),
+        "justfile must nix store sign on horizon with SURMOUNT_BUILDER_SECRET_KEY_FILE; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !just_cmd.contains("/root/keys") && !app_cmd.contains("/root/keys"),
+        "sign is on horizon, not /root/keys; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         app_cmd.contains("childNixPath"),
@@ -137,25 +151,28 @@ fn vendor_deploy_rs_dry_run_must_not_nix_copy_nvme() {
         "do not put pkgs.openssh into NixOS extraConfig eval (linux-pam / systemd / util-linux recursion); unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        app_cmd.contains(DRY_ACTIVATE_ENV),
-        "deploy-app.nix must set {DRY_ACTIVATE_ENV}=1 on vendor dry-activate so child nix can skip ssh copy onto NVMe; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_COPY}"
+        !app_cmd.contains(DRY_ACTIVATE_ENV),
+        "deploy-app.nix must not skip copy --to ssh:// on {DRY_ACTIVATE_ENV}; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_COPY}"
     );
     assert!(
         app_cmd.contains("ssh://") && app_cmd.contains("ssh-ng://"),
-        "deploy-app.nix child nix must recognize nix copy --to ssh:// and ssh-ng:// during dry-activate; unique remaining {UNIQUE_COPY}: {app_cmd}"
+        "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining {UNIQUE_COPY}: {app_cmd}"
     );
     assert!(
-        app_cmd.contains(&format!("{DRY_ACTIVATE_ENV}:-"))
-            || app_cmd.contains(&format!("{DRY_ACTIVATE_ENV}:-}}")),
-        "child nix must read {DRY_ACTIVATE_ENV} when deciding to skip copy; unique remaining {UNIQUE_COPY}"
+        app.contains("writeShellScriptBin \"ssh\"") && app_cmd.contains(FROZEN_ENV),
+        "child ssh must exec real frozen ssh via writeShellScriptBin ssh, not pkgs.openssh; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        app.contains("writeShellScriptBin \"ssh\""),
-        "dry-activate local-exec ssh stub must be writeShellScriptBin ssh, not pkgs.openssh; unique remaining {UNIQUE_REMAINING}"
+        !app_cmd.contains("eval \"$1\""),
+        "deploy-app.nix must not stub dry-run ssh with eval of the remote command; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        app_cmd.contains("--checksigs"),
+        "deploy-app.nix must keep --checksigs; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app_cmd.contains("nsenter"),
-        "dry-activate local-exec must not nsenter pid 1 mount namespace (that is live NVMe /nix/store); unique remaining {UNIQUE_COPY}"
+        "frozen live ssh must not nsenter pid 1 mount namespace; unique remaining {UNIQUE_COPY}"
     );
     assert!(
         !app_cmd.contains("require-sigs"),
@@ -182,8 +199,10 @@ fn vendor_deploy_rs_dry_run_must_not_nix_copy_nvme() {
         "tests/vendor-deploy-rs-must-find-ssh.nix must fail closed if wrap command text contains pkgs.openssh; unique remaining {UNIQUE_REMAINING}: {extra_ssh_nix}"
     );
     assert!(
-        extra_ssh_nix.contains(DRY_ACTIVATE_ENV) && extra_ssh_nix.contains("ssh-ng://"),
-        "tests/vendor-deploy-rs-must-find-ssh.nix must fail closed unless dry-activate skips nix copy --to ssh:// onto NVMe; unique remaining {UNIQUE_COPY}"
+        extra_ssh_nix.contains("must not skip copy")
+            && extra_ssh_nix.contains("ssh-ng://")
+            && extra_ssh_nix.contains(FROZEN_ENV),
+        "tests/vendor-deploy-rs-must-find-ssh.nix must fail closed unless child nix still runs real copy --to ssh:// and child ssh execs frozen live ssh; unique remaining {UNIQUE_COPY}"
     );
     assert!(
         reveals.contains("hasInfix") && !reveals.contains("readFile ../flake.nix"),

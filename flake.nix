@@ -807,16 +807,17 @@
         }
         // import ./nix/just-recipe-apps.nix { inherit self system; }
         // {
-          # Vendor-only deploy-rs switcher. Horizon nix run .#deploy
-          # must not interpolate this file (unsigned vendor cargo).
+          # Leftover vendor switcher app. just deploy must not call it.
+          # Horizon nix run .#deploy must not interpolate this file
+          # (unsigned vendor cargo).
           deploy-rs-switch = import ./nix/deploy-app.nix {
             inherit system deploy-rs;
             pkgs = mkPkgsBare system;
           };
-          # Horizon nix run must not realize deploy-rs or the crane farm
-          # (unsigned vendor cargo-1.100.1). Vendor --store on
-          # surmount-1. vendorDryRun = false is the real vendor
-          # inner (run .#deploy-rs-switch without --dry-run). Agents must
+          # Four-step horizon helper (mkPkgsBare writeTextFile). Does not
+          # interpolate crane or unsigned vendor cargo. Step 4 realizes
+          # deploy-rs on horizon from the flake input. just deploy is
+          # the product path and is not nix run of this app. Agents must
           # not run real just deploy.
           deploy = import ./nix/deploy-dry-run-horizon.nix {
             pkgs = mkPkgsBare system;

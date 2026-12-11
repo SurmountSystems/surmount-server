@@ -1,96 +1,58 @@
-//! Horizon `just deploy` and `just deploy-dry-run` must be thin SSH to
-//! vendor `--store` `run .#deploy-rs-switch`. They must not be a
-//! laptop Nix client that runs `nix run .#deploy` or
-//! `nix run .#deploy-dry-run`. GREEN is impossible while justfile
-//! command lines contain `.grok-scratch` or `script/vendor-deploy.sh`.
+//! Horizon `just deploy` and `just deploy-dry-run` share `_deploy-pipeline`.
+//! Inner is the 4-step pipeline, not leftover vendor `run .#deploy-rs-switch`
+//! and not a laptop `nix run .#deploy`.
 //!
 //! Unique remaining this dest-contract would have caught (quoted Operator
-//! `just deploy` paste 2026-12-08 after a green vendor dry-run of a
-//! different client):
+//! 2026-12-08 after a green vendor `surmount-deploy-host --dry-run`):
 //!
 //! ```text
-//! nix run .#deploy -- "$@"
-//! copying 249 paths from 'https://cache.nixos.org'
 //! cannot add path '/nix/store/4w7i8bjhf4kmfbf54ll9ch42gzyjw962-cargo-1.100.1' because it lacks a signature by a trusted key
+//! Cannot build '/nix/store/ndh915n4qfqpj12fbk3a2s2lxqgisd9j-auditable-cargo-1.100.1.drv'. Reason: builder failed with exit code 1
 //! ```
 //!
-//! That class fetched from the binary cache onto horizon `/nix/store`,
-//! built `deploy-rs-1.0.0.drv` and `deploy-rs-mail-vps.drv` on the laptop,
-//! then copied bootstrap `.drv` paths to live ssh-ng nixbuilder on
-//! surmount-1. Vendor dry-run of a different client is not evidence
-//! that `just deploy` is safe. `just deploy` and `just deploy-dry-run`
-//! are the same vendor client. The difference is `--dry-activate`
-//! versus real activate. Agents still must not run real `just deploy`.
-//! Do not set `require-sigs` false. Do not wrap `pkgs.openssh`. Do not
-//! use flake ref `path:/mnt/hdd/projects/server`.
+//! GREEN is impossible while justfile command lines `nix run .#deploy` or
+//! `nix run .#deploy-dry-run`. Token-bounded: `nix run .#default` is not a
+//! hit. `nix run .#deploy-rs-switch` is leftover vendor tool, not just deploy
+//! inner, and is not a laptop-deploy hit. just deploy inner must not be that
+//! leftover switch. Do not set `require-sigs` false. Do not interpolate
+//! unsigned vendor cargo. Agents still must not run real `just deploy`.
 
 const UNIQUE_REMAINING: &str = concat!(
     "cannot add path '/nix/store/4w7i8bjhf4kmfbf54ll9ch42gzyjw962-cargo-1.100.1' ",
     "because it lacks a signature by a trusted key"
 );
+const UNIQUE_DRV: &str = concat!(
+    "Cannot build '/nix/store/ndh915n4qfqpj12fbk3a2s2lxqgisd9j-auditable-cargo-1.100.1.drv'. ",
+    "Reason: builder failed with exit code 1"
+);
 
-const LAPTOP_DEPLOY: &str = "nix run .#deploy -- \"$@\"";
-const LAPTOP_DEPLOY_DRY: &str = "nix run .#deploy-dry-run -- \"$@\"";
 const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
+const PIPELINE_HEADER: &str = "_deploy-pipeline extra_deploy_flag *args:";
+const ACTIVATABLE: &str = "deploy.nodes.mail-vps.profiles.system.path";
+const REHEARSAL: &str = "deploy-copy-rehearsal";
+const SSH_NG_SIGN_STORE: &str =
+    "ssh-ng://root@surmount-1?remote-store=/mnt/hdd/projects/server/vendor/nix-store";
 const RUN_SWITCH: &str = "run .#deploy-rs-switch";
 const GROK_SCRATCH: &str = ".grok-scratch";
 const SCRATCH_HELPER: &str = "vendor-deploy-dry-run-systemd.sh";
 const IN_TREE_HELPER: &str = "script/vendor-deploy.sh";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
+const NEEDLE_DEPLOY: &str = "nix run .#deploy";
+const NEEDLE_DRY: &str = "nix run .#deploy-dry-run";
 
 fn just_text() -> &'static str {
     include_str!("../../../justfile")
 }
 
-fn in_tree_naive_helper() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../script/vendor-deploy.sh")
+fn command_text(body: &str) -> String {
+    body.lines()
+        .map(str::trim_start)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
-/// Recipe and helper dest-contracts scan command lines, not comments.
-fn non_comment_lines(text: &str) -> Vec<&str> {
-    text.lines()
-        .filter(|line| !line.trim().starts_with('#'))
-        .collect()
-}
-
-fn command_text(text: &str) -> String {
-    non_comment_lines(text).join("\n")
-}
-
-/// Token-bounded laptop `nix run .#deploy` hits. `nix run .#deploy-host`,
-/// `nix run .#deploy-dry-run`, and `nix run .#deploy-rs-switch` are not hits.
-/// GREEN is impossible while justfile contains `nix run .#deploy` as that
-/// app name, including comments. Command-line scan is the recipe body check.
-fn laptop_nix_run_deploy_hits(text: &str) -> Vec<String> {
-    const NEEDLE: &str = "nix run .#deploy";
-    let mut hits = Vec::new();
-    let mut search_from = 0;
-    while let Some(rel) = text[search_from..].find(NEEDLE) {
-        let abs = search_from + rel;
-        let after = abs + NEEDLE.len();
-        let next = text.as_bytes().get(after).copied();
-        let is_other_app = next
-            .map(|b| b.is_ascii_alphanumeric() || b == b'-')
-            .unwrap_or(false);
-        if !is_other_app {
-            let line_start = text[..abs].rfind('\n').map(|n| n + 1).unwrap_or(0);
-            let line_end = text[after..]
-                .find('\n')
-                .map(|n| after + n)
-                .unwrap_or(text.len());
-            hits.push(text[line_start..line_end].to_string());
-        }
-        search_from = after;
-    }
-    hits
-}
-
-fn command_line_laptop_nix_run_deploy_hits(text: &str) -> Vec<String> {
-    laptop_nix_run_deploy_hits(&command_text(text))
-}
-
-fn recipe_body(just: &str, name: &str) -> String {
-    let header = format!("{name} *args:");
+fn recipe_header_body(just: &str, header: &str) -> String {
     let mut seen = false;
     let mut body = Vec::new();
     for line in just.lines() {
@@ -106,29 +68,81 @@ fn recipe_body(just: &str, name: &str) -> String {
         }
         break;
     }
-    assert!(
-        seen,
-        "{name} recipe `{header}` missing; unique remaining {UNIQUE_REMAINING}"
-    );
+    assert!(seen, "recipe `{header}` missing");
     body.join("\n")
 }
 
-fn body_is_thin_ssh_to_vendor_switch(body: &str) -> bool {
-    let cmd = command_text(body);
-    cmd.contains("ssh")
-        && cmd.contains("IdentityFile")
-        && cmd.contains("id_ed25519")
-        && cmd.contains("BatchMode=yes")
-        && cmd.contains("IdentitiesOnly=yes")
+fn recipe_body(just: &str, name: &str) -> String {
+    recipe_header_body(just, &format!("{name} *args:"))
+}
+
+fn four_step_order_ok(cmd: &str) -> bool {
+    let needles = [
+        ACTIVATABLE,
+        REHEARSAL,
+        "store sign",
+        "--to daemon",
+        "--remote-build",
+    ];
+    let mut last = 0usize;
+    for n in needles {
+        match cmd[last..].find(n) {
+            Some(rel) => last += rel + n.len(),
+            None => return false,
+        }
+    }
+    true
+}
+
+fn pipeline_is_four_step(cmd: &str) -> bool {
+    cmd.contains(ACTIVATABLE)
         && cmd.contains(&format!("--store {VENDOR_STORE}"))
-        && cmd.contains(RUN_SWITCH)
-        && cmd.contains("max-jobs 32")
-        && cmd.contains("cores 32")
-        && cmd.contains("nice -n 19")
-        && cmd.contains("ionice -c 3")
+        && cmd.contains(REHEARSAL)
+        && cmd.contains("store sign")
+        && cmd.contains(SSH_NG_SIGN_STORE)
+        && cmd.contains("SURMOUNT_BUILDER_SECRET_KEY_FILE")
+        && cmd.contains("--to daemon")
+        && cmd.contains("--skip-checks")
+        && cmd.contains("--remote-build")
+        && cmd.contains("IdentityFile")
+        && cmd.contains("NIX_SSHOPTS")
+        && !cmd.contains(RUN_SWITCH)
         && !cmd.contains(GROK_SCRATCH)
         && !cmd.contains(SCRATCH_HELPER)
         && !cmd.contains(IN_TREE_HELPER)
+        && !cmd.contains("require-sigs")
+        && !cmd.contains(FORBIDDEN_PATH_FLAKE)
+        && !cmd.contains("ForwardAgent")
+        && !cmd.contains("/root/keys")
+        && four_step_order_ok(cmd)
+}
+
+fn is_ident(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'-' || c == b'_'
+}
+
+fn token_bounded_hits(hay: &str, needle: &str) -> usize {
+    let bytes = hay.as_bytes();
+    let n = needle.as_bytes();
+    let mut i = 0;
+    let mut hits = 0;
+    while i + n.len() <= bytes.len() {
+        if &bytes[i..i + n.len()] == n {
+            let next = bytes.get(i + n.len()).copied();
+            let is_other_app = next.is_some_and(is_ident);
+            if !is_other_app {
+                hits += 1;
+            }
+            i += n.len();
+            continue;
+        }
+        i += 1;
+    }
+    hits
+}
+
+fn laptop_nix_run_deploy_hits(hay: &str) -> usize {
+    token_bounded_hits(hay, NEEDLE_DEPLOY) + token_bounded_hits(hay, NEEDLE_DRY)
 }
 
 #[test]
@@ -136,6 +150,8 @@ fn justfile_deploy_must_not_nix_run_deploy_on_laptop() {
     let just = just_text();
     let deploy = recipe_body(just, "deploy");
     let dry = recipe_body(just, "deploy-dry-run");
+    let pipeline = recipe_header_body(just, PIPELINE_HEADER);
+    let pipeline_cmd = command_text(&pipeline);
 
     assert_eq!(
         UNIQUE_REMAINING,
@@ -144,105 +160,58 @@ fn justfile_deploy_must_not_nix_run_deploy_on_laptop() {
             "because it lacks a signature by a trusted key"
         )
     );
-
-    assert!(
-        !laptop_nix_run_deploy_hits("    nix run .#deploy -- \"$@\"\n").is_empty(),
-        "detector must fail closed on laptop nix run .#deploy; unique remaining {UNIQUE_REMAINING}"
-    );
-    assert!(
-        !command_line_laptop_nix_run_deploy_hits("    nix run .#deploy -- \"$@\"\n").is_empty(),
-        "command-line detector must fail closed on laptop nix run .#deploy; unique remaining {UNIQUE_REMAINING}"
-    );
-    assert!(
-        laptop_nix_run_deploy_hits("    nix run .#deploy-host -- \"$@\"\n").is_empty(),
-        "detector must not treat deploy-host as laptop deploy"
-    );
-    assert!(
-        laptop_nix_run_deploy_hits("    nix run .#deploy-dry-run -- \"$@\"\n").is_empty(),
-        "detector must not treat deploy-dry-run as laptop deploy"
-    );
-    assert!(
-        laptop_nix_run_deploy_hits("    nix run .#deploy-rs-switch -- --dry-run\n").is_empty(),
-        "detector must not treat deploy-rs-switch as laptop deploy"
-    );
-    assert!(
-        command_line_laptop_nix_run_deploy_hits("# nix run .#deploy -- \"$@\"\n").is_empty(),
-        "command-line detector skips comments; unique remaining {UNIQUE_REMAINING}"
-    );
-    assert!(
-        !laptop_nix_run_deploy_hits("# nix run .#deploy -- \"$@\"\n").is_empty(),
-        "GREEN is impossible while justfile contains nix run .#deploy including comments; unique remaining {UNIQUE_REMAINING}"
+    assert_eq!(
+        UNIQUE_DRV,
+        concat!(
+            "Cannot build '/nix/store/ndh915n4qfqpj12fbk3a2s2lxqgisd9j-auditable-cargo-1.100.1.drv'. ",
+            "Reason: builder failed with exit code 1"
+        )
     );
 
-    let hits = laptop_nix_run_deploy_hits(just);
-    let cmd_hits = command_line_laptop_nix_run_deploy_hits(just);
-    assert!(
-        hits.is_empty(),
-        "justfile contains laptop nix run .#deploy; GREEN is impossible while that string is present; unique remaining {UNIQUE_REMAINING}: {hits:?}"
+    assert_eq!(
+        laptop_nix_run_deploy_hits("    nix run .#deploy -- \"$@\""),
+        1,
+        "detector sample: laptop nix run .#deploy"
     );
-    assert!(
-        cmd_hits.is_empty(),
-        "justfile command lines contain laptop nix run .#deploy; unique remaining {UNIQUE_REMAINING}: {cmd_hits:?}"
+    assert_eq!(
+        laptop_nix_run_deploy_hits("    nix run .#deploy-dry-run -- \"$@\""),
+        1,
+        "detector sample: laptop nix run .#deploy-dry-run"
     );
-    let deploy_cmd = command_text(&deploy);
-    assert!(
-        !deploy.contains("nix run .#deploy") && !deploy_cmd.contains("nix run .#deploy"),
-        "just deploy recipe must not contain laptop nix run .#deploy; unique remaining {UNIQUE_REMAINING}: {deploy}"
+    assert_eq!(
+        laptop_nix_run_deploy_hits("    nix run .#default -- \"$@\""),
+        0,
+        "detector sample: nix run .#default is not laptop deploy"
     );
-    assert!(
-        !just.contains(LAPTOP_DEPLOY),
-        "justfile must not contain laptop client `{LAPTOP_DEPLOY}`; unique remaining {UNIQUE_REMAINING}"
-    );
-    assert!(
-        !just.contains(GROK_SCRATCH)
-            && !deploy.contains(GROK_SCRATCH)
-            && !dry.contains(GROK_SCRATCH),
-        "GREEN is impossible while justfile contains `{GROK_SCRATCH}`; unique remaining {UNIQUE_REMAINING}"
-    );
-    assert!(
-        !just.contains(SCRATCH_HELPER) && !just.contains(IN_TREE_HELPER),
-        "GREEN is impossible while justfile contains `{SCRATCH_HELPER}` or `{IN_TREE_HELPER}`; unique remaining {UNIQUE_REMAINING}"
-    );
-    assert!(
-        body_is_thin_ssh_to_vendor_switch(&deploy),
-        "just deploy must be thin SSH to vendor `--store {VENDOR_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
-    );
-    assert!(
-        !deploy.contains("require-sigs"),
-        "do not set require-sigs false: {deploy}"
-    );
-    assert!(
-        !deploy.contains(FORBIDDEN_PATH_FLAKE),
-        "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {deploy}"
+    assert_eq!(
+        laptop_nix_run_deploy_hits("    nix run .#deploy-rs-switch -- --dry-run"),
+        0,
+        "detector sample: leftover vendor .#deploy-rs-switch is not laptop deploy"
     );
 
-    let dry_cmd = command_text(&dry);
-    assert!(
-        !dry.contains("nix run .#deploy-dry-run") && !dry_cmd.contains("nix run .#deploy-dry-run"),
-        "just deploy-dry-run recipe must not contain a laptop nix run .#deploy-dry-run that realizes deploy-rs on horizon; unique remaining {UNIQUE_REMAINING}: {dry}"
+    assert_eq!(
+        laptop_nix_run_deploy_hits(just),
+        0,
+        "justfile must not nix-run deploy on the laptop; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_DRV}"
     );
     assert!(
-        !just.contains(LAPTOP_DEPLOY_DRY),
-        "justfile must not contain laptop client `{LAPTOP_DEPLOY_DRY}`; unique remaining {UNIQUE_REMAINING}"
+        command_text(&deploy).contains("_deploy-pipeline"),
+        "just deploy must call _deploy-pipeline"
     );
     assert!(
-        body_is_thin_ssh_to_vendor_switch(&dry),
-        "just deploy-dry-run must be thin SSH to vendor `--store {VENDOR_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {dry}"
+        !command_text(&deploy).contains("--dry-run"),
+        "just deploy must not pass --dry-run into _deploy-pipeline"
     );
     assert!(
-        dry.contains("--dry-run"),
-        "just deploy-dry-run vendor inner must pass --dry-run; unique remaining {UNIQUE_REMAINING}: {dry}"
+        command_text(&dry).contains("_deploy-pipeline"),
+        "just deploy-dry-run must call _deploy-pipeline"
     );
     assert!(
-        !dry.contains("require-sigs"),
-        "do not set require-sigs false: {dry}"
+        command_text(&dry).contains("--dry-run"),
+        "just deploy-dry-run must pass --dry-run into _deploy-pipeline"
     );
     assert!(
-        !dry.contains(FORBIDDEN_PATH_FLAKE),
-        "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {dry}"
-    );
-    assert!(
-        !in_tree_naive_helper().is_file(),
-        "GREEN is impossible while naive `{IN_TREE_HELPER}` is the product helper; unique remaining {UNIQUE_REMAINING}"
+        pipeline_is_four_step(&pipeline_cmd),
+        "just deploy inner must be the 4-step pipeline (vendor-store activatable profile, rehearsal, ssh-ng store sign, --to daemon then horizon deploy-rs --skip-checks --remote-build); unique remaining {UNIQUE_REMAINING}; also {UNIQUE_DRV}"
     );
 }

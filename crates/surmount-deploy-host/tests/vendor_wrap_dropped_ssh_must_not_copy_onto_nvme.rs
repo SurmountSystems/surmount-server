@@ -18,14 +18,14 @@
 //! put `pkgs.openssh` on the wrap PATH. Do not nsenter pid 1.
 //!
 //! serokell deploy-rs `34e1c589` `push_profile` copies with
-//! `nix copy --to ssh://root@surmount-1`. That default remote is live
-//! NVMe `/nix/store`. Vendor `--store` copy must not dump
-//! `vendor/nix-store` onto NVMe during dry-activate. Vendor child
-//! `nix` must skip `copy --to ssh://` and `copy --to ssh-ng://` only
-//! when `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1`. Do not skip copy for real
-//! `just deploy` by deleting that gate. Do not set `require-sigs`
-//! false. Do not use flake ref `path:/mnt/hdd/projects/server`. Agents
-//! still must not run real `just deploy`.
+//! `nix copy --to ssh://root@surmount-1`. Child nix always runs that
+//! real copy, and `ssh-ng://` the same way. Child ssh execs frozen
+//! live ssh (`SURMOUNT_FROZEN_SSH`). Do not skip copy on
+//! `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE`. Do not stub ssh with eval of the
+//! remote command. Sign is on horizon, not `/root/keys`. Do not set
+//! `require-sigs` false. Do not use flake ref
+//! `path:/mnt/hdd/projects/server`. Agents still must not run real
+//! `just deploy`.
 
 const UNIQUE_REMAINING: &str = "Could not find executable 'ssh'";
 const UNIQUE_SSH_CONN: &str = "failed to start SSH connection to 'surmount-1'";
@@ -159,15 +159,26 @@ fn vendor_wrap_dropped_ssh_copy_to_surmount_1_must_not_default_copy_onto_nvme() 
     let horizon_cmd = command_text(horizon);
     let host_path = deploy_host_wrap_make_bin_path(deploy_host);
 
+    let just_cmd = command_text(just);
     assert!(
-        dry_cmd.contains(&format!("--store {VENDOR_STORE}"))
-            && dry_cmd.contains(RUN_SWITCH)
-            && dry_cmd.contains("--dry-run"),
-        "just deploy-dry-run inner must be vendor `--store` `{RUN_SWITCH} -- --dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
+        dry_cmd.contains("_deploy-pipeline") && dry_cmd.contains("--dry-run"),
+        "just deploy-dry-run must call shared `_deploy-pipeline` with `--dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
     );
     assert!(
-        deploy_cmd.contains(&format!("--store {VENDOR_STORE}")) && deploy_cmd.contains(RUN_SWITCH),
-        "just deploy inner must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        deploy_cmd.contains("_deploy-pipeline"),
+        "just deploy must call shared `_deploy-pipeline`; unique remaining {UNIQUE_REMAINING}: {deploy}"
+    );
+    assert!(
+        just_cmd.contains(&format!("--store {VENDOR_STORE}")) && just_cmd.contains(RUN_SWITCH),
+        "shared pipeline must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}"
+    );
+    assert!(
+        just_cmd.contains("store sign") && just_cmd.contains("SURMOUNT_BUILDER_SECRET_KEY_FILE"),
+        "justfile must nix store sign on horizon with SURMOUNT_BUILDER_SECRET_KEY_FILE; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !just_cmd.contains("/root/keys") && !app_cmd.contains("/root/keys"),
+        "sign is on horizon, not /root/keys; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !dry_cmd.contains("run .#deploy-dry-run") && !deploy_cmd.contains("run .#deploy-dry-run"),
@@ -218,29 +229,30 @@ fn vendor_wrap_dropped_ssh_copy_to_surmount_1_must_not_default_copy_onto_nvme() 
     );
     assert!(
         !app_cmd.contains("nsenter"),
-        "dry-activate local-exec must not nsenter pid 1 (live NVMe {LIVE_NVME_STORE}); unique remaining {UNIQUE_COPY}"
+        "frozen live ssh must not nsenter pid 1; unique remaining {UNIQUE_COPY}"
     );
 
     assert!(
-        child_nix.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE")
-            && child_nix.contains("copy")
+        !child_nix.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE")
+            && !app_cmd.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE"),
+        "deploy-app.nix must not skip copy --to ssh:// on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE; unique remaining {UNIQUE_COPY}: {child_nix}"
+    );
+    assert!(
+        child_nix.contains("copy")
             && child_nix.contains(SSH_COPY)
-            && child_nix.contains(SSH_NG_COPY)
-            && child_nix.contains("exit 0"),
-        "vendor child nix must skip `copy --to {SSH_COPY}` and `copy --to {SSH_NG_COPY}` only when SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 so vendor dry-activate does not default-copy the profile onto live NVMe {LIVE_NVME_STORE}; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {child_nix}"
+            && child_nix.contains(SSH_NG_COPY),
+        "child nix must still run real nix copy --to {SSH_COPY} and {SSH_NG_COPY}; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {child_nix}"
     );
     assert!(
-        app_cmd.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE"),
-        "wrap must set SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 when mapping --dry-run onto --dry-activate; do not skip copy for real just deploy by deleting that gate; unique remaining {UNIQUE_COPY}"
+        app_cmd.contains("--checksigs"),
+        "deploy-app.nix must keep --checksigs; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        !child_nix.contains("--to ssh://root@surmount-1") || child_nix.contains("exit 0"),
-        "vendor child nix must not pass default ssh://root@surmount-1 copy through to live NVMe {LIVE_NVME_STORE}; unique remaining {UNIQUE_COPY}"
+        child_ssh.contains("SURMOUNT_FROZEN_SSH") && child_ssh.contains("exec"),
+        "child ssh must exec real frozen ssh; unique remaining {UNIQUE_REMAINING}: {child_ssh}"
     );
     assert!(
-        child_ssh.contains("destination_seen")
-            && child_ssh.contains("-o")
-            && child_ssh.contains("eval"),
-        "dry-activate child ssh must skip destination-first then -o opts (deploy-rs `ssh root@surmount-1 -o ... activate-rs`) and eval the remote command locally; recapture START=2026-12-09T05:09:39Z END=2026-12-09T05:10:37Z EXIT=1 unique remaining exec: -o: invalid option; also {UNIQUE_REMAINING}: {child_ssh}"
+        !child_ssh.contains("eval \"$1\"") && !child_ssh.contains("destination_seen"),
+        "deploy-app.nix must not stub dry-run ssh with eval of the remote command; unique remaining {UNIQUE_REMAINING}: {child_ssh}"
     );
 }

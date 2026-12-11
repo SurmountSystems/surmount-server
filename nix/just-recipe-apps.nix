@@ -2,9 +2,10 @@
 # is the recipe. surmount-deploy-host reads argv0 and runs that recipe.
 # Names that already point at another package stay in flake.nix so this
 # file does not replace them.
-# deploy is not in this list. Vendor-only nix run .#deploy-rs-switch
-# is nix/deploy-app.nix. Horizon nix run .#deploy is the vendor SSH
-# driver. deploy-dry-run is overridden in flake.nix. deploy-host stays here.
+# deploy is not in this list. Leftover vendor nix run .#deploy-rs-switch
+# is nix/deploy-app.nix. just deploy is the four-step helper. Horizon
+# nix run .#deploy imports nix/deploy-dry-run-horizon.nix (mkPkgsBare,
+# no crane). deploy-dry-run is overridden in flake.nix. deploy-host stays here.
 { self, system }:
 let
   bin = "${self.packages.${system}.surmount-deploy-host}/bin/surmount-deploy-host";

@@ -15,11 +15,14 @@
 //! `43zp0r02`. Vendor store does not contain that path
 //! (`SAMPLE=2026-12-09T04:51:55Z` `EXTRA_HAS_LIVE_SSH=no`). Vendor
 //! `--store` bind makes live ssh dangle. Wrap PATH must not add
-//! `pkgs.openssh`. Wrap PATH has `pkgs.coreutils`. Dry-run sets
-//! `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE` so child nix no-ops `nix copy --to
-//! ssh://` onto NVMe. Do not overrideAttrs wrap. Do not set `require-sigs`
-//! false. Do not use flake ref `path:/mnt/hdd/projects/server`. Agents
-//! still must not run real `just deploy`.
+//! `pkgs.openssh`. Wrap PATH has `pkgs.coreutils`. Child nix always
+//! runs real `nix copy --to ssh://` and `ssh-ng://`. Child ssh execs
+//! frozen live ssh (`SURMOUNT_FROZEN_SSH`). Do not skip copy on
+//! `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE`. Do not stub ssh with eval of the
+//! remote command. Sign is on horizon, not `/root/keys`. Do not
+//! overrideAttrs wrap. Do not set `require-sigs` false. Do not use flake
+//! ref `path:/mnt/hdd/projects/server`. Agents still must not run real
+//! `just deploy`.
 
 const UNIQUE_REMAINING: &str = "Could not find executable 'ssh'";
 const UNIQUE_SSH_CONN: &str = "failed to start SSH connection to 'surmount-1'";
@@ -93,13 +96,24 @@ fn vendor_deploy_rs_switch_must_find_ssh() {
     let app = app_text();
     let dry = recipe_body(just, "deploy-dry-run");
     let dry_cmd = command_text(&dry);
+    let just_cmd = command_text(just);
     let app_cmd = command_text(app);
 
     assert!(
-        dry_cmd.contains(&format!("--store {VENDOR_STORE}"))
-            && dry_cmd.contains(RUN_SWITCH)
-            && dry_cmd.contains("--dry-run"),
-        "just deploy-dry-run inner must be vendor `--store` `{RUN_SWITCH} -- --dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
+        dry_cmd.contains("_deploy-pipeline") && dry_cmd.contains("--dry-run"),
+        "just deploy-dry-run must call shared `_deploy-pipeline` with `--dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
+    );
+    assert!(
+        just_cmd.contains(&format!("--store {VENDOR_STORE}")) && just_cmd.contains(RUN_SWITCH),
+        "shared pipeline must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}"
+    );
+    assert!(
+        just_cmd.contains("store sign") && just_cmd.contains("SURMOUNT_BUILDER_SECRET_KEY_FILE"),
+        "justfile must nix store sign on horizon with SURMOUNT_BUILDER_SECRET_KEY_FILE; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !just_cmd.contains("/root/keys") && !app_cmd.contains("/root/keys"),
+        "sign is on horizon, not /root/keys; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         app_cmd.contains("childNixPath"),
@@ -118,16 +132,28 @@ fn vendor_deploy_rs_switch_must_find_ssh() {
         "do not put pkgs.openssh on vendor wrap PATH; live ssh is /run/current-system/sw/bin; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}"
     );
     assert!(
-        app_cmd.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE"),
-        "deploy-app.nix must set SURMOUNT_DEPLOY_RS_DRY_ACTIVATE=1 on vendor dry-activate so child nix can skip ssh copy onto NVMe; unique remaining {UNIQUE_COPY}"
+        !app_cmd.contains("SURMOUNT_DEPLOY_RS_DRY_ACTIVATE"),
+        "deploy-app.nix must not skip copy --to ssh:// on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE; unique remaining {UNIQUE_COPY}"
     );
     assert!(
-        app.contains("writeShellScriptBin \"ssh\""),
-        "dry-activate local-exec ssh stub must be writeShellScriptBin ssh, not pkgs.openssh; unique remaining {UNIQUE_REMAINING}"
+        app_cmd.contains("ssh://") && app_cmd.contains("ssh-ng://"),
+        "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining {UNIQUE_COPY}"
+    );
+    assert!(
+        app.contains("writeShellScriptBin \"ssh\"") && app_cmd.contains("SURMOUNT_FROZEN_SSH"),
+        "child ssh must exec real frozen ssh via writeShellScriptBin ssh, not pkgs.openssh; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !app_cmd.contains("eval \"$1\""),
+        "deploy-app.nix must not stub dry-run ssh with eval of the remote command; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        app_cmd.contains("--checksigs"),
+        "deploy-app.nix must keep --checksigs; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !app_cmd.contains("nsenter"),
-        "dry-activate local-exec must not nsenter pid 1 mount namespace (live NVMe /nix/store); unique remaining {UNIQUE_COPY}"
+        "frozen live ssh must not nsenter pid 1 mount namespace; unique remaining {UNIQUE_COPY}"
     );
     assert!(
         !app_cmd.contains("require-sigs"),
