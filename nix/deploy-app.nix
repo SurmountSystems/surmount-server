@@ -123,6 +123,8 @@ let
             ${pkgs.nix}/bin/nix store sign \
               --extra-experimental-features 'nix-command flakes' \
               "''${store_args[@]}" \
+              --option build-users-group "" \
+              --option require-drop-supplementary-groups false \
               --key-file "$SURMOUNT_BUILDER_SECRET_KEY_FILE" \
               -r "$a" || exit 1
             ;;
