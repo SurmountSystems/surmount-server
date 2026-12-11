@@ -258,8 +258,7 @@ let
           if [ -n "$SURMOUNT_FROZEN_SSH" ] && [ "$("$stat" -c '%d:%i' /nix/store)" != "$("$stat" -c '%d:%i' "$extra_nix")" ]; then
             ${pkgs.nix}/bin/nix \
               --extra-experimental-features 'nix-command flakes' \
-              --store "$extra" \
-              copy "$SURMOUNT_FROZEN_SSH" || exit 1
+              copy --to "$extra" "$SURMOUNT_FROZEN_SSH" || exit 1
           fi
           export SURMOUNT_FROZEN_SSH
         fi
