@@ -157,7 +157,7 @@ in
           ''
             mkdir -p $out/bin
             cp ${../nix/packages/qemu-ga-10.2.4} $out/bin/qemu-ga
-            chmod +x $out/bin/qemu-ga
+            chmod 0755 $out/bin/qemu-ga
             patchelf \
               --set-interpreter "$(< ${pkgs.stdenv.cc}/nix-support/dynamic-linker)" \
               --set-rpath "${lib.makeLibraryPath qemuGaLibs}" \
