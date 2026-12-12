@@ -4,8 +4,9 @@
 #
 #   nix-instantiate --eval --strict --builders '' tests/mail-host-inner-nix.nix
 #
-# just deploy inner is the 4-step pipeline, not leftover vendor
-# run .#deploy-rs-switch.
+# just deploy and just deploy-dry-run are one nix run --builders '' line
+# onto the shared Rust pipeline (crates/surmount-deploy-host/src/
+# deploy_pipeline.rs), not leftover vendor run .#deploy-rs-switch.
 let
   escapeRegex =
     s:
@@ -60,17 +61,17 @@ let
     in
     go 0;
 
-  containsIn =
-    needle: hay: builtins.length (builtins.split (escapeRegex needle) hay) > 1;
+  # Literal infix on large text (no regex, no per-character recursion).
+  textHas = needle: hay: builtins.replaceStrings [ needle ] [ "" ] hay != hay;
+
+  containsIn = needle: hay: builtins.length (builtins.split (escapeRegex needle) hay) > 1;
 
   splitLines = text: builtins.filter builtins.isString (builtins.split "\n" text);
 
   startsComment =
     line:
     let
-      t = builtins.head (
-        builtins.match "[[:space:]]*(.*)" line ++ [ line ]
-      );
+      t = builtins.head (builtins.match "[[:space:]]*(.*)" line ++ [ line ]);
     in
     t != "" && builtins.substring 0 1 t == "#";
 
@@ -95,10 +96,7 @@ let
             first = if line == "" then "" else builtins.substring 0 1 line;
           in
           if !found then
-            if line == header then
-              take true acc rest'
-            else
-              take false acc rest'
+            if line == header then take true acc rest' else take false acc rest'
           else if line == "" || first == " " || first == "\t" then
             take true (acc ++ [ line ]) rest'
           else
@@ -111,10 +109,7 @@ let
     let
       parts = builtins.split (escapeRegex needle) hay;
     in
-    if builtins.length parts == 1 then
-      null
-    else
-      builtins.stringLength (builtins.elemAt parts 0);
+    if builtins.length parts == 1 then null else builtins.stringLength (builtins.elemAt parts 0);
 
   pin = import ../nix/packages/mail-host-nix-pin.nix;
   wrap = builtins.readFile ../nix/packages/surmount-deploy-host.nix;
@@ -123,12 +118,18 @@ let
   toolPath = builtins.readFile ../crates/surmount-deploy-host/src/tool_path.rs;
   recipes = builtins.readFile ../nix/just-recipe-apps.nix;
   justfile = builtins.readFile ../justfile;
-  pipeline = recipeBody justfile "_deploy-pipeline extra_deploy_flag *args:";
-  pipelineCmd = commandLinesOf pipeline;
+  # Production half of deploy_pipeline.rs (before the unit tests).
+  pipelineCmd = builtins.head (
+    builtins.split "#[[]cfg[(]test[)][]]" (
+      builtins.readFile ../crates/surmount-deploy-host/src/deploy_pipeline.rs
+    )
+  );
+  # Body of run_pipeline, where step order is checked.
+  runPipeline = builtins.elemAt (builtins.split "pub fn run_pipeline[(]" pipelineCmd) 2;
   deployRecipe = recipeBody justfile "deploy *args:";
   dryRecipe = recipeBody justfile "deploy-dry-run *args:";
   vendorStore = "/mnt/hdd/projects/server/vendor/nix-store";
-  sshNgSignStore = "ssh-ng://root@surmount-1?remote-store=" + vendorStore;
+  sshNgSignStore = "ssh-ng://{}?remote-store={VENDOR_STORE}";
   activatable = "deploy.nodes.mail-vps.profiles.system.path";
 
   rustStoreLines = builtins.filter (
@@ -149,13 +150,14 @@ let
     else
       builtins.head m;
 
-  literalSurmountNix = "--set SURMOUNT_NIX $" + "{pin.nix}";
+  literalSurmountNix = "--set SURMOUNT_NIX $" + "{deployHostNix}/bin/nix";
 
-  iBuild = indexOf activatable pipelineCmd;
-  iRehearse = indexOf "deploy-copy-rehearsal" pipelineCmd;
-  iSign = indexOf "store sign" pipelineCmd;
-  iDaemon = indexOf "--to daemon" pipelineCmd;
-  iRemote = indexOf "--remote-build" pipelineCmd;
+  iSync = indexOf "sync_vendor_checkout(" runPipeline;
+  iBuild = indexOf "vendor_build(exec, t)?" runPipeline;
+  iRehearse = indexOf "copy_rehearsal(" runPipeline;
+  iSign = indexOf "store sign" runPipeline;
+  iDaemon = indexOf "--to daemon" runPipeline;
+  iRemote = indexOf "deploy_rs_args(mode" runPipeline;
 in
 assert builtins.isString pin.storeDir;
 assert builtins.isString pin.nix;
@@ -164,7 +166,8 @@ assert pin.nix == (pin.storeDir + "/bin/nix");
 assert !(hasInfix "determinate" pin.storeDir);
 assert !(hasInfix "8aks5953ia2xq173x9mbplnahbzlmxdn" pin.nix);
 assert rustStoreDir == pin.storeDir;
-assert hasInfix "mail-host-nix-pin.nix" wrap;
+assert !(hasInfix "mail-host-nix-pin.nix" wrap);
+assert !(hasInfix "pin.storeDir" wrap);
 assert hasInfix literalSurmountNix wrap;
 assert hasInfix "pkgs.jq" wrap;
 assert hasInfix "pkgs.gnutar" wrap;
@@ -175,7 +178,8 @@ assert hasInfix "pkgs.gnugrep" wrap;
 assert hasInfix "pkgs.util-linux" wrap;
 assert hasInfix "pkgs.systemd" wrap;
 assert !(hasInfix "pkgs.openssh" wrap);
-assert hasInfix "mail-host-nix-pin.nix" deployHostNix;
+assert hasInfix "pkgs.nixVersions.nix_2_36" deployHostNix;
+assert !(hasInfix "installPhase" deployHostNix);
 assert hasInfix "2.36.0" deployHostNix;
 assert !(hasInfix "8aks5953ia2xq173x9mbplnahbzlmxdn" wrap);
 assert !(hasInfix "8aks5953ia2xq173x9mbplnahbzlmxdn" deployHostNix);
@@ -185,21 +189,21 @@ assert hasInfix "\"deploy-dry-run\"" recipes;
 assert hasInfix "surmount-deploy-host" recipes;
 assert hasInfix "/bin/surmount-deploy-host" recipes;
 assert !(hasInfix "/bin/deploy-rs" recipes);
-assert !(containsIn "nix run .#deploy-dry-run -- \"$@\"" justfile);
-assert !(containsIn "nix run .#deploy -- \"$@\"" justfile);
-assert pipeline != "" || throw "_deploy-pipeline extra_deploy_flag *args: is missing";
+assert hasInfix "\"deploy\"" recipes;
+assert hasInfix "\"deploy-copy-rehearsal\"" recipes;
 assert
-  containsIn "_deploy-pipeline" deployRecipe
-  || throw "just deploy must call _deploy-pipeline";
+  !(containsIn "_deploy-pipeline" justfile)
+  || throw "justfile must not keep the bash _deploy-pipeline";
 assert
-  containsIn "_deploy-pipeline" dryRecipe
-  || throw "just deploy-dry-run must call _deploy-pipeline";
+  commandLinesOf deployRecipe == "    nix run --builders '' .#deploy -- \"$@\""
+  || throw "just deploy must be one nix run --builders '' line";
 assert
-  containsIn "--dry-run" dryRecipe
-  || throw "just deploy-dry-run must pass --dry-run into _deploy-pipeline";
+  commandLinesOf dryRecipe == "    nix run --builders '' .#deploy-dry-run -- \"$@\""
+  || throw "just deploy-dry-run must be one nix run --builders '' line";
 assert
-  !(containsIn "--dry-run" deployRecipe)
-  || throw "just deploy must not pass --dry-run into _deploy-pipeline";
+  textHas "if mode == DeployMode::DryRun {" pipelineCmd
+  && containsIn "args.push(\"--dry-activate\".to_string());" pipelineCmd
+  || throw "the dry run must differ from deploy only in deploy-rs --dry-activate";
 assert
   !(containsIn "run .#deploy-rs-switch" pipelineCmd)
   || throw "just deploy inner must not be leftover vendor run .#deploy-rs-switch";
@@ -210,11 +214,11 @@ assert
   containsIn ("--store " + vendorStore) pipelineCmd
   || throw "just deploy step 1 must use vendor --store";
 assert
-  containsIn "deploy-copy-rehearsal" pipelineCmd
-  || throw "just deploy step 2 must run deploy-copy-rehearsal before --to daemon";
+  containsIn "copy_rehearsal(exec, t, VENDOR_STORE, &activatable)?" pipelineCmd
+  || throw "just deploy must run the copy rehearsal before --to daemon";
 assert
-  containsIn "store sign" pipelineCmd && containsIn sshNgSignStore pipelineCmd
-  || throw "just deploy step 3 must nix store sign via ssh-ng://root@surmount-1?remote-store=vendor";
+  containsIn "store sign" pipelineCmd && textHas sshNgSignStore pipelineCmd
+  || throw "just deploy must nix store sign via ssh-ng://HOST?remote-store=vendor";
 assert
   containsIn "SURMOUNT_BUILDER_SECRET_KEY_FILE" pipelineCmd
   || throw "just deploy step 3 must sign with SURMOUNT_BUILDER_SECRET_KEY_FILE";
@@ -230,34 +234,30 @@ assert
 assert
   containsIn "IdentityFile" pipelineCmd
   || throw "just deploy occupancy IdentityFile lives on horizon";
-assert
-  !(containsIn "ForwardAgent" pipelineCmd)
-  || throw "just deploy must not use ForwardAgent";
-assert
-  !(containsIn "/root/keys" pipelineCmd)
-  || throw "sign is on horizon, not /root/keys";
-assert
-  !(containsIn "require-sigs" pipelineCmd)
-  || throw "do not set require-sigs false";
+assert !(containsIn "ForwardAgent" pipelineCmd) || throw "just deploy must not use ForwardAgent";
+assert !(containsIn "/root/keys" pipelineCmd) || throw "sign is on horizon, not /root/keys";
+assert !(containsIn "require-sigs" pipelineCmd) || throw "do not set require-sigs false";
 assert
   !(containsIn "path:/mnt/hdd/projects/server" pipelineCmd)
   || throw "forbidden vendor checkout flake ref path:/mnt/hdd/projects/server";
 assert
-  iBuild != null
+  iSync != null
+  && iBuild != null
   && iRehearse != null
   && iSign != null
   && iDaemon != null
   && iRemote != null
+  && iSync < iBuild
   && iBuild < iRehearse
   && iRehearse < iSign
   && iSign < iDaemon
   && iDaemon < iRemote
-  || throw "just deploy 4-step order must be vendor-store build, rehearsal, ssh-ng store sign, --to daemon, then --remote-build";
+  || throw "just deploy order must be vendor sync, vendor-store build, rehearsal, ssh-ng store sign, --to daemon, then deploy-rs";
 assert !(containsIn ".grok-scratch" justfile);
 assert !(containsIn "vendor-deploy-dry-run-systemd.sh" justfile);
 assert !(containsIn "script/vendor-deploy.sh" justfile);
 assert !(builtins.pathExists ../script/vendor-deploy.sh);
-assert containsIn "IdentityFile" justfile;
+assert !(containsIn "/home/hunter" pipelineCmd);
 {
   ok = "inner-nix-pinned-not-determinate";
   inherit (pin) nix storeDir;

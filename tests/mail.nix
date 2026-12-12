@@ -14,10 +14,7 @@ let
   fixture = import ./sshd-abi-fixture.nix { inherit pkgs lib; };
 
   activateDrv =
-    if lib.isDerivation deployRs then
-      deployRs
-    else
-      deployRs.deploy-rs or deployRs.default or deployRs;
+    if lib.isDerivation deployRs then deployRs else deployRs.deploy-rs or deployRs.default or deployRs;
 
   # deploy-rs remote helper. Subcommand revoke is deactivate().
   activateBin = "${activateDrv}/bin/activate";

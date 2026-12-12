@@ -61,8 +61,7 @@ let
 in
 assert hasInfix uniqueRemaining uniqueRemaining;
 assert
-  hasInfix "writeShellScriptBin \"ssh\"" commandText
-  && hasInfix "SURMOUNT_FROZEN_SSH" commandText
+  hasInfix "writeShellScriptBin \"ssh\"" commandText && hasInfix "SURMOUNT_FROZEN_SSH" commandText
   || throw (
     "child ssh must exec real frozen ssh via writeShellScriptBin ssh; unique remaining "
     + uniqueRemaining

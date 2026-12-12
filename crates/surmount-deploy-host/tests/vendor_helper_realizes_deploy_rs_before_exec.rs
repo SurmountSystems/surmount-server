@@ -34,6 +34,15 @@ fn just_text() -> &'static str {
     include_str!("../../../justfile")
 }
 
+/// Production half of deploy_pipeline.rs: the shared deploy path that
+/// `just deploy` and `just deploy-dry-run` run via `nix run --builders ''`.
+fn pipeline_text() -> &'static str {
+    include_str!("../src/deploy_pipeline.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
+}
+
 fn app_text() -> &'static str {
     include_str!("../../../nix/deploy-app.nix")
 }
@@ -107,27 +116,27 @@ fn vendor_helper_realizes_deploy_rs_before_exec() {
         "naive `{IN_TREE_HELPER}` must not be the product helper; unique remaining {UNIQUE_REMAINING}"
     );
 
-    // just deploy and just deploy-dry-run are thin recipes over the one
-    // shared `_deploy-pipeline`. The pipeline builds in the vendor store,
-    // then realizes deploy-rs on horizon from
-    // path:${horizon_stage}#packages.${nix_system}.deploy-rs after
-    // horizon_stage exists, before it execs `"$deploy_bin/bin/deploy"`.
-    let just_cmd = command_text(just);
+    // just deploy and just deploy-dry-run are thin `nix run --builders ''`
+    // recipes over the one shared Rust run_pipeline. It builds in the
+    // vendor store, then realizes deploy-rs on horizon from
+    // path:{stage}#packages.{nix_system}.deploy-rs after the stage exists,
+    // before it execs `{deploy_bin}/bin/deploy`.
+    let just_cmd = format!("{}\n{}", command_text(just), pipeline_text());
     assert!(
-        deploy_cmd.contains("_deploy-pipeline")
-            && dry_cmd.contains("_deploy-pipeline")
-            && dry_cmd.contains("--dry-run"),
-        "just deploy and just deploy-dry-run must call the shared `_deploy-pipeline`; unique remaining {UNIQUE_REMAINING}: {deploy} / {dry}"
+        deploy_cmd.trim() == r#"nix run --builders '' .#deploy -- "$@""#
+            && dry_cmd.trim() == r#"nix run --builders '' .#deploy-dry-run -- "$@""#
+            && pipeline_text().contains("args.push(\"--dry-activate\".to_string())"),
+        "just deploy and just deploy-dry-run must be one `nix run --builders ''` line onto the shared Rust run_pipeline; unique remaining {UNIQUE_REMAINING}: {deploy} / {dry}"
     );
     assert!(
         just_cmd.contains(&format!("--store {VENDOR_STORE}")) && !just_cmd.contains(RUN_SWITCH),
         "pipeline must build in vendor `--store {VENDOR_STORE}` and must not call the retired `{RUN_SWITCH}` activator; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        just_cmd.contains("path:${horizon_stage}#packages.${nix_system}.deploy-rs")
-            && just_cmd.contains("nix build --builders ''")
-            && just_cmd.contains("\"$deploy_bin/bin/deploy\""),
-        "pipeline must realize deploy-rs from path:${{horizon_stage}}#packages.${{nix_system}}.deploy-rs with --builders '' before it execs the binary; unique remaining {UNIQUE_REMAINING}"
+        just_cmd.contains("format!(\"path:{stage_s}#packages.{nix_system}.deploy-rs\")")
+            && just_cmd.contains("\"build\",\n        \"--builders\",\n        \"\",")
+            && just_cmd.contains("\"{deploy_bin}/bin/deploy\""),
+        "pipeline must realize deploy-rs from path:{{stage}}#packages.{{nix_system}}.deploy-rs with --builders '' before it execs the binary; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !just_cmd.contains(

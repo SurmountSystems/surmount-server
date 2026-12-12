@@ -1,5 +1,5 @@
-//! The horizon pipeline (`nix/deploy-dry-run-horizon.nix` and the shared
-//! `_deploy-pipeline` in `justfile`) maps `--dry-run` to deploy-rs
+//! The shared Rust deploy pipeline (`deploy_pipeline.rs`, run by
+//! `just deploy` and `just deploy-dry-run`) maps the dry run to deploy-rs
 //! `--dry-activate` and hands deploy-rs only the staged
 //! `path:<stage>#mail-vps` node. It never passes `--target` or
 //! `--host-local` (those flags belong to `just deploy-host` and the crate
@@ -17,7 +17,8 @@
 //! ```
 //!
 //! The Rust crate CLI still refuses a committed real-box default. The
-//! driver names the box once (`target=root@surmount-1`), takes host-local
+//! pipeline names the default host once (`DEFAULT_HOST`, `--host` for
+//! surmount-2), takes host-local
 //! from `$HOME/.local/share/surmount/host-local`, and syncs it onto
 //! `/root/surmount-server/host-local`. Do not set `require-sigs` false.
 //! Do not wrap `pkgs.openssh`. Do not use flake ref
@@ -34,10 +35,14 @@ const VENDOR_HOST_LOCAL: &str = "/root/surmount-server/host-local";
 const HORIZON_HOST_LOCAL: &str = ".local/share/surmount/host-local";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 const NESTED_DEPLOY_DRY_RUN: &str = "run .#deploy-dry-run";
-const DEPLOY_BIN: &str = "\"$deploy_bin/bin/deploy\"";
+const DEPLOY_BIN: &str = "\"{deploy_bin}/bin/deploy\"";
 
+/// Production half of deploy_pipeline.rs (the shared deploy path).
 fn driver_text() -> &'static str {
-    include_str!("../../../nix/deploy-dry-run-horizon.nix")
+    include_str!("../src/deploy_pipeline.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
 }
 
 fn just_text() -> &'static str {
@@ -52,41 +57,6 @@ fn non_comment_lines(text: &str) -> Vec<&str> {
     text.lines()
         .filter(|line| !line.trim().starts_with('#'))
         .collect()
-}
-
-fn deploy_rs_lines(text: &str) -> Vec<&str> {
-    non_comment_lines(text)
-        .into_iter()
-        .filter(|line| line.contains(DEPLOY_BIN))
-        .collect()
-}
-
-fn assert_deploy_rs_lines(lines: &[&str], source: &str) {
-    assert_eq!(
-        lines.len(),
-        2,
-        "{source} must keep exactly two deploy-rs invocations (dry-activate and switch); unique remaining {UNIQUE_REMAINING}"
-    );
-    let dry: Vec<&&str> = lines.iter().filter(|l| l.contains("$extra_rs")).collect();
-    let live: Vec<&&str> = lines.iter().filter(|l| !l.contains("$extra_rs")).collect();
-    assert!(
-        dry.len() == 1 && live.len() == 1,
-        "{source}: exactly one deploy-rs line carries the dry-run flag ($extra_rs) and one does not; unique remaining {UNIQUE_REMAINING}"
-    );
-    for line in lines {
-        assert!(
-            !line.contains(NESTED_DEPLOY_DRY_RUN),
-            "{source} must not exec nested {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING}): {line}"
-        );
-        assert!(
-            line.contains("#mail-vps"),
-            "{source} deploy-rs must be handed the staged mail-vps node ({UNIQUE_REMAINING}): {line}"
-        );
-        assert!(
-            !line.contains("--target") && !line.contains("--host-local"),
-            "{source} deploy-rs must not take --target/--host-local (those flags are just deploy-host); unique remaining {UNIQUE_REMAINING}: {line}"
-        );
-    }
 }
 
 #[test]
@@ -105,8 +75,9 @@ fn vendor_surmount_deploy_host_dry_run_passes_target_and_host_local() {
     );
 
     assert!(
-        flake.contains("./nix/deploy-dry-run-horizon.nix"),
-        "flake apps.deploy-dry-run must still import the horizon driver; unique remaining was {UNIQUE_REMAINING}"
+        include_str!("../../../nix/just-recipe-apps.nix").contains("\"deploy-dry-run\"")
+            && !flake.contains("deploy-dry-run-horizon.nix"),
+        "apps.deploy-dry-run must be the surmount-deploy-host recipe app; unique remaining was {UNIQUE_REMAINING}"
     );
 
     assert!(
@@ -122,32 +93,64 @@ fn vendor_surmount_deploy_host_dry_run_passes_target_and_host_local() {
         "crate CLI must not commit vendor host-local {VENDOR_HOST_LOCAL} as a default: {args}"
     );
 
-    // Horizon facts: one named target, host-local from $HOME, synced onto
-    // the box copy. No hardcoded home directory.
-    for (source, text) in [("horizon driver", driver), ("justfile pipeline", just)] {
-        let body = non_comment_lines(text).join("\n");
+    // Pipeline facts: one default host, host-local from $HOME, synced onto
+    // the box copy. No hardcoded home directory. deploy-rs is run once,
+    // handed only the staged mail-vps node; the dry run adds only
+    // --dry-activate.
+    let body = non_comment_lines(driver).join("\n");
+    assert!(
+        body.contains("pub const DEFAULT_HOST: &str = \"surmount-1\";")
+            && body.contains("format!(\"root@{}\", self.host)")
+            && body.contains(&format!(
+                "const HOST_LOCAL_DST: &str = \"{VENDOR_HOST_LOCAL}\";"
+            ))
+            && body.contains(HORIZON_HOST_LOCAL),
+        "deploy_pipeline.rs: target {VENDOR_TARGET} by default, host-local source ~/{HORIZON_HOST_LOCAL} and destination {VENDOR_HOST_LOCAL} must stay"
+    );
+    assert!(
+        !body.contains("/home/hunter"),
+        "deploy_pipeline.rs must not hardcode /home/hunter"
+    );
+    assert!(
+        !body.contains(VENDOR_TARGET),
+        "deploy_pipeline.rs must not hardcode {VENDOR_TARGET}; use --host"
+    );
+    assert_eq!(
+        body.matches(DEPLOY_BIN).count(),
+        1,
+        "deploy-rs must be invoked exactly once for deploy and dry run; unique remaining {UNIQUE_REMAINING}"
+    );
+    let rs_args = body
+        .split("pub fn deploy_rs_args(")
+        .nth(1)
+        .and_then(|r| r.split("\n}\n").next())
+        .expect("deploy_rs_args");
+    assert!(
+        rs_args.contains("#mail-vps"),
+        "deploy-rs must be handed the staged mail-vps node ({UNIQUE_REMAINING})"
+    );
+    assert!(
+        rs_args.contains(
+            "if mode == DeployMode::DryRun {\n        args.push(\"--dry-activate\".to_string());"
+        ),
+        "dry run must map onto deploy-rs --dry-activate; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !rs_args.contains("--target") && !rs_args.contains("--host-local"),
+        "deploy-rs must not take --target/--host-local (those flags are just deploy-host); unique remaining {UNIQUE_REMAINING}"
+    );
+    for (source, text) in [("deploy_pipeline.rs", body.as_str()), ("justfile", just)] {
         assert!(
-            body.contains(&format!("target={VENDOR_TARGET}"))
-                && body.contains(&format!("host_local_dst={VENDOR_HOST_LOCAL}"))
-                && body.contains(HORIZON_HOST_LOCAL),
-            "{source}: --target {VENDOR_TARGET}, host-local source ~/{HORIZON_HOST_LOCAL} and destination {VENDOR_HOST_LOCAL} must stay: {text}"
+            !text.contains(NESTED_DEPLOY_DRY_RUN),
+            "{source} must not exec nested {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING})"
         );
         assert!(
-            !body.contains("/home/hunter"),
-            "{source} must not hardcode /home/hunter"
-        );
-        assert_deploy_rs_lines(&deploy_rs_lines(text), source);
-        assert!(
-            body.contains("extra_rs=--dry-activate"),
-            "{source} must map --dry-run onto deploy-rs --dry-activate; unique remaining {UNIQUE_REMAINING}"
-        );
-        assert!(
-            !body.contains("require-sigs") && !body.contains("pkgs.openssh"),
+            !text.contains("require-sigs") && !text.contains("pkgs.openssh"),
             "{source} must not set require-sigs false or wrap pkgs.openssh"
         );
         assert!(
-            !body.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
-                && !body.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
+            !text.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
+                && !text.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
             "{source}: forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}"
         );
     }

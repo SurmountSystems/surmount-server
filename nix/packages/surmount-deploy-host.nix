@@ -5,8 +5,9 @@
 # Call as: pkgs.callPackage ./surmount-deploy-host.nix {
 #   inherit craneLib;
 # }
-# Inner nix is nix/packages/mail-host-nix-pin.nix (upstream 2.36.0).
-# That path is a string. This wrap does not build glibc or stdenv.
+# Inner nix is nix/packages/deploy-host-nix.nix (nixpkgs nix_2_36,
+# upstream 2.36.0) with its full closure. This wrap does not build glibc
+# or stdenv.
 
 {
   lib,
@@ -33,9 +34,6 @@ let
       # deploy_rs_stages_path_flake_with_host_local include_str and runs the
       # deploy-rs path: flake staging script.
       || (type == "regular" && builtins.baseNameOf path == "deploy-rs-stage-path-flake.sh")
-      # nix_path_info_uses_json_format_2 include_str of the
-      # deploy-copy-rehearsal app body.
-      || (type == "regular" && builtins.baseNameOf path == "deploy-copy-rehearsal.sh")
       # dest-contract unsigned_vendor_cargo_not_imported include_str of
       # repo justfile. filterCargoSources drops files with no suffix.
       || (type == "regular" && builtins.baseNameOf path == "justfile");
@@ -74,15 +72,12 @@ let
       };
     }
   );
-
-  # Already-working 2.36.0 tarball pin. Not vendor Determinate Nix 3.24.2.
-  pin = import ./mail-host-nix-pin.nix;
 in
 pkgs.symlinkJoin {
   name = "surmount-deploy-host";
   paths = [ unwrapped ];
   nativeBuildInputs = [ pkgs.makeWrapper ];
-  # SURMOUNT_NIX is that pin. That is not a shell script around nix.
+  # SURMOUNT_NIX is deployHostNix/bin/nix. That is not a shell script around nix.
   # Do not wrap host openssh or iproute2.
   # Those closures include git-minimal built with release-26.11 rustc
   # 1.99.1. ssh and ss stay on the operator or target PATH.
@@ -98,15 +93,16 @@ pkgs.symlinkJoin {
   # hides live NVMe util-linux and systemd.
   # just vendor requires nix, jq, and tar on PATH. The mail host
   # current-system does not install jq.
-  # Vendor `--store` remounts /nix/store, so ${pin.storeDir}/bin is
-  # not a derivation input and cannot exec nix. deployHostNix is
-  # nix/packages/deploy-host-nix.nix (2.36.0 pin). Vendor copies
-  # that derivation. $out/bin/deploy-host is this wrap, so
+  # deployHostNix is nix/packages/deploy-host-nix.nix (nixpkgs
+  # nix_2_36, 2.36.0) and is a real derivation input, so its closure
+  # travels with this wrap into the vendor store and onto horizon. $out/bin/deploy-host is this wrap, so
   # update-flakes and audit-remote can exec deploy-host. Same wrap as
-  # deploy-dry-run (just-recipe-apps linkFarm).
+  # deploy, deploy-dry-run and deploy-copy-rehearsal (just-recipe-apps
+  # linkFarm). deploy_pipeline.rs takes rsync, tar, bash and the pinned
+  # nix from this PATH; ssh, scp and git come from the operator PATH.
   postBuild = ''
     wrapProgram $out/bin/surmount-deploy-host \
-      --set SURMOUNT_NIX ${pin.nix} \
+      --set SURMOUNT_NIX ${deployHostNix}/bin/nix \
       --prefix PATH : ${
         lib.makeBinPath [
           deployHostNix
@@ -121,7 +117,14 @@ pkgs.symlinkJoin {
           pkgs.util-linux
           pkgs.systemd
         ]
-      }:$out/bin:${pin.storeDir}/bin
+      }:$out/bin
+    # The wrapped inner nix must exec here, in the build sandbox, from its
+    # registered closure. A copied binary with a dangling interpreter fails.
+    version_out=$(${deployHostNix}/bin/nix --version)
+    if [ "$version_out" != "nix (Nix) 2.36.0" ]; then
+      echo "deployHostNix --version: $version_out (want nix (Nix) 2.36.0)" >&2
+      exit 1
+    fi
     ln -s $out/bin/surmount-deploy-host $out/bin/deploy-host
     wrapProgram $out/bin/surmount-deploy-host-post-switch-smoke \
       --prefix PATH : ${

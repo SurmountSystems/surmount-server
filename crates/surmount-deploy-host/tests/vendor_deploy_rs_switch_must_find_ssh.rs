@@ -39,6 +39,15 @@ fn just_text() -> &'static str {
     include_str!("../../../justfile")
 }
 
+/// Production half of deploy_pipeline.rs: the shared deploy path that
+/// `just deploy` and `just deploy-dry-run` run via `nix run --builders ''`.
+fn pipeline_text() -> &'static str {
+    include_str!("../src/deploy_pipeline.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
+}
+
 fn app_text() -> &'static str {
     include_str!("../../../nix/deploy-app.nix")
 }
@@ -96,12 +105,13 @@ fn vendor_deploy_rs_switch_must_find_ssh() {
     let app = app_text();
     let dry = recipe_body(just, "deploy-dry-run");
     let dry_cmd = command_text(&dry);
-    let just_cmd = command_text(just);
+    let just_cmd = format!("{}\n{}", command_text(just), pipeline_text());
     let app_cmd = command_text(app);
 
     assert!(
-        dry_cmd.contains("_deploy-pipeline") && dry_cmd.contains("--dry-run"),
-        "just deploy-dry-run must call shared `_deploy-pipeline` with `--dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
+        dry_cmd.trim() == r#"nix run --builders '' .#deploy-dry-run -- "$@""#
+            && pipeline_text().contains("args.push(\"--dry-activate\".to_string())"),
+        "just deploy-dry-run must be one `nix run --builders ''` line onto the shared Rust run_pipeline (deploy-rs --dry-activate); unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
     );
     assert!(
         just_cmd.contains(&format!("--store {VENDOR_STORE}")),
@@ -112,8 +122,8 @@ fn vendor_deploy_rs_switch_must_find_ssh() {
         "shared pipeline must not call the retired vendor `{RUN_SWITCH}` activator; deploy-rs runs on horizon"
     );
     assert!(
-        just_cmd.contains("\"$deploy_bin/bin/deploy\"")
-            && just_cmd.contains("--skip-checks --remote-build"),
+        just_cmd.contains("\"{deploy_bin}/bin/deploy\"")
+            && just_cmd.contains("\"--skip-checks\".to_string(),\n        \"--remote-build\""),
         "shared pipeline must run the realized deploy-rs on horizon with --skip-checks --remote-build"
     );
     assert!(

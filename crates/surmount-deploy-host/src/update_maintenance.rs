@@ -788,19 +788,6 @@ fn run_recipe(name: &str, args: &[String]) -> Result<(), ToolError> {
         ToolError::fail(format!("surmount-deploy-host: unknown recipe app {name}"))
     })?;
     match kind {
-        RecipeKind::Deploy { dry_run } => {
-            let mut prefix = Vec::new();
-            if dry_run {
-                prefix.push("--dry-run".to_string());
-            }
-            prefix.push("--target".to_string());
-            prefix.push(DEPLOY_TARGET.to_string());
-            prefix.push("--host-local".to_string());
-            // The directory is on the machine this process is running on.
-            prefix.push(crate::machine_host_local::host_local_dir_for_this_machine().to_string());
-            prefix.extend(args.iter().cloned());
-            exec_canonical(&prefix)
-        }
         RecipeKind::DeployHost => exec_canonical(args),
         RecipeKind::NixBuild {
             suffix,
@@ -912,9 +899,6 @@ fn run_recipe(name: &str, args: &[String]) -> Result<(), ToolError> {
 
 #[derive(Clone, Copy)]
 enum RecipeKind {
-    Deploy {
-        dry_run: bool,
-    },
     DeployHost,
     NixBuild {
         suffix: &'static str,
@@ -947,8 +931,6 @@ enum RecipeKind {
 
 fn recipe_kind(name: &str) -> Option<RecipeKind> {
     Some(match name {
-        "deploy" => RecipeKind::Deploy { dry_run: false },
-        "deploy-dry-run" => RecipeKind::Deploy { dry_run: true },
         "deploy-host" => RecipeKind::DeployHost,
         "ci" => RecipeKind::NixBuild {
             suffix: "ci",

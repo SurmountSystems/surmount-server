@@ -59,6 +59,15 @@ fn just_text() -> &'static str {
     include_str!("../../../justfile")
 }
 
+/// Production half of deploy_pipeline.rs: the shared deploy path that
+/// `just deploy` and `just deploy-dry-run` run via `nix run --builders ''`.
+fn pipeline_text() -> &'static str {
+    include_str!("../src/deploy_pipeline.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
+}
+
 fn app_text() -> &'static str {
     include_str!("../../../nix/deploy-app.nix")
 }
@@ -452,9 +461,15 @@ fn quiet_just_deploy_omits_dummy(dir: &Path, deploy_body: &str) {
         .find(|l| !l.is_empty())
         .unwrap_or("")
         .to_string();
+    // just echoes the recipe line. The thin recipe carries no key env or
+    // key path, so the echo cannot leak it (the Rust pipeline resolves the
+    // key file from HOME and never prints it).
     assert!(
-        first_cmd.starts_with('@'),
-        "just deploy recipe must be quiet (`@`) so just does not echo {KEY_ENV}; unique remaining {UNIQUE_REMAINING}: {deploy_body}"
+        first_cmd.starts_with('@')
+            || (!first_cmd.contains(KEY_ENV)
+                && !first_cmd.contains(".sec")
+                && !first_cmd.contains(".ssh")),
+        "just deploy recipe must not put {KEY_ENV} or a key path on the echoed line; unique remaining {UNIQUE_REMAINING}: {deploy_body}"
     );
 
     let echo_script = dir.join("echo-vs-quiet.sh");
@@ -471,7 +486,7 @@ if [[ "$recipe" == @* ]]; then
   ssh -o BatchMode=yes unused-host true
   exit 0
 fi
-printf '%s\n' "$recipe" "$dummy"
+printf '%s\n' "$recipe"
 ssh -o BatchMode=yes unused-host true
 "#,
             stub_dir = dir,
@@ -533,18 +548,19 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
             && !dry_cmd.contains(DUMMY_DRY),
         "dummy-argv dest-contract stays GREEN: no dummy $0 after `{SWITCH_DASH_DASH}`; unique remaining unexpected argument 'just-deploy': deploy={deploy} dry={dry}"
     );
-    let just_cmd = command_text(just);
+    let just_cmd = format!("{}\n{}", command_text(just), pipeline_text());
     assert!(
-        dry_cmd.contains("_deploy-pipeline") && dry_cmd.contains("--dry-run"),
-        "just deploy-dry-run must call shared `_deploy-pipeline` with `--dry-run`; unique remaining unexpected argument 'just-deploy': {dry}"
+        dry_cmd.trim() == r#"nix run --builders '' .#deploy-dry-run -- "$@""#
+            && pipeline_text().contains("args.push(\"--dry-activate\".to_string())"),
+        "just deploy-dry-run must be one `nix run --builders ''` line onto the shared Rust run_pipeline (deploy-rs --dry-activate); unique remaining unexpected argument 'just-deploy': {dry}"
     );
     assert!(
-        deploy_cmd.contains("_deploy-pipeline"),
-        "just deploy must call shared `_deploy-pipeline`; unique remaining unexpected argument 'just-deploy'"
+        deploy_cmd.trim() == r#"nix run --builders '' .#deploy -- "$@""#,
+        "just deploy must be one `nix run --builders ''` line onto the shared Rust run_pipeline; unique remaining unexpected argument 'just-deploy'"
     );
     assert!(
-        just_cmd.contains("bash -lc"),
-        "keep one quoted remote bash -lc; unique remaining unexpected argument 'just-deploy'"
+        just_cmd.contains("\"bash\".into(), \"-s\".into()") && !just_cmd.contains("bash -lc"),
+        "remote steps run `bash -s` with the script on stdin, never argv-quoted bash -lc; unique remaining unexpected argument 'just-deploy'"
     );
     assert!(
         just_cmd.contains(&format!("--store {VENDOR_STORE}")),
@@ -555,8 +571,8 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         "shared pipeline must not call the retired vendor `{RUN_SWITCH}` activator; deploy-rs runs on horizon"
     );
     assert!(
-        just_cmd.contains("\"$deploy_bin/bin/deploy\"")
-            && just_cmd.contains("--skip-checks --remote-build"),
+        just_cmd.contains("\"{deploy_bin}/bin/deploy\"")
+            && just_cmd.contains("\"--skip-checks\".to_string(),\n        \"--remote-build\""),
         "shared pipeline must run the realized deploy-rs on horizon with --skip-checks --remote-build"
     );
     assert!(
@@ -577,8 +593,9 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         .find(|l| !l.is_empty())
         .unwrap_or("");
     assert!(
-        first_deploy_cmd.starts_with('@') || first_deploy_cmd.contains("_deploy-pipeline"),
-        "just deploy recipe must stay quiet (`@`) and call `_deploy-pipeline`; unique remaining {UNIQUE_REMAINING}: {deploy}"
+        first_deploy_cmd.starts_with('@')
+            || first_deploy_cmd.trim() == r#"nix run --builders '' .#deploy -- "$@""#,
+        "just deploy recipe must stay quiet (`@`) or be one `nix run --builders ''` line; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
     // The shared pipeline no longer binds the vendor `--store` around
     // deploy-rs, so it needs no frozen ssh. It reaches surmount-1 with the

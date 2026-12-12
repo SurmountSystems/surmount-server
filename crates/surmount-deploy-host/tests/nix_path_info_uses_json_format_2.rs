@@ -3,38 +3,39 @@
 //! caller passes `--json-format 2`, and its parser reads format 2:
 //! `.info` keyed by store path base name, `.storeDir`, `.version == 2`.
 //!
-//! The copy rehearsal (just deploy step 2) is the flake app
-//! `apps.deploy-copy-rehearsal` (nix/deploy-copy-rehearsal.nix and .sh).
-//! `just deploy-copy-rehearsal` is one `nix run` line, and the deploy
-//! pipeline passes the target host, so a second host (surmount-2) needs
-//! no new rehearsal code.
+//! The copy rehearsal (just deploy step 6) is Rust:
+//! `deploy_pipeline::copy_rehearsal`, parsed with serde_json. The flake
+//! app `apps.deploy-copy-rehearsal` is the surmount-deploy-host recipe
+//! app, and `just deploy-copy-rehearsal` is one `nix run --builders ''`
+//! line. The host is a parameter, so surmount-2 needs no new code.
 
 const JUSTFILE: &str = include_str!("../../../justfile");
-const DRIVER: &str = include_str!("../../../nix/deploy-dry-run-horizon.nix");
-const REHEARSAL_SH: &str = include_str!("../../../nix/deploy-copy-rehearsal.sh");
-const REHEARSAL_NIX: &str = include_str!("../../../nix/deploy-copy-rehearsal.nix");
+const PIPELINE: &str = include_str!("../src/deploy_pipeline.rs");
+const APPS: &str = include_str!("../../../nix/just-recipe-apps.nix");
 const FLAKE: &str = include_str!("../../../flake.nix");
 const VENDOR_RECIPE: &str = include_str!("../src/vendor_recipe.rs");
 
 fn code_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().filter(|l| !l.trim_start().starts_with('#'))
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with('#') && !l.trim_start().starts_with("//"))
 }
 
 fn path_info_json_lines(text: &str) -> Vec<&str> {
     code_lines(text)
-        .filter(|l| {
-            let words: Vec<&str> = l.split_whitespace().collect();
-            words.contains(&"path-info") && words.contains(&"--json")
-        })
+        .filter(|l| l.contains("path-info") && l.contains("--json") && !l.contains("ToolError"))
         .collect()
 }
 
+/// Production half of deploy_pipeline.rs (before the unit tests).
+fn pipeline_code() -> &'static str {
+    PIPELINE.split("#[cfg(test)]").next().unwrap_or("")
+}
+
 #[test]
-fn shell_path_info_json_passes_format_2() {
+fn path_info_json_passes_format_2() {
     for (name, text) in [
         ("justfile", JUSTFILE),
-        ("driver", DRIVER),
-        ("deploy-copy-rehearsal.sh", REHEARSAL_SH),
+        ("deploy_pipeline.rs", pipeline_code()),
     ] {
         for line in path_info_json_lines(text) {
             assert!(
@@ -44,8 +45,8 @@ fn shell_path_info_json_passes_format_2() {
         }
     }
     assert!(
-        !path_info_json_lines(REHEARSAL_SH).is_empty(),
-        "deploy-copy-rehearsal must still read live path-info JSON"
+        pipeline_code().contains("path-info --stdin --json --json-format 2"),
+        "copy rehearsal must still read live path-info --stdin --json --json-format 2"
     );
 }
 
@@ -62,58 +63,59 @@ fn just_rehearsal_is_a_thin_nix_run_of_the_flake_app() {
         .collect();
     assert_eq!(
         body,
-        [r#"nix run .#deploy-copy-rehearsal -- "$@""#],
-        "just deploy-copy-rehearsal must be one nix run line"
+        [r#"nix run --builders '' .#deploy-copy-rehearsal -- "$@""#],
+        "just deploy-copy-rehearsal must be one nix run --builders '' line"
     );
     assert!(
-        FLAKE.contains(
-            "deploy-copy-rehearsal = import ./nix/deploy-copy-rehearsal.nix {\n            pkgs = mkPkgsBare system;"
-        ),
-        "apps.deploy-copy-rehearsal must import nix/deploy-copy-rehearsal.nix with mkPkgsBare"
+        APPS.contains("\"deploy-copy-rehearsal\""),
+        "apps.deploy-copy-rehearsal must be a surmount-deploy-host recipe app"
     );
-    assert!(REHEARSAL_NIX.contains("pkgs.writeShellApplication"));
-    assert!(REHEARSAL_NIX.contains("builtins.readFile ./deploy-copy-rehearsal.sh"));
-    assert!(REHEARSAL_NIX.contains("pkgs.jq"));
-}
-
-#[test]
-fn rehearsal_host_is_a_parameter_passed_by_both_pipelines() {
-    let call = r#"just deploy-copy-rehearsal --host "${target#root@}" "$activatable""#;
-    assert!(JUSTFILE.contains(call), "_deploy-pipeline must pass --host");
     assert!(
-        DRIVER.contains(r#"just deploy-copy-rehearsal --host "''${target#root@}" "$activatable""#),
-        "horizon helper must pass --host"
-    );
-    assert!(REHEARSAL_SH.contains("host=surmount-1"));
-    assert!(REHEARSAL_SH.contains("--host)"));
-    assert!(REHEARSAL_SH.contains(r#""root@$host""#));
-    assert!(
-        !code_lines(REHEARSAL_SH).any(|l| l.contains("root@surmount-1")),
-        "deploy-copy-rehearsal must not hardcode root@surmount-1"
+        !FLAKE.contains("deploy-copy-rehearsal = import"),
+        "flake.nix must not override apps.deploy-copy-rehearsal with a shell app"
     );
 }
 
 #[test]
-fn rehearsal_parses_format_2_with_jq() {
-    let code: Vec<&str> = code_lines(REHEARSAL_SH).collect();
-    let code = code.join("\n");
+fn rehearsal_host_is_a_parameter_passed_by_the_pipeline() {
+    let code = pipeline_code();
+    assert!(code.contains("pub const DEFAULT_HOST: &str = \"surmount-1\";"));
+    assert!(
+        code.contains("\"--host\""),
+        "rehearsal and pipeline must take --host"
+    );
+    assert!(
+        code.contains("\"--vendor-store\""),
+        "rehearsal must take --vendor-store"
+    );
+    assert!(code.contains("format!(\"root@{}\", self.host)"));
+    assert!(
+        code.contains("copy_rehearsal(exec, t, VENDOR_STORE, &activatable)?"),
+        "run_pipeline must rehearse on the same Target it deploys"
+    );
+    assert!(
+        !code_lines(code).any(|l| l.contains("root@surmount-1")),
+        "deploy_pipeline.rs must not hardcode root@surmount-1"
+    );
+}
+
+#[test]
+fn rehearsal_parses_format_2_with_serde_json() {
+    let code = pipeline_code();
     for needle in [
-        "path-info --stdin --json --json-format 2",
-        ".version == 2",
-        "(.storeDir | type) == \"string\"",
-        ".storeDir as $dir",
-        "$info[ltrimstr($dir + \"/\")]",
-        "jq -r --arg vendor",
+        "serde_json::from_str",
+        "\"version\"",
+        "\"storeDir\"",
+        "\"info\"",
+        "is not --json-format 2",
     ] {
         assert!(
             code.contains(needle),
-            "deploy-copy-rehearsal must contain {needle}"
+            "copy rehearsal must contain {needle}"
         );
     }
-    assert!(
-        !code.contains("grep"),
-        "deploy-copy-rehearsal must not grep JSON"
-    );
+    assert!(!code.contains("grep -F '\"version\""), "must not grep JSON");
+    assert!(!code.contains("jq "), "must not shell out to jq for JSON");
 }
 
 #[test]

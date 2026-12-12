@@ -26,8 +26,9 @@ let
     name: text:
     assert assertMsg (!(hasInfix "[lints]" text && hasInfix "workspace = true" text))
       "${name} must not contain [lints] plus workspace = true; Nix lib.cleanSource of this crate directory has no workspace root";
-    assert assertMsg (!(hasInfix ''= "allow"'' text))
-      "${name} must not contain = \"allow\"; tests and lints are contracts";
+    assert assertMsg (
+      !(hasInfix ''= "allow"'' text)
+    ) "${name} must not contain = \"allow\"; tests and lints are contracts";
     "${name}-ok";
 
   t-systemd = forbidInheritAndAllow "crates/surmount-systemd-builtin-units/Cargo.toml" systemdToml;

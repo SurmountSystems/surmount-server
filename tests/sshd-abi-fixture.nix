@@ -144,17 +144,20 @@ let
     session   sufficient ${linuxPam}/lib/security/pam_permit.so
   '';
 
-  snakeoil = pkgs.runCommand "sshd-abi-snakeoil" {
-    nativeBuildInputs = [ pkgs.openssh ];
-  } ''
-    mkdir -p "$out"
-    ssh-keygen -q -t ed25519 -N "" -C sshd-abi -f "$out/id_ed25519"
-  '';
+  snakeoil =
+    pkgs.runCommand "sshd-abi-snakeoil"
+      {
+        nativeBuildInputs = [ pkgs.openssh ];
+      }
+      ''
+        mkdir -p "$out"
+        ssh-keygen -q -t ed25519 -N "" -C sshd-abi -f "$out/id_ed25519"
+      '';
 
   snakeoilPublicKey = builtins.readFile "${snakeoil}/id_ed25519.pub";
 
-in rec
-{
+in
+rec {
   inherit
     oldOpenssh
     newOpenssh
@@ -206,12 +209,14 @@ in rec
     systemd.services.sshd.restartIfChanged = lib.mkForce false;
     systemd.services.sshd.stopIfChanged = lib.mkForce false;
     services.openssh.package = lib.mkForce oldOpenssh;
-  } // pamForce;
+  }
+  // pamForce;
 
   # Product policy: restartIfChanged true and new openssh. A new SSH login works.
   restartSpecialisationModule = {
     systemd.services.sshd.restartIfChanged = lib.mkForce true;
     systemd.services.sshd.stopIfChanged = lib.mkForce false;
     services.openssh.package = lib.mkForce newOpenssh;
-  } // pamForce;
+  }
+  // pamForce;
 }

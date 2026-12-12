@@ -104,8 +104,7 @@ assert
     "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining " + uniqueCopy
   );
 assert
-  hasInfix "SURMOUNT_FROZEN_SSH" commandText
-  && hasInfix "writeShellScriptBin \"ssh\"" commandText
+  hasInfix "SURMOUNT_FROZEN_SSH" commandText && hasInfix "writeShellScriptBin \"ssh\"" commandText
   || throw (
     "child ssh must exec real frozen ssh via writeShellScriptBin ssh, not pkgs.openssh; unique remaining "
     + uniqueRemaining
@@ -133,9 +132,7 @@ assert
   );
 assert
   !(hasInfix "nsenter" commandText)
-  || throw (
-    "frozen live ssh must not nsenter pid 1 mount namespace; unique remaining " + uniqueCopy
-  );
+  || throw ("frozen live ssh must not nsenter pid 1 mount namespace; unique remaining " + uniqueCopy);
 assert
   !(hasInfix "require-sigs" commandText)
   || throw ("do not set require-sigs false; unique remaining " + uniqueRemaining);

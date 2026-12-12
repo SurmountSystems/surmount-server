@@ -3071,6 +3071,9 @@ dependencies = [
 [[package]]
 name = "surmount-deploy-host"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "surmount-diskstation"

@@ -890,7 +890,15 @@ See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 Operator 2026-12-07 unique remaining: `cannot add path '/nix/store/4w7i8bjhf4kmfbf54ll9ch42gzyjw962-cargo-1.100.1' because it lacks a signature by a trusted key`.
 
-`just deploy-dry-run` / `nix run .#deploy-dry-run` on horizon must not realize crane-built `surmount-deploy-host` / `surmount-just-recipe-apps` in a way that copies vendor or ssh-ng unsigned cargo onto laptop `/nix/store`. Vendor `--store` on surmount-1 is the product path. Do not set `require-sigs` false. Do not weaken substituter trust. A green vendor dry-run is not a successful `just deploy`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+`just deploy-dry-run` / `nix run .#deploy-dry-run` on horizon must not copy vendor or ssh-ng unsigned cargo onto laptop `/nix/store`. Since 2026-12-12 the recipes build `surmount-deploy-host` on horizon with `nix run --builders ''` from signed cache.nixos.org inputs only (see *Deploy pipeline is Rust (operator 2026-12-12)*). Vendor `--store` on surmount-1 is the product path. Do not set `require-sigs` false. Do not weaken substituter trust. A green vendor dry-run is not a successful `just deploy`. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
+## Deploy pipeline is Rust (operator 2026-12-12)
+
+`just deploy`, `just deploy-dry-run` and `just deploy-copy-rehearsal` are thin one-line recipes: `nix run --builders '' .#<recipe> -- "$@"`. Each app is the `surmount-deploy-host` binary dispatched on argv0 through `nix/just-recipe-apps.nix`. The justfile has no `_deploy-pipeline` and no inline shell. `nix/deploy-dry-run-horizon.nix`, `nix/deploy-copy-rehearsal.nix`, `nix/deploy-copy-rehearsal.sh` and `nix/deploy-preflight.sh` are deleted; do not bring them back.
+
+`run_pipeline` in `crates/surmount-deploy-host/src/deploy_pipeline.rs` is the one code path. Deploy and dry run differ only in deploy-rs `--dry-activate`. Order: local key and host-local checks, local clean-tree and branch check (before any remote step), vendor occupancy COUNT=0, host-local exact sync, HEAD to vendor fast-forward as nixbuilder (fails closed on vendor tracked changes or a non-fast-forward), vendor build, copy rehearsal, headroom, horizon `nix store sign -r` over ssh-ng, `--to daemon` copy gated on extra-trusted-public-keys, Rust preflight, remote eval check, staged path flake, horizon deploy-rs realized with `--builders ''` from the staged `path:` flake (never `ssh://`). `require-sigs`, autoRollback and magicRollback stay on. `--host HOST` defaults to surmount-1. Keys are files under `~/.ssh` (optional path overrides `SURMOUNT_BUILDER_SECRET_KEY_FILE`, `SURMOUNT_SSH_KEY`); no secrets in env vars, no hardcoded home paths.
+
+Wrapper PATH carries the inner Nix (`nix/packages/deploy-host-nix.nix` is nixpkgs `nixVersions.nix_2_36`, 2.36.0, with its full closure; the old copy of `bin/nix` out of the upstream tarball registered no references and could not exec on horizon: `cannot execute: required file not found`; the wrapper build now execs it and requires `nix (Nix) 2.36.0`), rsync, jq, gnutar, bash, coreutils and friends; `ssh`, `scp` and `git` come from the operator PATH on horizon. Remote scripts go over ssh stdin to `bash -s` because root's login shell may be fish. Remaining shell: `nix/deploy-rs-stage-path-flake.sh` still runs on surmount-1 from the signed vendor checkout. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Operator-pasted warnings are the job (operator 2026-12-08)
 
@@ -952,10 +960,11 @@ The standing four-step law is this:
 live `/nix/store` and does not switch `/nix/var/nix/profiles/system`,
 `/run/current-system`, or services.
 `just deploy-copy-rehearsal` is one line onto
-`nix run .#deploy-copy-rehearsal -- --host HOST TOPLEVEL`
-(`nix/deploy-copy-rehearsal.nix`, mkPkgsBare writeShellApplication). The
-pipeline passes `--host` from its target. jq parses live
-`nix path-info --json --json-format 2` on horizon.
+`nix run --builders '' .#deploy-copy-rehearsal -- "$@"`
+(`[--host HOST] [--vendor-store DIR] TOPLEVEL`). It is the Rust
+`copy_rehearsal` in `crates/surmount-deploy-host/src/deploy_pipeline.rs`;
+the pipeline calls the same function with its own target. serde_json parses
+live `nix path-info --json --json-format 2`.
 
 Horizon exact-syncs `~/.local/share/surmount/host-local` onto
 `/root/surmount-server/host-local`. That copy must not leave stray

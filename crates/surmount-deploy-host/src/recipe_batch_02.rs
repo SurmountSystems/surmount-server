@@ -1,6 +1,8 @@
 //! Just recipe bodies, second ten names.
 //! fmt-write, test, clippy, dev, e2e, e2e-host, publish, deploy,
-//! deploy-dry-run, deploy-host. Commands are the same programs the
+//! deploy-dry-run, deploy-copy-rehearsal, deploy-host. deploy and
+//! deploy-dry-run run the same [`crate::deploy_pipeline::run_pipeline`];
+//! only the final deploy-rs `--dry-activate` differs. Commands are the same programs the
 //! justfile ran. e2e and e2e-host use the flake package output so the
 //! recipe app does not call itself.
 
@@ -12,6 +14,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use crate::deploy_pipeline::{self, DeployMode, PipelineConfig, RealExec};
 use crate::error::ToolError;
 use crate::paths::discover_repo_root;
 use crate::recipe_batch_01::{self, flake_system, run_in};
@@ -26,10 +29,9 @@ const BATCH: &[&str] = &[
     "publish",
     "deploy",
     "deploy-dry-run",
+    "deploy-copy-rehearsal",
     "deploy-host",
 ];
-
-const DEPLOY_TARGET: &str = "root@surmount-1";
 
 pub fn dispatch(args: &[String]) -> Option<Result<(), ToolError>> {
     let (name, rest) = recipe_batch_01::split_invocation(args)?;
@@ -48,8 +50,11 @@ fn run(name: &str, args: &[String]) -> Result<(), ToolError> {
         "e2e" => nix_run_package("e2e", args),
         "e2e-host" => nix_run_package("e2e-host", args),
         "publish" => run_publish(args),
-        "deploy" => run_deploy(false, args),
-        "deploy-dry-run" => run_deploy(true, args),
+        "deploy" => run_deploy(DeployMode::Deploy, args),
+        "deploy-dry-run" => run_deploy(DeployMode::DryRun, args),
+        "deploy-copy-rehearsal" => {
+            deploy_pipeline::run_copy_rehearsal_cli(&mut RealExec, args, &env_var).map(|_| ())
+        }
         "deploy-host" => run_deploy_host(args),
         other => Err(ToolError::fail(format!(
             "surmount-deploy-host: batch 2 has no recipe {other}"
@@ -74,31 +79,13 @@ fn nix_run_package(attr: &str, args: &[String]) -> Result<(), ToolError> {
     run_in(&root, "nix", &cmd)
 }
 
-fn run_deploy(dry_run: bool, args: &[String]) -> Result<(), ToolError> {
-    let root = discover_repo_root();
-    let mut cmd = Vec::new();
-    // The closure build is the later remote `nix build`. This `nix run`
-    // opens the vendor store. A root client with a non-empty
-    // build-users-group chowns that store directory. An empty group
-    // skips the chown. The build still runs as this process.
-    if dry_run && let Some(store) = crate::paths::outer_vendor_store_uri() {
-        cmd.extend(crate::nix_store_flags::vendor_store_nix_argv(&store));
-    }
-    cmd.extend([
-        "run".to_string(),
-        ".#surmount-deploy-host".to_string(),
-        "--".to_string(),
-    ]);
-    if dry_run {
-        cmd.push("--dry-run".to_string());
-    }
-    cmd.push("--target".to_string());
-    cmd.push(DEPLOY_TARGET.to_string());
-    cmd.push("--host-local".to_string());
-    // The directory is on the machine this process is running on.
-    cmd.push(crate::machine_host_local::host_local_dir_for_this_machine().to_string());
-    cmd.extend(args.iter().cloned());
-    run_in(&root, "nix", &cmd)
+fn env_var(key: &str) -> Option<String> {
+    env::var(key).ok()
+}
+
+fn run_deploy(mode: DeployMode, args: &[String]) -> Result<(), ToolError> {
+    let cfg = PipelineConfig::resolve(discover_repo_root(), args, &env_var)?;
+    deploy_pipeline::run_pipeline(&mut RealExec, &cfg, mode)
 }
 
 fn run_deploy_host(args: &[String]) -> Result<(), ToolError> {

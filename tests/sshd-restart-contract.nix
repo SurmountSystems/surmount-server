@@ -53,10 +53,12 @@ let
       "modules/networking.nix must set systemd.services.sshd.stopIfChanged = false;";
     assert lib.assertMsg (hasInfix "systemd.services.sshd.restartIfChanged = true;" netText)
       "modules/networking.nix must set systemd.services.sshd.restartIfChanged = true;";
-    assert lib.assertMsg (!(hasInfix "systemd.services.sshd.restartIfChanged = false;" netText))
-      "modules/networking.nix must not set systemd.services.sshd.restartIfChanged = false;";
-    assert lib.assertMsg (!(hasInfix "skips the unit" netText))
-      "modules/networking.nix comment must not say restart is skipped";
+    assert lib.assertMsg (
+      !(hasInfix "systemd.services.sshd.restartIfChanged = false;" netText)
+    ) "modules/networking.nix must not set systemd.services.sshd.restartIfChanged = false;";
+    assert lib.assertMsg (
+      !(hasInfix "skips the unit" netText)
+    ) "modules/networking.nix comment must not say restart is skipped";
     "t-sshd-restart-source-ok";
 in
 {

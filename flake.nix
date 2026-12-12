@@ -464,8 +464,9 @@
       };
 
       # Node schema for deploy-rs. Vendor-only apps.deploy-rs-switch is
-      # nix/deploy-app.nix. Horizon apps.deploy and apps.deploy-dry-run are
-      # vendor SSH drivers (nix/deploy-dry-run-horizon.nix).
+      # nix/deploy-app.nix. apps.deploy, apps.deploy-dry-run and
+      # apps.deploy-copy-rehearsal are surmount-deploy-host recipe apps
+      # (nix/just-recipe-apps.nix, crates/surmount-deploy-host/src/deploy_pipeline.rs).
       deploy = import ./nix/deploy-node.nix {
         inherit self;
         deploy-rs = patched;
@@ -491,8 +492,8 @@
               system
               ;
           };
-          # Inner nix for surmount-deploy-host. Calls the already-working
-          # 2.36.0 tarball pin. mkPkgs does not apply glibc244Overlay
+          # Inner nix for surmount-deploy-host: nixpkgs nixVersions.nix_2_36
+          # (2.36.0) with its full closure. mkPkgs does not apply glibc244Overlay
           # or surmountPins. This import does not apply them either.
           deployHostNix = import ./nix/packages/deploy-host-nix.nix {
             inherit nixpkgs system;
@@ -856,29 +857,6 @@
             inherit system deploy-rs;
             pkgs = mkPkgsBare system;
           };
-          # just deploy step 2 (live-disk vs live-DB copy rehearsal) for a
-          # target host. mkPkgsBare writeShellApplication; jq parses
-          # nix path-info --json --json-format 2.
-          deploy-copy-rehearsal = import ./nix/deploy-copy-rehearsal.nix {
-            pkgs = mkPkgsBare system;
-          };
-          # Four-step horizon helper (mkPkgsBare writeTextFile). Does not
-          # interpolate crane or unsigned vendor cargo. Step 4 realizes
-          # deploy-rs on horizon from the flake input. just deploy is
-          # the product path and is not nix run of this app. Agents must
-          # not run real just deploy.
-          deploy = import ./nix/deploy-dry-run-horizon.nix {
-            pkgs = mkPkgsBare system;
-            vendorDryRun = false;
-          };
-          deploy-dry-run =
-            (import ./nix/deploy-dry-run-check.nix {
-              inherit self system;
-              app = import ./nix/deploy-dry-run-horizon.nix {
-                pkgs = mkPkgsBare system;
-                vendorDryRun = true;
-              };
-            }).deploy-dry-run;
         }
       );
 

@@ -2,8 +2,8 @@
 //! so `just vendor` does not print `nix is not on PATH`, and must be
 //! able to exec `deploy-host` so `update-flakes` and `audit-remote` do
 //! not get `No such file or directory (os error 2)`. Vendor
-//! `--store` remounts `/nix/store`, so the NVMe pin string is not
-//! enough. Inner nix is `deploy-host-nix` (2.36.0 pin), not Determinate.
+//! `--store` remounts `/nix/store`, so the inner nix must be a real
+//! derivation input: `deploy-host-nix` (nixpkgs nix_2_36), not Determinate.
 //! Do not wrap openssh. Same wrap as deploy-dry-run (just-recipe-apps).
 //!
 //! Wrap sandbox has no vendor store at
@@ -47,13 +47,12 @@ fn vendor_store_wrap_path_includes_nix_so_vendor_and_deploy_host_run() {
         "inner wrap PATH nix must be nix/packages/deploy-host-nix.nix (2.36.0 pin), not Determinate"
     );
     assert!(
-        wrap.contains("mail-host-nix-pin.nix"),
-        "SURMOUNT_NIX must stay the 2.36.0 pin"
+        wrap.contains("--set SURMOUNT_NIX ${deployHostNix}/bin/nix"),
+        "SURMOUNT_NIX must be the deployHostNix 2.36.0 binary"
     );
     assert!(
-        wrap.contains("$out/bin:${pin.storeDir}/bin")
-            || wrap.contains("$out/bin:${pin.storeDir}/bin"),
-        "wrap PATH must include $out/bin so update-flakes and audit-remote can exec deploy-host"
+        wrap.contains("}:$out/bin\n") && !wrap.contains("pin.storeDir"),
+        "wrap PATH must end in $out/bin so update-flakes and audit-remote can exec deploy-host"
     );
     assert!(
         wrap.contains("ln -s $out/bin/surmount-deploy-host $out/bin/deploy-host"),

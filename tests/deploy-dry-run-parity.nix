@@ -1,299 +1,210 @@
-# Four-step just deploy / just deploy-dry-run share one helper.
-# Dry-run only adds --dry-run on the recipe, mapped to --dry-activate
-# for deploy-rs. Eval-only. Does not copy, sign, or activate.
+# just deploy / just deploy-dry-run parity. Both recipes are one
+# `nix run --builders '' .#<name> -- "$@"` line onto surmount-deploy-host,
+# which runs the same Rust run_pipeline
+# (crates/surmount-deploy-host/src/deploy_pipeline.rs). The dry run differs
+# only in deploy-rs --dry-activate. Eval-only. Does not copy, sign, or
+# activate.
 #
-#   nix-instantiate --eval --strict --builders '' tests/deploy-dry-run-parity.nix
 #   nix-instantiate --eval --strict --builders '' -A ok tests/deploy-dry-run-parity.nix
 #
-# Today's leftover vendor inner is run .#deploy-rs-switch. This file
-# must throw on that inner and return ok on the four-step law.
+# Throws on a bash pipeline in the justfile, a shell driver in flake.nix,
+# a step that branches on the mode, a missing step, or a weakened check.
 let
   hasInfix = needle: hay: builtins.replaceStrings [ needle ] [ "" ] hay != hay;
 
-  splitLines = text: builtins.filter builtins.isString (builtins.split "\n" text);
-
-  startsComment =
-    line:
-    let
-      t = builtins.head (builtins.match "[[:space:]]*(.*)" line ++ [ line ]);
-    in
-    t != "" && builtins.substring 0 1 t == "#";
-
-  commandLinesOf =
-    text:
-    builtins.concatStringsSep "\n" (
-      builtins.filter (line: line != "" && !(startsComment line)) (splitLines text)
-    );
-
-  recipeBody =
-    just: header:
-    let
-      lines = splitLines just;
-      take =
-        found: acc: rest:
-        if rest == [ ] then
-          acc
-        else
-          let
-            line = builtins.head rest;
-            rest' = builtins.tail rest;
-            first = if line == "" then "" else builtins.substring 0 1 line;
-          in
-          if !found then
-            if line == header then
-              take true acc rest'
-            else
-              take false acc rest'
-          else if line == "" || first == " " || first == "\t" then
-            take true (acc ++ [ line ]) rest'
-          else
-            acc;
-    in
-    builtins.concatStringsSep "\n" (take false [ ] lines);
-
+  # Offset of the first literal NEEDLE in HAY, or null (no regex, no
+  # per-character recursion).
+  mark = "SURMOUNTPARITYMARK";
   indexOf =
     needle: hay:
     let
-      n = builtins.stringLength needle;
-      h = builtins.stringLength hay;
-      go =
-        i:
-        if i + n > h then
-          null
-        else if builtins.substring i n hay == needle then
-          i
-        else
-          go (i + 1);
+      parts = builtins.split mark (builtins.replaceStrings [ needle ] [ mark ] hay);
     in
-    go 0;
+    if builtins.length parts == 1 then null else builtins.stringLength (builtins.head parts);
+
+  countOf =
+    needle: hay:
+    (builtins.length (builtins.split mark (builtins.replaceStrings [ needle ] [ mark ] hay)) - 1) / 2;
 
   just = builtins.readFile ../justfile;
-  horizon = builtins.readFile ../nix/deploy-dry-run-horizon.nix;
   flake = builtins.readFile ../flake.nix;
-  app = builtins.readFile ../nix/deploy-app.nix;
-  preflight = builtins.readFile ../nix/deploy-preflight.sh;
-  pipeline = recipeBody just "_deploy-pipeline extra_deploy_flag *args:";
-  pipelineCmd = commandLinesOf pipeline;
-  horizonCmd = commandLinesOf horizon;
-  deployRecipe = recipeBody just "deploy *args:";
-  dryRecipe = recipeBody just "deploy-dry-run *args:";
-  vendorStore = "/mnt/hdd/projects/server/vendor/nix-store";
-  sshNgSignStore = "ssh-ng://root@surmount-1?remote-store=" + vendorStore;
-  builderKey = "surmount-builder-1:2wSqYlhUy5k5Sd7qixG6sHxkOt6CU3IIL8Ty3ZKC01I=";
-  stagedJust = "path:\${horizon_stage}#packages.\${nix_system}.deploy-rs";
-  stagedHorizon = "path:''\${horizon_stage}#packages.''\${nix_system}.deploy-rs";
-  activatable = "deploy.nodes.mail-vps.profiles.system.path";
-  hostLocalSrc = ".local/share/surmount/host-local";
-  hostLocalDst = "/root/surmount-server/host-local";
-
-  iBuild = indexOf activatable pipelineCmd;
-  iRehearse = indexOf "deploy-copy-rehearsal" pipelineCmd;
-  iSign = indexOf "store sign" pipelineCmd;
-  iDaemon = indexOf "--to daemon" pipelineCmd;
-  iPreflight = indexOf "deploy-preflight.sh" pipelineCmd;
-  iRemote = indexOf "--remote-build" pipelineCmd;
+  apps = builtins.readFile ../nix/just-recipe-apps.nix;
+  batch02 = builtins.readFile ../crates/surmount-deploy-host/src/recipe_batch_02.rs;
+  node = builtins.readFile ../nix/deploy-node.nix;
+  # Production half of deploy_pipeline.rs (before the unit tests).
+  pipeline = builtins.head (
+    builtins.split "#[[]cfg[(]test[)][]]" (
+      builtins.readFile ../crates/surmount-deploy-host/src/deploy_pipeline.rs
+    )
+  );
+  runPipeline = builtins.elemAt (builtins.split "pub fn run_pipeline[(]" pipeline) 2;
+  rsArgs = builtins.elemAt (builtins.split "pub fn deploy_rs_args[(]" pipeline) 2;
 
   need =
     blob: needle: msg:
     if hasInfix needle blob then [ ] else [ msg ];
-
   forbid =
     blob: needle: msg:
     if hasInfix needle blob then [ msg ] else [ ];
 
-  pipelineProblems =
-    need pipelineCmd "NIX_SSHOPTS" "shared pipeline must export NIX_SSHOPTS"
-    ++ need pipelineCmd "IdentityFile" "shared pipeline must set IdentityFile"
-    ++ need pipelineCmd "BatchMode=yes" "shared pipeline must set BatchMode=yes"
-    ++ need pipelineCmd "IdentitiesOnly=yes" "shared pipeline must set IdentitiesOnly=yes"
-    ++ need pipelineCmd "COUNT=0" "shared pipeline must wait for vendor occupancy COUNT=0"
-    ++ need pipelineCmd "ionice -c 3" "shared pipeline step 1 must ionice -c 3"
-    ++ need pipelineCmd "nice -n 19" "shared pipeline step 1 must nice -n 19"
-    ++ need pipelineCmd "unset NIX_STORE" "shared pipeline step 1 must unset NIX_STORE"
-    ++ need pipelineCmd hostLocalSrc "shared pipeline must exact-sync horizon ~/.local/share/surmount/host-local"
-    ++ need pipelineCmd hostLocalDst "shared pipeline must exact-sync onto /root/surmount-server/host-local"
-    ++ need pipelineCmd "rsync" "shared pipeline must rsync host-local"
-    ++ need pipelineCmd "--delete" "shared pipeline host-local rsync must --delete so stray files fail closed"
-    ++ need pipelineCmd activatable "shared pipeline step 1 must realize deploy.nodes.mail-vps.profiles.system.path"
-    ++ need pipelineCmd ("--store " + vendorStore) "shared pipeline step 1 must use vendor --store"
-    ++ need pipelineCmd "deploy-copy-rehearsal" "shared pipeline step 2 must run deploy-copy-rehearsal before --to daemon"
-    ++ need pipelineCmd "path-info -S" "shared pipeline step 2 must compare live /nix headroom to NAR size"
-    ++ need pipelineCmd "store sign" "shared pipeline step 3 must nix store sign"
-    ++ need pipelineCmd sshNgSignStore "shared pipeline step 3 must sign via ssh-ng://root@surmount-1?remote-store=vendor"
-    ++ need pipelineCmd "SURMOUNT_BUILDER_SECRET_KEY_FILE" "shared pipeline step 3 must sign with SURMOUNT_BUILDER_SECRET_KEY_FILE"
-    ++ need pipelineCmd ".ssh/surmount-builder-1.nix-signing.sec" "shared pipeline step 3 must default the signing key to home_directory()/.ssh/surmount-builder-1.nix-signing.sec"
-    ++ need pipelineCmd "home_directory()" "shared pipeline must resolve the key default from home_directory()"
-    ++ need pipelineCmd ''"$builder_key_file"'' "shared pipeline step 3 must sign with the resolved builder_key_file"
-    ++ forbid pipelineCmd ''--key-file "$SURMOUNT_BUILDER_SECRET_KEY_FILE"'' "shared pipeline must not read the signing key path straight from an exported env var"
-    ++ need pipelineCmd "--to daemon" "shared pipeline step 4 must nix copy --to daemon"
-    ++ need pipelineCmd "deploy-preflight.sh" "shared pipeline must invoke deploy-preflight.sh after --to daemon"
-    ++ need pipelineCmd ''deploy-preflight.sh") }} "$activatable"'' "shared pipeline must pass the activatable path as argv1 to deploy-preflight.sh"
-    ++ need pipelineCmd "extra-trusted-public-keys" "shared pipeline step 4 must gate extra-trusted-public-keys"
-    ++ need pipelineCmd "trusted-public-keys" "shared pipeline step 4 must read live nix config show trusted-public-keys"
-    ++ need pipelineCmd builderKey "shared pipeline step 4 must use the surmount-builder-1 public key"
-    ++ need pipelineCmd "--skip-checks" "shared pipeline step 4 must pass --skip-checks"
-    ++ need pipelineCmd "--remote-build" "shared pipeline step 4 must pass --remote-build"
-    ++ need pipelineCmd stagedJust "shared pipeline must realize deploy-rs from path:\${horizon_stage}#packages.\${nix_system}.deploy-rs"
-    ++ forbid pipelineCmd "github:serokell/deploy-rs/34e1c589" "shared pipeline must not realize github:serokell/deploy-rs"
-    ++ need pipelineCmd "--builders ''" "shared pipeline step 4 must realize deploy-rs with --builders ''"
-    ++ need pipelineCmd "evaluated" "shared pipeline must assert evaluated profile path equals activatable"
-    ++ need pipelineCmd "--dry-activate" "shared pipeline must map dry-run onto deploy-rs --dry-activate"
-    ++ need pipelineCmd ''"$deploy_bin/bin/deploy"'' "shared pipeline step 4 must run the realized deploy-rs binary on horizon"
-    ++ forbid pipelineCmd ''copy --to ssh://root@surmount-1 "$deploy_bin"'' "shared pipeline must not copy deploy-rs onto surmount-1 via ssh://"
-    ++ forbid pipelineCmd ''"$target" -- "$deploy_bin/bin/deploy"'' "shared pipeline must not SSH-exec deploy-rs on surmount-1"
-    ++ forbid pipelineCmd "run .#deploy-rs-switch" "just deploy inner must not call leftover vendor run .#deploy-rs-switch"
-    ++ forbid pipelineCmd "ForwardAgent" "shared pipeline must not use ForwardAgent"
-    ++ forbid pipelineCmd "ssh -A" "shared pipeline must not ssh -A"
-    ++ forbid pipelineCmd "--no-check-sigs" "shared pipeline must not pass --no-check-sigs"
-    ++ forbid pipelineCmd "require-sigs" "shared pipeline must not set require-sigs"
-    ++ forbid pipelineCmd "/root/keys" "sign is on horizon, not /root/keys"
-    ++ forbid pipelineCmd "path:/mnt/hdd/projects/server" "forbidden vendor checkout flake ref path:/mnt/hdd/projects/server"
-    ++ forbid pipelineCmd "/mnt/hdd/projects/server/host-local" "host-local dest is /root/surmount-server/host-local, not the vendor checkout"
-    ++ forbid pipelineCmd "/home/hunter" "do not hardcode /home/hunter; use SURMOUNT_SSH_KEY or home_directory()"
-    ++ forbid pipelineCmd ".grok-scratch" "shared pipeline must not call grok-scratch"
-    ++ (
-      if
-        iBuild != null
-        && iRehearse != null
-        && iSign != null
-        && iDaemon != null
-        && iPreflight != null
-        && iRemote != null
-        && iBuild < iRehearse
-        && iRehearse < iSign
-        && iSign < iDaemon
-        && iDaemon < iPreflight
-        && iPreflight < iRemote
-      then
-        [ ]
-      else
-        [
-          "just deploy 4-step order must be vendor-store build, rehearsal, ssh-ng store sign, --to daemon, deploy-preflight.sh, then --remote-build"
-        ]
-    );
-
   recipeProblems =
-    (
-      if pipeline == "" then
-        [ "justfile is missing _deploy-pipeline extra_deploy_flag *args:" ]
-      else
-        [ ]
-    )
-    ++ (
-      if hasInfix "_deploy-pipeline" deployRecipe then
-        [ ]
-      else
-        [ "just deploy must call _deploy-pipeline" ]
-    )
-    ++ (
-      if hasInfix "_deploy-pipeline" dryRecipe then
-        [ ]
-      else
-        [ "just deploy-dry-run must call _deploy-pipeline" ]
-    )
-    ++ (
-      if hasInfix "--dry-run" dryRecipe then
-        [ ]
-      else
-        [ "just deploy-dry-run must pass --dry-run into _deploy-pipeline" ]
-    )
-    ++ (
-      if hasInfix "--dry-run" deployRecipe then
-        [ "just deploy must not pass --dry-run into _deploy-pipeline" ]
-      else
-        [ ]
-    )
-    ++ (
-      if hasInfix "home_directory()" just then
-        [ ]
-      else
-        [ "justfile must use home_directory() not a hardcoded home path" ]
-    );
-
-  horizonProblems =
-    need horizon "NIX_SSHOPTS" "horizon helper must export NIX_SSHOPTS"
-    ++ need horizon "IdentityFile" "horizon helper must set IdentityFile"
-    ++ need horizon "COUNT=0" "horizon helper must wait for vendor occupancy COUNT=0"
-    ++ need horizon hostLocalSrc "horizon helper must exact-sync horizon host-local"
-    ++ need horizon hostLocalDst "horizon helper must exact-sync onto /root/surmount-server/host-local"
-    ++ need horizon activatable "horizon helper step 1 must realize deploy.nodes.mail-vps.profiles.system.path"
-    ++ need horizon ("--store " + vendorStore) "horizon helper step 1 must use vendor --store"
-    ++ need horizon "deploy-copy-rehearsal" "horizon helper step 2 must run deploy-copy-rehearsal"
-    ++ need horizon "store sign" "horizon helper step 3 must nix store sign"
-    ++ need horizon ".ssh/surmount-builder-1.nix-signing.sec" "horizon helper must default the signing key to HOME/.ssh/surmount-builder-1.nix-signing.sec"
-    ++ need horizon ''"$builder_key_file"'' "horizon helper step 3 must sign with the resolved builder_key_file"
-    ++ forbid horizon ''--key-file "$SURMOUNT_BUILDER_SECRET_KEY_FILE"'' "horizon helper must not read the signing key path straight from an exported env var"
-    ++ need horizon sshNgSignStore "horizon helper step 3 must sign via ssh-ng remote-store"
-    ++ need horizon "--to daemon" "horizon helper step 4 must nix copy --to daemon"
-    ++ need horizon "deploy-preflight.sh" "horizon helper must invoke deploy-preflight.sh after --to daemon"
-    ++ need horizon ''./nix/deploy-preflight.sh "$activatable"'' "horizon helper must pass the activatable path as argv1 to deploy-preflight.sh"
-    ++ need horizon "extra-trusted-public-keys" "horizon helper must gate extra-trusted-public-keys"
-    ++ need horizon builderKey "horizon helper must use the surmount-builder-1 public key"
-    ++ need horizon "--skip-checks" "horizon helper must pass --skip-checks"
-    ++ need horizon "--remote-build" "horizon helper must pass --remote-build"
-    ++ need horizon stagedHorizon "horizon helper must realize deploy-rs from path:''\${horizon_stage}#packages.''\${nix_system}.deploy-rs"
-    ++ forbid horizonCmd "github:serokell/deploy-rs/34e1c589" "horizon helper must not realize github:serokell/deploy-rs"
-    ++ need horizon "--builders ''" "horizon helper must realize deploy-rs with --builders ''"
-    ++ need horizon "evaluated" "horizon helper must assert evaluated profile path equals activatable"
-    ++ need horizon "--dry-activate" "horizon helper must map dry-run onto --dry-activate"
-    ++ need horizon ''"$deploy_bin/bin/deploy"'' "horizon helper step 4 must run the realized deploy-rs binary on horizon"
-    ++ need horizon "run .#deploy-rs-switch" "leftover horizon nix run .#deploy driver may mention leftover vendor run .#deploy-rs-switch; just deploy inner must not"
-    ++ forbid horizon ''copy --to ssh://root@surmount-1 "$deploy_bin"'' "horizon helper must not copy deploy-rs onto surmount-1 via ssh://"
-    ++ forbid horizon ''"$target" -- "$deploy_bin/bin/deploy"'' "horizon helper must not SSH-exec deploy-rs on surmount-1"
-    ++ forbid horizon "ForwardAgent" "horizon helper must not use ForwardAgent"
-    ++ forbid horizon "ssh -A" "horizon helper must not ssh -A"
-    ++ forbid horizon "--no-check-sigs" "horizon helper must not pass --no-check-sigs"
-    ++ forbid horizon "path:/mnt/hdd/projects/server" "horizon helper must not use path:/mnt/hdd/projects/server"
-    ++ forbid horizon "/home/hunter" "horizon helper must not hardcode /home/hunter"
-    ++ forbid horizon "deploy-rs.packages" "horizon helper must not interpolate deploy-rs.packages";
+    need just "deploy *args:\n    nix run --builders '' .#deploy -- \"$@\"\n"
+      "just deploy must be one nix run --builders '' .#deploy line"
+    ++
+      need just "deploy-dry-run *args:\n    nix run --builders '' .#deploy-dry-run -- \"$@\"\n"
+        "just deploy-dry-run must be one nix run --builders '' .#deploy-dry-run line"
+    ++ forbid just "_deploy-pipeline" "justfile must not keep the bash _deploy-pipeline"
+    ++ forbid just "#!/usr/bin/env bash" "justfile must not carry a bash shebang recipe"
+    ++
+      need batch02 "\"deploy\" => run_deploy(DeployMode::Deploy, args)"
+        "just deploy must run DeployMode::Deploy"
+    ++
+      need batch02 "\"deploy-dry-run\" => run_deploy(DeployMode::DryRun, args)"
+        "just deploy-dry-run must run DeployMode::DryRun"
+    ++
+      need batch02 "deploy_pipeline::run_pipeline(&mut RealExec, &cfg, mode)"
+        "both modes must call the one run_pipeline";
 
   flakeProblems =
-    (
-      if hasInfix "deploy = import ./nix/deploy-app.nix" flake then
-        [ "horizon apps.deploy must not interpolate nix/deploy-app.nix" ]
+    forbid flake "deploy-dry-run-horizon.nix"
+      "flake.nix must not import the deleted horizon shell driver"
+    ++
+      forbid flake "deploy-copy-rehearsal.nix"
+        "flake.nix must not import the deleted rehearsal shell app"
+    ++ need apps "    \"deploy\"\n" "apps.deploy must be the surmount-deploy-host recipe app"
+    ++
+      need apps "    \"deploy-dry-run\"\n"
+        "apps.deploy-dry-run must be the surmount-deploy-host recipe app"
+    ++
+      need apps "    \"deploy-copy-rehearsal\"\n"
+        "apps.deploy-copy-rehearsal must be the surmount-deploy-host recipe app"
+    ++ (
+      if builtins.pathExists ../nix/deploy-preflight.sh then
+        [ "nix/deploy-preflight.sh must be deleted (preflight is Rust)" ]
       else
         [ ]
     )
     ++ (
-      if hasInfix "deploy = import ./nix/deploy-dry-run-horizon.nix" flake then
-        [ ]
+      if builtins.pathExists ../nix/deploy-dry-run-horizon.nix then
+        [ "nix/deploy-dry-run-horizon.nix must be deleted" ]
       else
-        [ "horizon apps.deploy must import nix/deploy-dry-run-horizon.nix" ]
-    )
-    ++ (
-      if hasInfix "pkgs = mkPkgsBare system" flake then
         [ ]
-      else
-        [ "horizon apps.deploy must use mkPkgsBare so it does not interpolate unsigned vendor cargo" ]
-    )
-    ++ (
-      if hasInfix "deploy-rs-switch = import ./nix/deploy-app.nix" flake then
-        [ ]
-      else
-        [ "leftover vendor tool flake apps.deploy-rs-switch may remain; just deploy must not call it" ]
-    )
-    ++ forbid app "--no-check-sigs" "nix/deploy-app.nix must not wrap --no-check-sigs"
-    ++ (
-      if hasInfix "--checksigs" app then
-        [ ]
-      else
-        [ "leftover vendor deploy-rs-switch wrap must keep --checksigs" ]
     );
 
-  preflightProblems =
-    need preflight "would restart" "deploy-preflight.sh must parse would restart"
-    ++ need preflight "would NOT restart" "deploy-preflight.sh must parse would NOT restart"
-    ++ need preflight "would NOT stop" "deploy-preflight.sh must skip would NOT stop instead of failing on it"
-    ++ need preflight "sshd.service" "deploy-preflight.sh must gate SSH-class path-diff on sshd.service"
-    ++ forbid (commandLinesOf preflight) "--no-check-sigs" "deploy-preflight.sh must not pass --no-check-sigs"
-    ++ forbid preflight "/home/hunter" "deploy-preflight.sh must not hardcode /home/hunter";
+  parityProblems =
+    (
+      if countOf "\"--dry-activate\"" pipeline == 1 then
+        [ ]
+      else
+        [ "--dry-activate must appear exactly once (deploy_rs_args)" ]
+    )
+    ++ (
+      if countOf "mode ==" pipeline == 1 then [ ] else [ "only deploy_rs_args may branch on DeployMode" ]
+    )
+    ++
+      need rsArgs "if mode == DeployMode::DryRun {\n        args.push(\"--dry-activate\".to_string());"
+        "the dry run must add only deploy-rs --dry-activate"
+    ++ forbid runPipeline "DeployMode::DryRun" "run_pipeline must not branch on the dry run"
+    ++ forbid runPipeline "DeployMode::Deploy" "run_pipeline must not branch on deploy";
 
-  problems = pipelineProblems ++ recipeProblems ++ horizonProblems ++ flakeProblems ++ preflightProblems;
+  steps = [
+    "validate_local(cfg)?"
+    "require_clean_branch(exec, &cfg.repo)?"
+    "sync_host_local(exec, cfg)?"
+    "sync_vendor_checkout("
+    "vendor_build(exec, t)?"
+    "copy_rehearsal(exec, t, VENDOR_STORE, &activatable)?"
+    "require_headroom(exec, t, &activatable)?"
+    "store sign -r --key-file"
+    "--to daemon"
+    "preflight(exec, t, &activatable)?"
+    "remote eval"
+    "vendor_rev != head"
+    "deploy-rs-stage-path-flake.sh"
+    "horizon eval"
+    "build deploy-rs"
+    "deploy_rs_args(mode, t, &stage, &cfg.extra)"
+    "exec.stream(&run)?"
+  ];
+  positions = map (s: indexOf s runPipeline) steps;
+  ordered =
+    let
+      go =
+        prev: rest:
+        if rest == [ ] then
+          true
+        else
+          let
+            p = builtins.head rest;
+          in
+          p != null && p > prev && go p (builtins.tail rest);
+    in
+    go (-1) positions;
+
+  pipelineProblems =
+    (
+      if ordered then
+        [ ]
+      else
+        [ "run_pipeline must keep every step in order: ${builtins.concatStringsSep " -> " steps}" ]
+    )
+    ++ (
+      if countOf "require_idle(exec, t)?" runPipeline == 3 then
+        [ ]
+      else
+        [ "vendor occupancy COUNT=0 must be checked before host-local, build and sign" ]
+    )
+    ++ need pipeline "VENDOR_STORE_FLAG" "pipeline must build in the vendor --store"
+    ++ need pipeline "ionice -c 3 nice -n 19" "vendor build must ionice -c 3 nice -n 19"
+    ++ need pipeline "unset NIX_STORE" "vendor build must unset NIX_STORE"
+    ++
+      need pipeline ".local/share/surmount/host-local"
+        "host-local source is HOME/.local/share/surmount/host-local"
+    ++
+      need pipeline "/root/surmount-server/host-local"
+        "host-local destination is /root/surmount-server/host-local"
+    ++
+      need pipeline "\"rsync\", &[\"-a\", \"--delete\""
+        "host-local must exact-sync with rsync -a --delete"
+    ++
+      need pipeline "host-local exact-sync failed; stray files remain"
+        "host-local exact-sync must be verified"
+    ++ need pipeline "ssh-ng://{}?remote-store={VENDOR_STORE}" "sign via ssh-ng remote-store"
+    ++ need pipeline "NIX_SSHOPTS" "sign must pass NIX_SSHOPTS"
+    ++ need pipeline "extra-trusted-public-keys" "--to daemon must trust the builder key only if needed"
+    ++
+      need pipeline "surmount-builder-1:2wSqYlhUy5k5Sd7qixG6sHxkOt6CU3IIL8Ty3ZKC01I="
+        "builder public key drifted"
+    ++
+      need pipeline "short of NAR size plus 10 percent margin"
+        "/nix headroom must be NAR size plus 10 percent"
+    ++ need pipeline "would NOT restart" "preflight must parse would NOT restart"
+    ++ need pipeline "sshd.service" "preflight must gate SSH-class path changes on sshd.service"
+    ++ need pipeline "cannot be reactivated" "preflight must check the rollback target is reactivatable"
+    ++
+      need pipeline "format!(\"path:{stage_s}#packages.{nix_system}.deploy-rs\")"
+        "deploy-rs is realized on horizon from the staged path flake"
+    ++
+      need pipeline "(\"NIX_CONFIG\".into(), \"builders =\".into())"
+        "deploy-rs runs with builders = (no offload)"
+    ++ need pipeline "IdentityFile=" "ssh must pass IdentityFile"
+    ++ need pipeline "BatchMode=yes" "ssh must pass BatchMode=yes"
+    ++ need pipeline "IdentitiesOnly=yes" "ssh must pass IdentitiesOnly=yes"
+    ++ forbid pipeline "copy --to ssh://" "deploy-rs must never be copied onto the host"
+    ++ forbid pipeline "--no-check-sigs" "never --no-check-sigs"
+    ++ forbid pipeline "require-sigs" "never touch require-sigs"
+    ++ forbid pipeline "run .#deploy-rs-switch" "never the retired vendor switcher"
+    ++ forbid pipeline "path:/mnt/hdd/projects/server" "never a path flake of the vendor checkout"
+    ++ forbid pipeline "/home/hunter" "never hardcode /home/hunter"
+    ++ forbid pipeline "ForwardAgent" "never forward the agent";
+
+  rollbackProblems =
+    (if countOf "autoRollback = true" node == 2 then [ ] else [ "autoRollback must stay true" ])
+    ++ (if countOf "magicRollback = true" node == 2 then [ ] else [ "magicRollback must stay true" ]);
+
+  problems =
+    recipeProblems ++ flakeProblems ++ parityProblems ++ pipelineProblems ++ rollbackProblems;
 in
 {
-  ok =
-    if problems == [ ] then
-      "ok"
-    else
-      throw (builtins.concatStringsSep "; " problems);
+  ok = if problems == [ ] then "ok" else throw (builtins.concatStringsSep "; " problems);
 }

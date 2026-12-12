@@ -1,11 +1,12 @@
-# Contract: every just recipe is one nix run line, or a dependency list,
-# except _deploy-pipeline (four-step helper), deploy and deploy-dry-run
-# (call that helper; only --dry-run differs). A laptop nix run of
-# deploy or deploy-dry-run fails this file. deploy-copy-rehearsal is one
-# nix run line onto apps.deploy-copy-rehearsal (nix/deploy-copy-rehearsal.nix,
-# mkPkgsBare writeShellApplication, host parameter, jq over
-# path-info --json --json-format 2). Occupancy serialized: do not overlap
-# vendor --store clients.
+# Contract: every just recipe is one nix run line, or a dependency list.
+# deploy, deploy-dry-run and deploy-copy-rehearsal are one
+# `nix run --builders '' .#<name> -- "$@"` line onto surmount-deploy-host
+# recipe apps (crates/surmount-deploy-host/src/deploy_pipeline.rs):
+# deploy and deploy-dry-run share run_pipeline and differ only in deploy-rs
+# --dry-activate; the rehearsal takes --host and reads
+# path-info --json --json-format 2 with serde_json. --builders '' keeps the
+# surmount-deploy-host build on horizon. Occupancy serialized: do not
+# overlap vendor --store clients.
 {
   lib ? rec {
     inherit (builtins) concatStringsSep filter;
@@ -45,9 +46,13 @@ let
   just = builtins.readFile ../justfile;
   apps = builtins.readFile ../nix/just-recipe-apps.nix;
   flake = builtins.readFile ../flake.nix;
-  rehearsalApp = builtins.readFile ../nix/deploy-copy-rehearsal.nix;
-  rehearsalScript = builtins.readFile ../nix/deploy-copy-rehearsal.sh;
-  horizonHelper = builtins.readFile ../nix/deploy-dry-run-horizon.nix;
+  # Production half of deploy_pipeline.rs (before the unit tests).
+  pipelineSrc = builtins.head (
+    builtins.split "#[[]cfg[(]test[)][]]" (
+      builtins.readFile ../crates/surmount-deploy-host/src/deploy_pipeline.rs
+    )
+  );
+  batch02 = builtins.readFile ../crates/surmount-deploy-host/src/recipe_batch_02.rs;
   doc = builtins.readFile ../docs/TEST-AND-DEPLOY.md;
   updater = builtins.readFile ../crates/surmount-deploy-host/src/update_maintenance.rs;
   lines = lib.splitString "\n" just;
@@ -70,7 +75,6 @@ let
     "e2e:"
     "e2e-host:"
     "publish *args:"
-    "_deploy-pipeline extra_deploy_flag *args:"
     "deploy *args:"
     "deploy-dry-run *args:"
     "deploy-copy-rehearsal *args:"
@@ -123,10 +127,7 @@ let
 
   # These flake apps already exec their own binaries. Replacing them with
   # surmount-deploy-host would call nix run of the same name again.
-  # deploy execs deploy-rs for node mail-vps (nix/deploy-app.nix).
   directApps = [
-    "deploy"
-    "deploy-copy-rehearsal"
     "e2e"
     "e2e-host"
     "add-stalwart-token"
@@ -146,12 +147,12 @@ let
     "point-stalwart-mail-tls"
   ];
 
-  thinSshRecipes = [
+  # Deploy recipes run nix run --builders '' so horizon never offloads the
+  # surmount-deploy-host build to surmount-1.
+  deployRecipes = [
     "deploy"
     "deploy-dry-run"
-  ];
-  pipelineRecipes = [
-    "_deploy-pipeline"
+    "deploy-copy-rehearsal"
   ];
 
   skipLine =
@@ -229,66 +230,17 @@ let
         let
           h = headerOf line;
           body = takeBody (i + 1);
-          want = "nix run .#${h.name} -- \"$@\"";
-          isCommentCmd =
-            line:
-            let
-              t = lib.trim line;
-            in
-            t == "" || lib.hasPrefix "#" t;
-          pipelineBlob = builtins.concatStringsSep "\n" (
-            builtins.filter (c: !(isCommentCmd c)) body.cmds
-          );
+          want =
+            if builtins.elem h.name deployRecipes then
+              "nix run --builders '' .#${h.name} -- \"$@\""
+            else
+              "nix run .#${h.name} -- \"$@\"";
           cmd = if body.cmds == [ ] then "" else builtins.head body.cmds;
-          thinSshProblem =
-            if lib.hasInfix "nix run .#" cmd then
-              "recipe ${h.name} must not be a laptop nix run: ${cmd}"
-            else if !(lib.hasInfix "_deploy-pipeline" cmd) then
-              "recipe ${h.name} must call _deploy-pipeline: ${cmd}"
-            else if h.name == "deploy-dry-run" && !(lib.hasInfix "--dry-run" cmd) then
-              "recipe deploy-dry-run must pass --dry-run to _deploy-pipeline: ${cmd}"
-            else if h.name == "deploy" && lib.hasInfix "--dry-run" cmd then
-              "recipe deploy must not pass --dry-run: ${cmd}"
-            else
-              null;
-          pipelineProblem =
-            if
-              !(lib.hasInfix "ssh" pipelineBlob)
-              || !(lib.hasInfix "IdentityFile" pipelineBlob)
-              || !(lib.hasInfix "id_ed25519" pipelineBlob)
-              || !(lib.hasInfix "BatchMode=yes" pipelineBlob)
-              || !(lib.hasInfix "IdentitiesOnly=yes" pipelineBlob)
-              || !(lib.hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" pipelineBlob)
-              || !(lib.hasInfix "store sign" pipelineBlob)
-              || !(lib.hasInfix "ssh-ng://root@surmount-1?remote-store=" pipelineBlob)
-              || !(lib.hasInfix "just deploy-copy-rehearsal --host \"\${target#root@}\" \"$activatable\"" pipelineBlob)
-              || !(lib.hasInfix "--to daemon" pipelineBlob)
-              || !(lib.hasInfix "--remote-build" pipelineBlob)
-              || !(lib.hasInfix "extra-trusted-public-keys" pipelineBlob)
-              || !(lib.hasInfix ''"$deploy_bin/bin/deploy"'' pipelineBlob)
-              || lib.hasInfix ''copy --to ssh://root@surmount-1 "$deploy_bin"'' pipelineBlob
-              || lib.hasInfix ''"$target" -- "$deploy_bin/bin/deploy"'' pipelineBlob
-              || lib.hasInfix "run .#deploy-rs-switch" pipelineBlob
-              || lib.hasInfix "path:/mnt/hdd/projects/server" pipelineBlob
-              || lib.hasInfix "/root/keys" pipelineBlob
-              || lib.hasInfix ".grok-scratch" pipelineBlob
-              || lib.hasInfix "vendor-deploy-dry-run-systemd.sh" pipelineBlob
-              || lib.hasInfix "script/vendor-deploy.sh" pipelineBlob
-            then
-              "recipe ${h.name} must be the four-step helper, not /root/keys, not grok-scratch, not a leftover vendor switcher"
-            else if lib.hasInfix "nix run .#" pipelineBlob then
-              "recipe ${h.name} must not be a laptop nix run"
-            else
-              null;
           bodyProblem =
             if body.cmds == [ ] then
               if h.deps == "" then "recipe ${h.name} has an empty body" else null
-            else if !(builtins.elem h.name pipelineRecipes) && builtins.length body.cmds != 1 then
+            else if builtins.length body.cmds != 1 then
               "recipe ${h.name} has ${toString (builtins.length body.cmds)} command lines"
-            else if builtins.elem h.name thinSshRecipes then
-              thinSshProblem
-            else if builtins.elem h.name pipelineRecipes then
-              pipelineProblem
             else if cmd != want then
               "recipe ${h.name} body is not one nix run line: ${cmd}"
             else
@@ -344,12 +296,7 @@ let
       else
         [ ]
     )
-    ++ (
-      if lib.hasInfix "/home/hunter" just then
-        [ "justfile must not hardcode /home/hunter" ]
-      else
-        [ ]
-    )
+    ++ (if lib.hasInfix "/home/hunter" just then [ "justfile must not hardcode /home/hunter" ] else [ ])
     ++ (
       if lib.hasInfix "alias private-data := check-private-data" just then
         [ ]
@@ -392,17 +339,26 @@ let
         [ ]
     )
     ++ (
-      if lib.hasInfix "nix run .#deploy -- \"$@\"" just then
-        [ "just deploy must not be a laptop nix run of .#deploy" ]
+      if lib.hasInfix "_deploy-pipeline" just then
+        [ "justfile must not keep the bash _deploy-pipeline" ]
       else
         [ ]
     )
-    ++ (
-      if lib.hasInfix "nix run .#deploy-dry-run -- \"$@\"" just then
-        [ "just deploy-dry-run must not be a laptop nix run of .#deploy-dry-run" ]
-      else
-        [ ]
-    )
+    ++
+      lib.concatMap
+        (
+          f:
+          if builtins.pathExists (../nix + "/${f}") then
+            [ "nix/${f} must be deleted; the deploy pipeline is deploy_pipeline.rs" ]
+          else
+            [ ]
+        )
+        [
+          "deploy-dry-run-horizon.nix"
+          "deploy-copy-rehearsal.nix"
+          "deploy-copy-rehearsal.sh"
+          "deploy-preflight.sh"
+        ]
     ++ rehearsalProblems
     ++ (
       if builtins.pathExists ../script/vendor-deploy.sh then
@@ -411,47 +367,63 @@ let
         [ ]
     );
 
-  # apps.deploy-copy-rehearsal: mkPkgsBare writeShellApplication (no crane,
-  # no surmount-deploy-host, no unsigned vendor cargo on the laptop store),
-  # host parameter, jq over live path-info --json --json-format 2.
-  need = hay: needle: msg: lib.optional (!(lib.hasInfix needle hay)) msg;
-  forbid = hay: needle: msg: lib.optional (lib.hasInfix needle hay) msg;
+  # apps.deploy, apps.deploy-dry-run and apps.deploy-copy-rehearsal are
+  # surmount-deploy-host recipe apps over deploy_pipeline.rs.
+  need =
+    hay: needle: msg:
+    lib.optional (!(lib.hasInfix needle hay)) msg;
+  forbid =
+    hay: needle: msg:
+    lib.optional (lib.hasInfix needle hay) msg;
   rehearsalProblems =
-    need flake ''
-      deploy-copy-rehearsal = import ./nix/deploy-copy-rehearsal.nix {
-                  pkgs = mkPkgsBare system;'' "flake.nix apps.deploy-copy-rehearsal must import nix/deploy-copy-rehearsal.nix with mkPkgsBare"
-    ++ forbid apps "\"deploy-copy-rehearsal\"" "deploy-copy-rehearsal must not be a surmount-deploy-host recipe app (crane on the laptop store)"
-    ++ need rehearsalApp "pkgs.writeShellApplication" "deploy-copy-rehearsal app must be a writeShellApplication (shellcheck)"
-    ++ need rehearsalApp "builtins.readFile ./deploy-copy-rehearsal.sh" "deploy-copy-rehearsal app body must be nix/deploy-copy-rehearsal.sh"
-    ++ need rehearsalApp "pkgs.jq" "deploy-copy-rehearsal app must put jq on PATH"
-    ++ forbid rehearsalApp "crane" "deploy-copy-rehearsal app must not use crane"
-    ++ forbid rehearsalApp "surmount-deploy-host" "deploy-copy-rehearsal app must not reference surmount-deploy-host"
-    ++ forbid rehearsalApp "pkgs.openssh" "deploy-copy-rehearsal app must use the caller's ssh"
-    ++ forbid rehearsalApp "self." "deploy-copy-rehearsal app must not reference self"
-    ++ need rehearsalScript "host=surmount-1" "deploy-copy-rehearsal default host must be surmount-1"
-    ++ need rehearsalScript "--host)" "deploy-copy-rehearsal must take --host"
-    ++ need rehearsalScript "\"root@$host\"" "deploy-copy-rehearsal must ssh to root@$host"
-    ++ forbid rehearsalScript "root@surmount-1" "deploy-copy-rehearsal must not hardcode root@surmount-1"
-    ++ need rehearsalScript "vendor_store=/mnt/hdd/projects/server/vendor/nix-store" "deploy-copy-rehearsal default vendor store drifted"
-    ++ need rehearsalScript "--store $(printf '%q' \"$vendor_store\") path-info -r" "deploy-copy-rehearsal must list the closure from the vendor --store"
-    ++ need rehearsalScript "path-info --stdin --json --json-format 2" "deploy-copy-rehearsal must read live path-info --stdin --json --json-format 2"
-    ++ need rehearsalScript ".version == 2" "deploy-copy-rehearsal must reject non --json-format 2 output"
-    ++ need rehearsalScript "jq -r --arg vendor" "deploy-copy-rehearsal must parse path-info JSON with jq"
-    ++ forbid rehearsalScript "grep" "deploy-copy-rehearsal must not grep JSON"
-    ++ need rehearsalScript "IdentityFile=\"$ssh_key\"" "deploy-copy-rehearsal must pass IdentityFile"
-    ++ need rehearsalScript "SURMOUNT_SSH_KEY:-$HOME/.ssh/id_ed25519" "deploy-copy-rehearsal key must default to HOME/.ssh/id_ed25519"
-    ++ need rehearsalScript "BatchMode=yes" "deploy-copy-rehearsal must use BatchMode=yes"
-    ++ need rehearsalScript "IdentitiesOnly=yes" "deploy-copy-rehearsal must use IdentitiesOnly=yes"
-    ++ need rehearsalScript "/nix/store/*) ;;" "deploy-copy-rehearsal must require a /nix/store toplevel"
-    ++ need rehearsalScript "already-present: " "deploy-copy-rehearsal must print already-present"
-    ++ need rehearsalScript "would-copy: " "deploy-copy-rehearsal must print would-copy"
-    ++ forbid rehearsalScript "nix copy" "deploy-copy-rehearsal must not copy"
-    ++ forbid rehearsalScript "ForwardAgent" "deploy-copy-rehearsal must not forward the agent"
-    ++ forbid rehearsalScript "nsenter" "deploy-copy-rehearsal must not nsenter"
-    ++ forbid rehearsalScript "deploy-rs-switch" "deploy-copy-rehearsal must not call deploy-rs-switch"
-    ++ forbid rehearsalScript "switch-to-configuration" "deploy-copy-rehearsal must not switch"
-    ++ forbid rehearsalScript "/home/hunter" "deploy-copy-rehearsal must not hardcode /home/hunter"
-    ++ need horizonHelper "just deploy-copy-rehearsal --host \"''\${target#root@}\" \"$activatable\"" "horizon helper must pass --host from target to deploy-copy-rehearsal";
+    lib.concatMap (
+      name:
+      need apps "    \"${name}\"\n" "apps.${name} must be a surmount-deploy-host recipe app"
+      ++ forbid flake "          ${name} = import" "flake.nix must not override apps.${name}"
+      ++ need batch02 "\"${name}\" =>" "recipe_batch_02.rs must dispatch ${name}"
+    ) deployRecipes
+    ++
+      need batch02 "\"deploy\" => run_deploy(DeployMode::Deploy, args)"
+        "just deploy must run DeployMode::Deploy"
+    ++
+      need batch02 "\"deploy-dry-run\" => run_deploy(DeployMode::DryRun, args)"
+        "just deploy-dry-run must run DeployMode::DryRun"
+    ++
+      need pipelineSrc "pub const DEFAULT_HOST: &str = \"surmount-1\";"
+        "default host must be surmount-1"
+    ++ need pipelineSrc "\"--host\"" "pipeline and rehearsal must take --host"
+    ++ need pipelineSrc "\"--vendor-store\"" "rehearsal must take --vendor-store"
+    ++
+      need pipelineSrc "path-info --stdin --json --json-format 2"
+        "rehearsal must read live path-info --stdin --json --json-format 2"
+    ++ need pipelineSrc "serde_json::from_str" "rehearsal must parse path-info JSON with serde_json"
+    ++ need pipelineSrc "is not --json-format 2" "rehearsal must reject non --json-format 2 output"
+    ++ need pipelineSrc "already-present: " "rehearsal must print already-present"
+    ++ need pipelineSrc "would-copy: " "rehearsal must print would-copy"
+    ++ need pipelineSrc "VENDOR_STORE_FLAG" "pipeline must build in the vendor --store"
+    ++ need pipelineSrc "store sign -r --key-file" "pipeline must sign on horizon"
+    ++
+      need pipelineSrc "ssh-ng://{}?remote-store={VENDOR_STORE}"
+        "pipeline must sign via ssh-ng remote-store"
+    ++ need pipelineSrc "--to daemon" "pipeline must import --to daemon"
+    ++ need pipelineSrc "extra-trusted-public-keys" "pipeline must gate extra-trusted-public-keys"
+    ++ need pipelineSrc "\"--remote-build\"" "deploy-rs must run with --remote-build"
+    ++
+      need pipelineSrc "format!(\"{deploy_bin}/bin/deploy\")"
+        "deploy-rs runs on horizon from the realized path"
+    ++ need pipelineSrc "IdentitiesOnly=yes" "ssh must pass IdentitiesOnly=yes"
+    ++ need pipelineSrc "BatchMode=yes" "ssh must pass BatchMode=yes"
+    ++ need pipelineSrc "IdentityFile=" "ssh must pass IdentityFile"
+    ++ need pipelineSrc ".ssh/id_ed25519" "ssh key must default to HOME/.ssh/id_ed25519"
+    ++ forbid pipelineSrc "copy --to ssh://" "deploy-rs must never be copied onto the host via ssh://"
+    ++ forbid pipelineSrc "run .#deploy-rs-switch" "pipeline must not call deploy-rs-switch"
+    ++ forbid pipelineSrc "path:/mnt/hdd/projects/server" "never a path flake of the vendor checkout"
+    ++ forbid pipelineSrc "/root/keys" "signing is on horizon, not /root/keys"
+    ++ forbid pipelineSrc ".grok-scratch" "pipeline must not call agent scratch"
+    ++ forbid pipelineSrc "ForwardAgent" "pipeline must not forward the agent"
+    ++ forbid pipelineSrc "nsenter" "pipeline must not nsenter"
+    ++ forbid pipelineSrc "root@surmount-1" "pipeline must not hardcode root@surmount-1"
+    ++ forbid pipelineSrc "/home/hunter" "pipeline must not hardcode /home/hunter";
 
   problems = bodyProblems ++ headerProblem ++ appProblems ++ replaceProblems ++ fileProblems;
 in

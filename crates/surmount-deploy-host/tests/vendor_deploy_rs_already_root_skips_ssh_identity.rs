@@ -41,6 +41,15 @@ fn just_text() -> &'static str {
     include_str!("../../../justfile")
 }
 
+/// Production half of deploy_pipeline.rs: the shared deploy path that
+/// `just deploy` and `just deploy-dry-run` run via `nix run --builders ''`.
+fn pipeline_text() -> &'static str {
+    include_str!("../src/deploy_pipeline.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
+}
+
 fn non_comment_lines(text: &str) -> Vec<&str> {
     text.lines()
         .filter(|line| !line.trim().starts_with('#'))
@@ -64,7 +73,7 @@ fn vendor_deploy_rs_already_root_skips_ssh_identity() {
     );
 
     let app_cmd = command_text(app_text());
-    let just_cmd = command_text(just_text());
+    let just_cmd = format!("{}\n{}", command_text(just_text()), pipeline_text());
     assert!(
         app_cmd.contains("writeShellScriptBin \"ssh\"") && app_cmd.contains("SURMOUNT_FROZEN_SSH"),
         "child ssh must exec real frozen ssh via writeShellScriptBin ssh; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_DENIED}; also {UNIQUE_SSH_CONN}"

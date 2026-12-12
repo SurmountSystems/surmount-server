@@ -1,5 +1,6 @@
-//! Horizon `just deploy` and `just deploy-dry-run` share `_deploy-pipeline`.
-//! Inner is the 4-step pipeline, not leftover vendor `run .#deploy-rs-switch`.
+//! Horizon `just deploy` and `just deploy-dry-run` are one
+//! `nix run --builders ''` line each onto the shared Rust run_pipeline
+//! (deploy_pipeline.rs), not leftover vendor `run .#deploy-rs-switch`.
 //! Dummy `just-deploy` argv must not appear on command lines.
 //!
 //! Unique remaining this dest-contract would have caught (quoted Operator
@@ -18,11 +19,24 @@
 const UNIQUE_REMAINING: &str = "error: unexpected argument 'just-deploy' found";
 
 const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
-const PIPELINE_HEADER: &str = "_deploy-pipeline extra_deploy_flag *args:";
 const ACTIVATABLE: &str = "deploy.nodes.mail-vps.profiles.system.path";
-const REHEARSAL: &str = "deploy-copy-rehearsal";
-const SSH_NG_SIGN_STORE: &str =
-    "ssh-ng://root@surmount-1?remote-store=/mnt/hdd/projects/server/vendor/nix-store";
+const SSH_NG_SIGN_STORE: &str = "\"ssh-ng://{}?remote-store={VENDOR_STORE}\"";
+
+/// Production half of deploy_pipeline.rs (the shared deploy path).
+fn pipeline_text() -> &'static str {
+    include_str!("../src/deploy_pipeline.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
+}
+
+/// Body of `run_pipeline`, where step order is checked.
+fn run_pipeline_body() -> &'static str {
+    let p = pipeline_text();
+    let start = p.find("pub fn run_pipeline(").expect("run_pipeline");
+    let rest = &p[start..];
+    &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
+}
 const RUN_SWITCH: &str = "run .#deploy-rs-switch";
 const SWITCH_DASH_DASH: &str = "run .#deploy-rs-switch --";
 const GROK_SCRATCH: &str = ".grok-scratch";
@@ -70,11 +84,11 @@ fn recipe_body(just: &str, name: &str) -> String {
 
 fn four_step_order_ok(cmd: &str) -> bool {
     let needles = [
-        ACTIVATABLE,
-        REHEARSAL,
+        "vendor_build(exec, t)?",
+        "copy_rehearsal(",
         "store sign",
         "--to daemon",
-        "--remote-build",
+        "deploy_rs_args(mode, t, &stage, &cfg.extra)",
     ];
     let mut last = 0usize;
     for n in needles {
@@ -89,7 +103,7 @@ fn four_step_order_ok(cmd: &str) -> bool {
 fn pipeline_is_four_step(cmd: &str) -> bool {
     cmd.contains(ACTIVATABLE)
         && cmd.contains(&format!("--store {VENDOR_STORE}"))
-        && cmd.contains(REHEARSAL)
+        && cmd.contains("copy_rehearsal(")
         && cmd.contains("store sign")
         && cmd.contains(SSH_NG_SIGN_STORE)
         && cmd.contains("SURMOUNT_BUILDER_SECRET_KEY_FILE")
@@ -106,7 +120,7 @@ fn pipeline_is_four_step(cmd: &str) -> bool {
         && !cmd.contains(FORBIDDEN_PATH_FLAKE)
         && !cmd.contains("ForwardAgent")
         && !cmd.contains("/root/keys")
-        && four_step_order_ok(cmd)
+        && four_step_order_ok(run_pipeline_body())
 }
 
 fn is_dummy_token(tok: &str) -> bool {
@@ -147,8 +161,7 @@ fn justfile_deploy_must_not_pass_dummy_just_deploy_argv() {
     let just = just_text();
     let deploy = recipe_body(just, "deploy");
     let dry = recipe_body(just, "deploy-dry-run");
-    let pipeline = recipe_header_body(just, PIPELINE_HEADER);
-    let pipeline_cmd = command_text(&pipeline);
+    let pipeline_cmd = command_text(pipeline_text());
 
     assert_eq!(
         UNIQUE_REMAINING,
@@ -182,24 +195,18 @@ fn justfile_deploy_must_not_pass_dummy_just_deploy_argv() {
         dummy_tokens_after_switch_dash_dash(&pipeline_cmd).is_empty(),
         "pipeline must not pass dummy just-deploy after leftover switch --; unique remaining {UNIQUE_REMAINING}"
     );
-    assert!(
-        command_text(&deploy).contains("_deploy-pipeline"),
-        "just deploy must call _deploy-pipeline"
+    assert_eq!(
+        command_text(&deploy),
+        r#"nix run --builders '' .#deploy -- "$@""#,
+        "just deploy must be one nix run --builders '' line (no --dry-run, no dummy argv)"
     );
-    assert!(
-        !command_text(&deploy).contains("--dry-run"),
-        "just deploy must not pass --dry-run into _deploy-pipeline"
-    );
-    assert!(
-        command_text(&dry).contains("_deploy-pipeline"),
-        "just deploy-dry-run must call _deploy-pipeline"
-    );
-    assert!(
-        command_text(&dry).contains("--dry-run"),
-        "just deploy-dry-run must pass --dry-run into _deploy-pipeline"
+    assert_eq!(
+        command_text(&dry),
+        r#"nix run --builders '' .#deploy-dry-run -- "$@""#,
+        "just deploy-dry-run must be one nix run --builders '' line (no dummy argv)"
     );
     assert!(
         pipeline_is_four_step(&pipeline_cmd),
-        "just deploy inner must be the 4-step pipeline; unique remaining {UNIQUE_REMAINING}"
+        "the shared Rust pipeline must keep build, rehearsal, horizon sign, --to daemon, then deploy-rs; unique remaining {UNIQUE_REMAINING}"
     );
 }

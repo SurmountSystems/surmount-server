@@ -51,7 +51,7 @@ fn non_comment_text(text: &str) -> String {
 #[test]
 fn vendor_crane_src_filter_includes_repo_justfile() {
     let wrap = include_str!("../../../nix/packages/surmount-deploy-host.nix");
-    let unsigned = include_str!("unsigned_vendor_cargo_not_imported.rs");
+    let unsigned = include_str!("deploy_pipeline_contract.rs");
     let filter = non_comment_text(crane_src_filter(wrap));
 
     assert_eq!(
@@ -66,8 +66,9 @@ fn vendor_crane_src_filter_includes_repo_justfile() {
         "do not weaken unsigned dest-contract {UNSIGNED_INCLUDE}; unique remaining was {UNIQUE_REMAINING}"
     );
     assert!(
-        unsigned.contains("laptop_deploy_dry_run_must_not_import_unsigned_vendor_cargo"),
-        "unsigned vendor cargo dest-contract named test must stay"
+        unsigned.contains("fn just_deploy_recipes_are_one_nix_run_builders_empty_line()")
+            && unsigned.contains("UNIQUE_UNSIGNED_CARGO"),
+        "unsigned vendor cargo dest-contract (deploy_pipeline_contract.rs) named test must stay"
     );
     assert!(
         filter.contains("filterCargoSources"),

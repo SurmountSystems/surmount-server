@@ -442,8 +442,8 @@ let
 
   # deploy-dry-run must not call nix-instantiate. That eval is a horizon
   # check of this file. Running it on surmount-1 blocked the closure build
-  # on one CPU. A comment is not a command. The first command must be
-  # nix run .#deploy-dry-run. Passing does not require nix-instantiate.
+  # on one CPU. A comment is not a command. The only command must be
+  # nix run --builders '' .#deploy-dry-run onto the shared Rust pipeline.
   checkJustDryRunRecipe =
     let
       startsWith = prefix: text: builtins.substring 0 (builtins.stringLength prefix) text == prefix;
@@ -494,27 +494,22 @@ let
       commands = builtins.filter (line: line != "" && !(startsWith "#" line)) trimmed;
       firstCommand = if commands == [ ] then "" else builtins.head commands;
       bodyHasInstantiate = builtins.any (line: hasInfix "nix-instantiate" line) body;
-      hasLaptopRun = builtins.any (line: hasInfix "nix run .#deploy-dry-run" line) commands;
-      hasHelperCall = builtins.any (line: hasInfix "_deploy-pipeline" line) commands;
-      hasDry = builtins.any (line: hasInfix "--dry-run" line) commands;
-      allCommands = builtins.filter (
-        line:
-        let
-          t = trimLeft line;
-        in
-        t != "" && !(startsWith "#" t) && !(startsWith "set " t) && !(startsWith "[" t)
-      ) lines;
-      pipelineBlob = builtins.concatStringsSep "\n" allCommands;
+      # Production half of deploy_pipeline.rs (before the unit tests).
+      pipelineBlob = builtins.head (
+        builtins.split "#[[]cfg[(]test[)][]]" (
+          builtins.readFile ../crates/surmount-deploy-host/src/deploy_pipeline.rs
+        )
+      );
       hasPipeline =
-        hasInfix "ssh" pipelineBlob
-        && hasInfix "IdentityFile" pipelineBlob
-        && hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" pipelineBlob
+        hasInfix "IdentityFile" pipelineBlob
+        && hasInfix "VENDOR_STORE_FLAG" pipelineBlob
         && hasInfix "store sign" pipelineBlob
-        && hasInfix "ssh-ng://root@surmount-1?remote-store=" pipelineBlob
-        && hasInfix "deploy-copy-rehearsal" pipelineBlob
+        && hasInfix "ssh-ng://{}?remote-store={VENDOR_STORE}" pipelineBlob
+        && hasInfix "copy_rehearsal(exec, t, VENDOR_STORE, &activatable)?" pipelineBlob
         && hasInfix "--to daemon" pipelineBlob
         && hasInfix "extra-trusted-public-keys" pipelineBlob
-        && hasInfix "--remote-build" pipelineBlob
+        && hasInfix "\"--remote-build\"" pipelineBlob
+        && hasInfix "if mode == DeployMode::DryRun {" pipelineBlob
         && !(hasInfix "run .#deploy-rs-switch" pipelineBlob)
         && !(hasInfix "path:/mnt/hdd/projects/server" pipelineBlob)
         && !(hasInfix ".grok-scratch" pipelineBlob)
@@ -523,14 +518,10 @@ let
     in
     if !headerFound then
       throw "deploy-dry-run recipe is missing from justfile"
-    else if hasLaptopRun then
-      throw "deploy-dry-run recipe must not be a laptop nix run of .#deploy-dry-run"
-    else if !hasHelperCall then
-      throw "deploy-dry-run recipe must call _deploy-pipeline"
-    else if !hasDry then
-      throw "deploy-dry-run must pass --dry-run to _deploy-pipeline"
+    else if commands != [ "nix run --builders '' .#deploy-dry-run -- \"$@\"" ] then
+      throw "deploy-dry-run recipe must be one nix run --builders '' .#deploy-dry-run line"
     else if !hasPipeline then
-      throw "shared pipeline must be the four-step helper with ssh-ng store sign, rehearsal, --to daemon, and --remote-build"
+      throw "shared Rust pipeline must keep vendor --store build, rehearsal, ssh-ng store sign, --to daemon, --remote-build, and only --dry-activate for the dry run"
     else if hasInfix "nix-instantiate" firstCommand then
       throw "deploy-dry-run recipe starts with nix-instantiate"
     else if bodyHasInstantiate then
@@ -540,81 +531,70 @@ let
     else
       "recipe-skips-instantiate";
 
-  # Laptop `nix run .#deploy` must not interpolate deploy-rs. That realize
-  # fetched rustc 1.85.0 / glibc 2.40-66 / python3-minimal onto laptop
-  # /nix/store from the binary cache, copied bootstrap .drv paths over
-  # ssh-ng to nixbuilder@surmount-1, then unique remaining unsigned
-  # vendor cargo-1.100.1 4w7i8bjh / auditable-cargo builder failed.
-  # Vendor `--store` run .#deploy-rs-switch -- --dry-run is the path.
-  # A green vendor surmount-deploy-host --dry-run is not this check.
-  # Bounded hasInfix on justfile recipe lines, deploy-dry-run-horizon.nix
-  # lines, and deploy-app.nix lines. Do not character-walk flake.nix.
-  # flake apps.deploy-rs-switch / vendorDryRun live in
-  # tests/deploy-rs-rollback.nix (line match).
+  # Horizon must not pull unsigned vendor cargo or deploy-rs onto its store
+  # through an offloaded build. That realize fetched rustc 1.85.0 / glibc
+  # 2.40-66 / python3-minimal onto laptop /nix/store, copied bootstrap .drv
+  # paths over ssh-ng to nixbuilder@surmount-1, then unique remaining
+  # unsigned vendor cargo-1.100.1 4w7i8bjh / auditable-cargo builder
+  # failed. just deploy recipes now run nix run --builders '' so
+  # surmount-deploy-host builds on horizon from signed inputs, and the
+  # pipeline realizes deploy-rs on horizon with --builders '' from the
+  # staged path flake.
   checkHorizonDeployRsLaptopCopy =
     let
-      driverLines = splitLines (builtins.readFile ../nix/deploy-dry-run-horizon.nix);
       appLines = splitLines (builtins.readFile ../nix/deploy-app.nix);
       justLines = splitLines (builtins.readFile ../justfile);
+      pipeline = builtins.head (
+        builtins.split "#[[]cfg[(]test[)][]]" (
+          builtins.readFile ../crates/surmount-deploy-host/src/deploy_pipeline.rs
+        )
+      );
       uniqueRemaining = "cannot add path '/nix/store/4w7i8bjhf4kmfbf54ll9ch42gzyjw962-cargo-1.100.1' because it lacks a signature by a trusted key";
       uniqueAuditable = "Cannot build '/nix/store/ndh915n4qfqpj12fbk3a2s2lxqgisd9j-auditable-cargo-1.100.1.drv'. Reason: builder failed with exit code 1";
       suffix = uniqueRemaining + "; also " + uniqueAuditable;
       anyHas = needle: lines: builtins.any (line: hasInfix needle line) lines;
+      laptopRun = builtins.filter (
+        line:
+        hasInfix "nix run" line
+        && (
+          hasInfix ".#deploy -- " line
+          || hasInfix ".#deploy-dry-run " line
+          || hasInfix ".#deploy-copy-rehearsal " line
+        )
+        && !(hasInfix "nix run --builders '' .#" line)
+      ) justLines;
     in
-    if anyHas "nix run .#deploy --" justLines || anyHas "nix run .#deploy-dry-run" justLines then
+    if laptopRun != [ ] then
       throw (
-        "horizon justfile must not be a laptop nix run of .#deploy / .#deploy-dry-run (laptop realize of deploy-rs / rustc 1.85 / glibc 2.40 / python3-minimal / python3.14): "
+        "horizon justfile deploy recipes must be nix run --builders '' (never offload the surmount-deploy-host build): "
         + suffix
       )
-    else if anyHas "run .#deploy-rs-switch" justLines then
-      throw ("just deploy inner must not call leftover vendor switcher: " + suffix)
-    else if anyHas ''copy --to ssh://root@surmount-1 "$deploy_bin"'' justLines then
-      throw ("just deploy must not copy deploy-rs onto surmount-1 via ssh://: " + suffix)
-    else if anyHas ''"$target" -- "$deploy_bin/bin/deploy"'' justLines then
-      throw ("just deploy must run deploy-rs on horizon, not SSH-exec on surmount-1: " + suffix)
-    else if !anyHas "--store /mnt/hdd/projects/server/vendor/nix-store" justLines then
-      throw ("justfile four-step helper must pass vendor --store: " + suffix)
-    else if !anyHas "ssh-ng://root@surmount-1?remote-store=" justLines then
-      throw ("justfile four-step helper must sign via ssh-ng remote-store: " + suffix)
-    else if !anyHas "--to daemon" justLines then
-      throw ("justfile four-step helper must nix copy --to daemon: " + suffix)
-    else if !anyHas "extra-trusted-public-keys" justLines then
-      throw ("justfile four-step helper must gate extra-trusted-public-keys: " + suffix)
-    else if !anyHas "--remote-build" justLines then
-      throw ("justfile four-step helper must pass --remote-build: " + suffix)
-    else if anyHas "deploy-rs.packages" driverLines then
-      throw (
-        "horizon helper interpolates deploy-rs.packages (laptop binary-cache rustc 1.85 / glibc 2.40 / python3-minimal): "
-        + suffix
-      )
-    else if anyHas "python3-minimal" driverLines || anyHas "python3.14" driverLines then
-      throw ("horizon helper must not realize python3-minimal / python3.14: " + suffix)
-    else if anyHas "ssh-ng://nixbuilder" driverLines then
-      throw (
-        "horizon helper must not copy bootstrap paths over ssh-ng to nixbuilder@surmount-1: "
-        + suffix
-      )
-    else if anyHas "require-sigs false" driverLines then
-      throw ("do not set require-sigs false: " + suffix)
-    else if !anyHas "run .#deploy-rs-switch" driverLines then
-      throw (
-        "leftover horizon nix run .#deploy driver may mention leftover vendor run .#deploy-rs-switch; just deploy inner must not: "
-        + suffix
-      )
-    else if anyHas ''copy --to ssh://root@surmount-1 "$deploy_bin"'' driverLines then
-      throw ("horizon helper must not copy deploy-rs onto surmount-1 via ssh://: " + suffix)
-    else if anyHas ''"$target" -- "$deploy_bin/bin/deploy"'' driverLines then
-      throw ("horizon helper must run deploy-rs on horizon, not SSH-exec on surmount-1: " + suffix)
-    else if !anyHas "--store /mnt/hdd/projects/server/vendor/nix-store" driverLines then
-      throw ("horizon helper must pass vendor --store: " + suffix)
-    else if !anyHas "ssh-ng://root@surmount-1?remote-store=" driverLines then
-      throw ("horizon helper must sign via ssh-ng remote-store: " + suffix)
-    else if !anyHas "--to daemon" driverLines then
-      throw ("horizon helper must nix copy --to daemon: " + suffix)
-    else if !anyHas "--remote-build" driverLines then
-      throw ("horizon helper must pass --remote-build: " + suffix)
-    else if !anyHas "--dry-run" driverLines then
-      throw ("horizon helper must pass --dry-run when vendorDryRun is true: " + suffix)
+    else if anyHas "run .#deploy-rs-switch" justLines || hasInfix "run .#deploy-rs-switch" pipeline then
+      throw ("just deploy must not call leftover vendor switcher: " + suffix)
+    else if hasInfix "copy --to ssh://" pipeline then
+      throw ("pipeline must not copy deploy-rs onto the host via ssh://: " + suffix)
+    else if hasInfix "deploy-rs.packages" pipeline then
+      throw ("pipeline must not interpolate deploy-rs.packages: " + suffix)
+    else if hasInfix "python3-minimal" pipeline || hasInfix "python3.14" pipeline then
+      throw ("pipeline must not realize python3-minimal / python3.14: " + suffix)
+    else if hasInfix "ssh-ng://nixbuilder" pipeline then
+      throw ("pipeline must not copy bootstrap paths over ssh-ng to nixbuilder@surmount-1: " + suffix)
+    else if hasInfix "require-sigs" pipeline then
+      throw ("do not touch require-sigs: " + suffix)
+    else if !hasInfix "format!(\"path:{stage_s}#packages.{nix_system}.deploy-rs\")" pipeline then
+      throw ("pipeline must realize deploy-rs on horizon from the staged path flake: " + suffix)
+    else if !hasInfix "format!(\"{deploy_bin}/bin/deploy\")" pipeline then
+      throw ("pipeline must run deploy-rs on horizon, not SSH-exec on the host: " + suffix)
+    else if !hasInfix "VENDOR_STORE_FLAG" pipeline then
+      throw ("pipeline must pass vendor --store: " + suffix)
+    else if !hasInfix "ssh-ng://{}?remote-store={VENDOR_STORE}" pipeline then
+      throw ("pipeline must sign via ssh-ng remote-store: " + suffix)
+    else if !hasInfix "--to daemon" pipeline then
+      throw ("pipeline must nix copy --to daemon: " + suffix)
+    else if !hasInfix "extra-trusted-public-keys" pipeline then
+      throw ("pipeline must gate extra-trusted-public-keys: " + suffix)
+    else if !hasInfix "\"--remote-build\"" pipeline then
+      throw ("pipeline must pass --remote-build: " + suffix)
     else if !anyHas "--dry-activate" appLines then
       throw (
         "deploy-app.nix must map approved --dry-run to deploy-rs --dry-activate (clap has no --dry-run): "
@@ -666,7 +646,9 @@ let
     else if !anyHas uniqueRemaining destLines || !anyHas uniqueSshConn destLines then
       throw ("dest-contract unique remaining strings missing: " + suffix)
     else if anyHas "SURMOUNT_DEPLOY_RS_DRY_ACTIVATE" appCommandLines then
-      throw ("deploy-app.nix must not skip copy --to ssh:// on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE: " + suffix)
+      throw (
+        "deploy-app.nix must not skip copy --to ssh:// on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE: " + suffix
+      )
     else if anyHas "eval \"$1\"" appCommandLines then
       throw ("deploy-app.nix must not stub dry-run ssh: " + suffix)
     else if !anyHas "ssh://" appCommandLines || !anyHas "ssh-ng://" appCommandLines then
@@ -799,12 +781,16 @@ let
       )
     else if dummyAfterSwitch then
       throw uniqueRemaining
-    else if !(anyHas "_deploy-pipeline" justCommandLines) then
-      throw ("just deploy pair must share _deploy-pipeline: " + uniqueRemaining)
+    else if anyHas "_deploy-pipeline" justCommandLines then
+      throw ("justfile must not keep the bash _deploy-pipeline: " + uniqueRemaining)
+    else if !(anyHas "    nix run --builders '' .#deploy -- \"$@\"" justCommandLines) then
+      throw ("just deploy must be one nix run --builders '' .#deploy line: " + uniqueRemaining)
     else if anyHas "run .#deploy-rs-switch" justCommandLines then
       throw ("just deploy inner must not call leftover vendor switcher: " + uniqueRemaining)
-    else if !(anyHas "just _deploy-pipeline \"--dry-run\"" justCommandLines) then
-      throw ("deploy-dry-run must pass --dry-run to _deploy-pipeline: " + uniqueRemaining)
+    else if !(anyHas "    nix run --builders '' .#deploy-dry-run -- \"$@\"" justCommandLines) then
+      throw (
+        "just deploy-dry-run must be one nix run --builders '' .#deploy-dry-run line: " + uniqueRemaining
+      )
     else if anyHas "pkgs.openssh" justCommandLines then
       throw ("do not put pkgs.openssh on justfile command text: " + uniqueRemaining)
     else if anyHas "nsenter" justCommandLines then

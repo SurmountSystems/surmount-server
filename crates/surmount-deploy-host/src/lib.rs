@@ -4,11 +4,11 @@
 
 mod args;
 mod audit_remote_nix;
+pub mod deploy_pipeline;
 mod error;
 mod flake_system;
 mod keys;
 mod local_on_target;
-mod machine_host_local;
 mod mail_host_nix_pin;
 mod nix_conf;
 mod nix_store_flags;

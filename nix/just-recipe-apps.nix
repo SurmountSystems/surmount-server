@@ -2,10 +2,13 @@
 # is the recipe. surmount-deploy-host reads argv0 and runs that recipe.
 # Names that already point at another package stay in flake.nix so this
 # file does not replace them.
-# deploy is not in this list. Leftover vendor nix run .#deploy-rs-switch
-# is nix/deploy-app.nix. just deploy is the four-step helper. Horizon
-# nix run .#deploy imports nix/deploy-dry-run-horizon.nix (mkPkgsBare,
-# no crane). deploy-dry-run is overridden in flake.nix. deploy-host stays here.
+# deploy, deploy-dry-run and deploy-copy-rehearsal run
+# crates/surmount-deploy-host/src/deploy_pipeline.rs. deploy and
+# deploy-dry-run share run_pipeline and differ only in deploy-rs
+# --dry-activate. just runs them with nix run --builders '' so horizon
+# builds surmount-deploy-host itself from signed inputs (cache.nixos.org
+# plus local builds) and never offloads it to surmount-1. Leftover
+# vendor nix run .#deploy-rs-switch is nix/deploy-app.nix.
 { self, system }:
 let
   bin = "${self.packages.${system}.surmount-deploy-host}/bin/surmount-deploy-host";
@@ -26,7 +29,9 @@ let
     "clippy"
     "dev"
     "publish"
+    "deploy"
     "deploy-dry-run"
+    "deploy-copy-rehearsal"
     "deploy-host"
     "btop"
     "host-inxi"

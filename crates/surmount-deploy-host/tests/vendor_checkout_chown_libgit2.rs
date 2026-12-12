@@ -37,8 +37,12 @@ const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 const STAGED_FLAKE: &str = "path:/root/surmount-path-flake#";
 const STAGE_SCRIPT: &str = "nix/deploy-rs-stage-path-flake.sh";
 
+/// Production half of deploy_pipeline.rs (the shared deploy path).
 fn driver_text() -> &'static str {
-    include_str!("../../../nix/deploy-dry-run-horizon.nix")
+    include_str!("../src/deploy_pipeline.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
 }
 
 fn just_text() -> &'static str {
@@ -104,8 +108,12 @@ fn vendor_helper_and_branch_chown_checkout_not_vendor_for_libgit2() {
             "(libgit2 error code = 7)"
         )
     );
-    assert_no_git_checkout_fetch(driver_text(), "horizon driver");
-    assert_no_git_checkout_fetch(just_text(), "justfile pipeline");
+    assert_no_git_checkout_fetch(driver_text(), "deploy_pipeline.rs");
+    let just = non_comment_text(just_text());
+    assert!(
+        !just.contains(GIT_FILE_CHECKOUT) && !just.contains(FORBIDDEN_PATH_FLAKE),
+        "justfile must not fetch the vendor checkout as a flake ({UNIQUE_REMAINING})"
+    );
 
     // The staged tree is root-owned and never carries vendor/ or .git.
     let stage = stage_script_text();
