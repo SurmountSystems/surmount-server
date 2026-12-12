@@ -155,23 +155,17 @@ fn justfile_deploy_must_not_pass_dummy_just_deploy_argv() {
         "error: unexpected argument 'just-deploy' found"
     );
 
-    let dummy_after_switch = concat!(
-        "ssh ... --store ",
-        VENDOR_STORE,
-        " run .#deploy-rs-switch -- just-deploy"
-    );
+    let dummy_after_switch =
+        format!("ssh ... --store {VENDOR_STORE} run .#deploy-rs-switch -- just-deploy");
     assert_eq!(
-        dummy_tokens_after_switch_dash_dash(dummy_after_switch),
+        dummy_tokens_after_switch_dash_dash(&dummy_after_switch),
         vec![DUMMY_DEPLOY.to_string()],
         "detector sample: dummy just-deploy after leftover switch --"
     );
-    let dummy_dry_after_switch = concat!(
-        "ssh ... --store ",
-        VENDOR_STORE,
-        " run .#deploy-rs-switch -- just-deploy-dry-run"
-    );
+    let dummy_dry_after_switch =
+        format!("ssh ... --store {VENDOR_STORE} run .#deploy-rs-switch -- just-deploy-dry-run");
     assert_eq!(
-        dummy_tokens_after_switch_dash_dash(dummy_dry_after_switch),
+        dummy_tokens_after_switch_dash_dash(&dummy_dry_after_switch),
         vec![DUMMY_DRY.to_string()],
         "detector sample: dummy just-deploy-dry-run after leftover switch --"
     );

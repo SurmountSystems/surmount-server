@@ -107,25 +107,36 @@ fn vendor_helper_realizes_deploy_rs_before_exec() {
         "naive `{IN_TREE_HELPER}` must not be the product helper; unique remaining {UNIQUE_REMAINING}"
     );
 
+    // just deploy and just deploy-dry-run are thin recipes over the one
+    // shared `_deploy-pipeline`. The pipeline builds in the vendor store,
+    // then realizes deploy-rs on horizon from the pinned flake input
+    // before it execs `"$deploy_bin/bin/deploy"`.
+    let just_cmd = command_text(just);
     assert!(
-        deploy_cmd.contains(&format!("--store {VENDOR_STORE}")) && deploy_cmd.contains(RUN_SWITCH),
-        "just deploy inner must be vendor `--store {VENDOR_STORE}` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}: {deploy}"
-    );
-    assert!(
-        dry_cmd.contains(&format!("--store {VENDOR_STORE}"))
-            && dry_cmd.contains(RUN_SWITCH)
+        deploy_cmd.contains("_deploy-pipeline")
+            && dry_cmd.contains("_deploy-pipeline")
             && dry_cmd.contains("--dry-run"),
-        "just deploy-dry-run inner must be vendor `--store` `{RUN_SWITCH} -- --dry-run`; unique remaining {UNIQUE_REMAINING}: {dry}"
+        "just deploy and just deploy-dry-run must call the shared `_deploy-pipeline`; unique remaining {UNIQUE_REMAINING}: {deploy} / {dry}"
     );
     assert!(
-        deploy_cmd.contains("max-jobs 32")
-            && dry_cmd.contains("max-jobs 32")
-            && deploy_cmd.contains("nice -n 19")
-            && deploy_cmd.contains("ionice -c 3"),
-        "vendor inner stays 32 jobs, nice 19, idle ionice; unique remaining {UNIQUE_REMAINING}"
+        just_cmd.contains(&format!("--store {VENDOR_STORE}")) && !just_cmd.contains(RUN_SWITCH),
+        "pipeline must build in vendor `--store {VENDOR_STORE}` and must not call the retired `{RUN_SWITCH}` activator; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        just_cmd.contains(
+            "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages."
+        ) && just_cmd.contains("nix build --builders ''")
+            && just_cmd.contains("\"$deploy_bin/bin/deploy\""),
+        "pipeline must realize deploy-rs from the pinned input with --builders '' before it execs the binary; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        just_cmd.contains("max-jobs 32")
+            && just_cmd.contains("nice -n 19")
+            && just_cmd.contains("ionice -c 3"),
+        "vendor build stays 32 jobs, nice 19, idle ionice; unique remaining {UNIQUE_REMAINING}"
     );
 
-    for body in [&deploy_cmd, &dry_cmd] {
+    for body in [&deploy_cmd, &dry_cmd, &just_cmd] {
         assert!(
             !body.contains("run .#deploy-dry-run"),
             "must not nest .#deploy-dry-run; unique remaining {UNIQUE_REMAINING}: {body}"

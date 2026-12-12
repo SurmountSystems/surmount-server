@@ -121,18 +121,50 @@ fn deploy_app_evaluates_path_flake_of_staging_not_vendor_checkout() {
             "every deploy exec must keep --checksigs and use nodeArg: {line}"
         );
     }
+    // The path: flake is staged once, at the top level of the wrapper
+    // script (same indentation as the `if [ "$dry_activate" ... ]` that
+    // picks the exec), before either deploy exec. Every branch therefore
+    // runs against a freshly staged flake.
     let lines: Vec<&str> = APP.lines().collect();
-    for (i, line) in lines.iter().enumerate() {
-        if line
-            .trim_start()
-            .starts_with("exec ${deployBin}/bin/deploy")
-        {
-            assert_eq!(
-                lines[i - 1].trim(),
-                "${stagePathFlake}",
-                "path: flake staging must run right before each deploy exec"
-            );
-        }
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let stage_at: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim() == "${stagePathFlake}")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        stage_at.len(),
+        1,
+        "path: flake staging must be invoked exactly once in the wrapper script: {stage_at:?}"
+    );
+    let stage = stage_at[0];
+    let branch_at = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with("if [ \"$dry_activate\" -eq 1 ]"))
+        .expect("wrapper must branch on $dry_activate");
+    assert_eq!(
+        indent(lines[stage]),
+        indent(lines[branch_at]),
+        "path: flake staging must sit at the script's top level, not inside a branch"
+    );
+    assert!(
+        stage < branch_at,
+        "path: flake staging must run before the dry_activate branch picks a deploy exec"
+    );
+    let exec_at: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with("exec ${deployBin}/bin/deploy"))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(exec_at.len(), 2, "two deploy execs: {exec_at:?}");
+    for i in exec_at {
+        assert!(
+            stage < i,
+            "path: flake staging must run before every deploy exec: {}",
+            lines[i]
+        );
     }
     assert!(
         APP.contains(

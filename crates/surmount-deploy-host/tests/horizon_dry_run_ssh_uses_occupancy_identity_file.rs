@@ -1,6 +1,8 @@
-//! Horizon rsync/ssh branch of `nix/deploy-dry-run-horizon.nix` must
-//! pass occupancy IdentityFile, BatchMode, and IdentitiesOnly on the
-//! argv that talks to `root@surmount-1`.
+//! Every transport in the horizon-driven pipeline
+//! (`nix/deploy-dry-run-horizon.nix`) must pass occupancy IdentityFile,
+//! BatchMode, and IdentitiesOnly on the argv that talks to
+//! `root@surmount-1`: the ssh base array, rsync `-e`, `NIX_SSHOPTS` for
+//! nix, and deploy-rs `--ssh-opts`. No agent forwarding.
 //!
 //! Unique remaining this dest-contract would have caught (quoted horizon
 //! `just deploy-dry-run` instantiate then rsync EXIT=255
@@ -24,10 +26,8 @@ const UNIQUE_REMAINING: &str = concat!(
     "substring ssh is not enough"
 );
 
-const TEXT_OPEN: &str = "text = ''";
 const RSYNC: &str = "rsync -a --delete";
-const EXEC_SSH: &str = "exec ssh";
-const TARGET_LET: &str = "target = \"root@surmount-1\"";
+const TARGET: &str = "target=root@surmount-1";
 const IDENTITY_FILE: &str = "IdentityFile";
 const ID_ED25519: &str = "id_ed25519";
 const BATCH_MODE: &str = "BatchMode=yes";
@@ -37,58 +37,22 @@ fn driver_text() -> &'static str {
     include_str!("../../../nix/deploy-dry-run-horizon.nix")
 }
 
-/// Body of the writeTextFile indented string (`text = '' ... '';`).
-fn write_text_indented_body(src: &str) -> &str {
-    let open = src.find(TEXT_OPEN).unwrap_or_else(|| {
-        panic!("writeTextFile `{TEXT_OPEN}` missing; unique remaining {UNIQUE_REMAINING}")
-    });
-    let after_open = &src[open + TEXT_OPEN.len()..];
-    let close = after_open.find("\n    '';").unwrap_or_else(|| {
-        panic!("writeTextFile indented-string closer missing; unique remaining {UNIQUE_REMAINING}")
-    });
-    &after_open[..close]
-}
-
-fn rsync_ssh_branch(body: &str) -> &str {
-    let start = body.find(RSYNC).unwrap_or_else(|| {
-        panic!("rsync/ssh branch `{RSYNC}` missing; unique remaining {UNIQUE_REMAINING}")
-    });
-    &body[start..]
-}
-
-/// rsync transport argv, from `rsync -a --delete` through dest
-/// `"${target}:$checkout/"`.
-fn rsync_invocation(branch: &str) -> &str {
-    let dest = "\"${target}:$checkout/\"";
-    let end = branch.find(dest).unwrap_or_else(|| {
-        panic!("rsync dest `{dest}` missing; unique remaining {UNIQUE_REMAINING}")
-    });
-    &branch[..end + dest.len()]
-}
-
-/// `exec ssh` argv that talks to `"${target}"`.
-fn ssh_invocation(branch: &str) -> &str {
-    let start = branch
-        .find(EXEC_SSH)
-        .unwrap_or_else(|| panic!("`{EXEC_SSH}` missing; unique remaining {UNIQUE_REMAINING}"));
-    &branch[start..]
+/// First non-comment line that contains `needle`.
+fn line_with<'a>(src: &'a str, needle: &str) -> &'a str {
+    src.lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .find(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("`{needle}` missing; unique remaining {UNIQUE_REMAINING}"))
 }
 
 fn occupancy_identity_flags_present(argv: &str) -> bool {
-    argv.contains(IDENTITY_FILE)
-        && argv.contains(ID_ED25519)
-        && argv.contains(BATCH_MODE)
-        && argv.contains(IDENTITIES_ONLY)
+    argv.contains(IDENTITY_FILE) && argv.contains(BATCH_MODE) && argv.contains(IDENTITIES_ONLY)
 }
 
 fn assert_occupancy_identity_flags(argv: &str, which: &str) {
     assert!(
-        argv.contains("ssh"),
-        "{which} must still invoke ssh to {TARGET_LET}; unique remaining {UNIQUE_REMAINING}: {argv}"
-    );
-    assert!(
         occupancy_identity_flags_present(argv),
-        "{which} argv to root@surmount-1 must contain {IDENTITY_FILE} {ID_ED25519}, {BATCH_MODE}, and {IDENTITIES_ONLY} (substring ssh is not enough); unique remaining {UNIQUE_REMAINING}: {argv}"
+        "{which} argv to root@surmount-1 must contain {IDENTITY_FILE}, {BATCH_MODE}, and {IDENTITIES_ONLY} (substring ssh is not enough); unique remaining {UNIQUE_REMAINING}: {argv}"
     );
 }
 
@@ -96,34 +60,32 @@ fn assert_occupancy_identity_flags(argv: &str, which: &str) {
 fn horizon_dry_run_ssh_uses_occupancy_identity_file() {
     let src = driver_text();
     assert!(
-        src.contains(TARGET_LET),
+        src.contains(TARGET),
         "horizon driver must still target root@surmount-1; unique remaining {UNIQUE_REMAINING}"
     );
-    let body = write_text_indented_body(src);
-    let branch = rsync_ssh_branch(body);
     assert!(
-        branch.contains("run .#deploy-rs-switch"),
-        "rsync/ssh branch must still vendor --store run .#deploy-rs-switch; unique remaining {UNIQUE_REMAINING}"
+        src.contains(ID_ED25519) && src.contains("SURMOUNT_SSH_KEY"),
+        "horizon driver must default the ssh key to ~/.ssh/{ID_ED25519} and honor SURMOUNT_SSH_KEY; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        branch.contains("--dry-run"),
-        "rsync/ssh branch must still pass --dry-run; unique remaining {UNIQUE_REMAINING}"
+        src.contains("--dry-run") && src.contains("--dry-activate"),
+        "horizon driver must keep --dry-run mapped to --dry-activate; unique remaining {UNIQUE_REMAINING}"
     );
 
-    let rsync_argv = rsync_invocation(branch);
-    let ssh_argv = ssh_invocation(branch);
-    assert!(
-        rsync_argv.contains("${target}"),
-        "rsync dest must still talk to ${{target}} root@surmount-1; unique remaining {UNIQUE_REMAINING}: {rsync_argv}"
-    );
-    assert!(
-        ssh_argv.contains("\"${target}\""),
-        "exec ssh must still talk to ${{target}} root@surmount-1; unique remaining {UNIQUE_REMAINING}: {ssh_argv}"
+    assert_occupancy_identity_flags(line_with(src, "ssh_base=("), "ssh base array");
+    assert_occupancy_identity_flags(line_with(src, RSYNC), "rsync -e ssh");
+    assert_occupancy_identity_flags(line_with(src, "export NIX_SSHOPTS="), "NIX_SSHOPTS");
+    assert_occupancy_identity_flags(
+        line_with(src, "\"$deploy_bin/bin/deploy\""),
+        "deploy-rs --ssh-opts",
     );
 
-    assert_occupancy_identity_flags(rsync_argv, "rsync -e ssh");
-    assert_occupancy_identity_flags(ssh_argv, "exec ssh");
-
+    assert!(
+        !src.contains("ssh -A")
+            && !src.contains("ForwardAgent=yes")
+            && !src.contains("SSH_AUTH_SOCK"),
+        "no ssh agent forwarding or agent socket in the horizon driver; unique remaining {UNIQUE_REMAINING}"
+    );
     assert!(
         !src.contains("require-sigs"),
         "do not set require-sigs false: unique remaining {UNIQUE_REMAINING}"

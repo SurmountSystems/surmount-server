@@ -171,8 +171,21 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
         "vendor dry-run inner argv must pass --store {VENDOR_STORE}; unique remaining {UNIQUE_REMAINING}: {driver}"
     );
     assert!(
-        driver.contains(RUN_SWITCH),
-        "vendor dry-run inner argv must contain `{RUN_SWITCH_DRY}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}: {driver}"
+        !non_comment_lines(driver).join("\n").contains(RUN_SWITCH),
+        "horizon driver must not call the retired vendor `{RUN_SWITCH}` activator (`{RUN_SWITCH_DRY}`); deploy-rs runs on horizon from the pinned input; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_REMAINING_AUDITABLE}: {driver}"
+    );
+    assert!(
+        driver.contains("\"$deploy_bin/bin/deploy\"")
+            && driver.contains("--skip-checks --remote-build")
+            && driver.contains(
+                "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages."
+            ),
+        "horizon driver must run deploy-rs realized at runtime from the pinned flake input with --skip-checks --remote-build; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        driver.contains("nix build --builders \"$empty_builders\"")
+            && driver.contains("empty_builders=\"\""),
+        "horizon driver must realize deploy-rs with empty builders so nothing is offloaded to surmount-1; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         driver.contains("--dry-run"),
@@ -210,24 +223,34 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
         "occupancy IdentityFile /home/hunter/.ssh/id_ed25519, BatchMode, IdentitiesOnly stay; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        driver.contains("''${PPID:-}"),
-        "interpolant escape ''${{PPID:-}} stays; unique remaining {UNIQUE_REMAINING}"
-    );
-    assert!(
-        driver.contains(r#"[ "$#" -gt 0 ]"#) && driver.contains(r#"printf '%q ' "$@""#),
-        "empty-printf guard stays; unique remaining {UNIQUE_REMAINING}"
+        driver.contains("printf '%q' \"$1\""),
+        "remote bash -lc script stays %q-quoted so ssh word splitting cannot corrupt it; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         driver.contains("writeTextFile") && driver.contains("program = \"${program}\""),
-        "horizon apps stay writeTextFile vendor SSH drivers; unique remaining {UNIQUE_REMAINING}"
+        "horizon apps stay writeTextFile drivers (no interpolated deploy-rs store path); unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !driver.contains("cache.nixos.org"),
         "horizon driver must not fetch from cache.nixos.org onto laptop /nix/store; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        !driver.contains("ssh-ng://"),
+        !driver.contains("ssh-ng://nixbuilder"),
         "horizon driver must not copy bootstrap paths to ssh-ng://nixbuilder@surmount-1; unique remaining {UNIQUE_REMAINING}"
+    );
+    for line in non_comment_lines(driver) {
+        if let Some(i) = line.find("ssh-ng://") {
+            assert!(
+                line[i..].starts_with(
+                    "ssh-ng://root@surmount-1?remote-store=/mnt/hdd/projects/server/vendor/nix-store"
+                ),
+                "the only ssh-ng store the driver may name is root@surmount-1 remote-store vendor (remote sign, key stays on horizon); unique remaining {UNIQUE_REMAINING}: {line}"
+            );
+        }
+    }
+    assert!(
+        driver.contains("--to daemon") && !driver.contains("--no-check-sigs"),
+        "live import is copy --to daemon with signatures checked; never --no-check-sigs; unique remaining {UNIQUE_REMAINING}"
     );
 
     if let Some(helper) = vendor_helper_text() {

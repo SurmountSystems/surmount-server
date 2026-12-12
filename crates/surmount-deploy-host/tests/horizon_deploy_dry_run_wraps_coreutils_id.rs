@@ -43,7 +43,6 @@ const UNIQUE_REMAINING_CHOWN: &str = concat!(
     "\"/mnt/hdd/projects/server/vendor/nix-store/nix/store\": Invalid argument"
 );
 const COREUTILS_ID: &str = "${pkgs.coreutils}/bin/id";
-const CURRENT_SYSTEM_NIX: &str = "/run/current-system/sw/bin/nix";
 const LD_LINUX: &str = "ld-linux-x86-64.so.2";
 const GLIBC_GLOB: &str = "*-glibc-2.44*/lib";
 const LIBNIXUTIL: &str = "libnixutil.so.2.36.0";
@@ -69,18 +68,6 @@ fn exec_lines(driver: &str) -> Vec<&str> {
             trimmed.contains("exec ") && !trimmed.starts_with('#')
         })
         .collect()
-}
-
-fn path_wraps_pinned_nix_bin_before_exec(driver: &str) -> bool {
-    driver.contains("nix-2.36.0")
-        && (driver.contains("export PATH=") || driver.contains("PATH=\""))
-        && (driver.contains("/bin:") || driver.contains("/bin:$PATH") || driver.contains("/bin:$"))
-}
-
-fn nix_lib_on_dynamic_loader(driver: &str) -> bool {
-    driver.contains("LD_LIBRARY_PATH")
-        && (driver.contains("/lib") || driver.contains("makeLibraryPath"))
-        && driver.contains(LIBNIXUTIL)
 }
 
 fn make_bin_path_slice(driver: &str) -> Option<&str> {
@@ -112,23 +99,6 @@ fn uses_bare_path_id(driver: &str) -> bool {
     false
 }
 
-fn uses_coreutils_id(driver: &str) -> bool {
-    let body = non_comment_lines(driver).join("\n");
-    body.contains(COREUTILS_ID) && body.contains("id -u")
-}
-
-fn finds_host_nix_without_current_system_or_execs_wrapped_vendor_nix(driver: &str) -> bool {
-    let body = non_comment_lines(driver).join("\n");
-    let parent = body.contains("/proc/")
-        && (body.contains("/exe") || body.contains("PPID") || body.contains("$PPID"));
-    let vendor_exec = body.contains("nix_bin")
-        && (body.contains("saved_nix=\"$nix_bin\"")
-            || body.contains("saved_nix=$nix_bin")
-            || body.contains("exec \"$nix_bin\"")
-            || body.contains("exec $nix_bin"));
-    parent || vendor_exec
-}
-
 fn make_bin_path_has_coreutils(driver: &str) -> bool {
     make_bin_path_slice(driver).is_some_and(|slice| slice.contains("pkgs.coreutils"))
 }
@@ -157,28 +127,25 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
         "bare PATH `id` is forbidden (nix-run PATH has no id); unique remaining {UNIQUE_REMAINING_ID}: {driver}"
     );
     assert!(
-        uses_coreutils_id(driver),
-        "vendor --store as root still fail-closed ({UNIQUE_REMAINING_CHOWN}) using coreutils `id`, not PATH `id`; unique remaining {UNIQUE_REMAINING}: {driver}"
-    );
-    assert!(
-        driver.contains(UNIQUE_REMAINING_CHOWN),
-        "non-root vendor --store must still quote {UNIQUE_REMAINING_CHOWN}: {driver}"
+        driver.contains("target=root@surmount-1"),
+        "vendor --store runs as root over ssh to root@surmount-1 ({UNIQUE_REMAINING_CHOWN}), so the horizon driver needs no local `id` root check; unique remaining {UNIQUE_REMAINING}: {driver}"
     );
 
+    // Host nix: the remote vendor --store clients use the live host nix on
+    // surmount-1 through an explicit PATH; the horizon side uses its own nix.
+    let body = non_comment_lines(driver).join("\n");
     assert!(
-        finds_host_nix_without_current_system_or_execs_wrapped_vendor_nix(driver),
-        "host nix for vendor --store must not be empty after nix run with a PATH that has no nix; exec vendor nix-2.36.0 after PATH wrap plus LD_LIBRARY_PATH, or find host nix without current-system; unique remaining {UNIQUE_REMAINING_HOST_NIX}: {driver}"
+        body.contains("export PATH=/run/current-system/sw/bin:"),
+        "remote host nix for vendor --store must come from /run/current-system/sw/bin on surmount-1; unique remaining {UNIQUE_REMAINING_HOST_NIX}: {driver}"
     );
     assert!(
-        !driver.contains(CURRENT_SYSTEM_NIX),
-        "do not require {CURRENT_SYSTEM_NIX} (wrap dest-contract); unique remaining {UNIQUE_REMAINING}: {driver}"
+        !body.contains("nix-2.36.0")
+            && !body.contains("LD_LIBRARY_PATH")
+            && !body.contains(LIBNIXUTIL),
+        "do not exec vendor nix-2.36.0 as a host ELF or set LD_LIBRARY_PATH; unique remaining {UNIQUE_REMAINING_HOST_NIX}: {driver}"
     );
 
     let execs = exec_lines(driver);
-    assert!(
-        !execs.is_empty(),
-        "horizon driver must still exec vendor --store dry-run; unique remaining {UNIQUE_REMAINING}"
-    );
     for line in &execs {
         assert!(
             !line.contains(LD_LINUX),
@@ -189,7 +156,6 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
             "do not exec vendor ld-linux --library-path: {line}"
         );
     }
-    let body = non_comment_lines(driver).join("\n");
     assert!(
         !body.contains(LD_LINUX),
         "driver must not name vendor {LD_LINUX}: {driver}"
@@ -197,18 +163,6 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
     assert!(
         !body.contains(GLIBC_GLOB) && !body.contains("*-glibc-2.44"),
         "driver must not glob vendor {GLIBC_GLOB}: {driver}"
-    );
-    assert!(
-        path_wraps_pinned_nix_bin_before_exec(driver),
-        "wrap PATH must put vendor nix-2.36.0/bin first: {driver}"
-    );
-    assert!(
-        driver.contains(LIBNIXUTIL),
-        "driver must still name {LIBNIXUTIL}: {driver}"
-    );
-    assert!(
-        nix_lib_on_dynamic_loader(driver),
-        "PATH wrap must put vendor nix-2.36.0 lib on LD_LIBRARY_PATH for {LIBNIXUTIL}: {driver}"
     );
 
     assert!(
@@ -253,8 +207,8 @@ fn horizon_deploy_dry_run_must_wrap_coreutils_id_and_not_exit_2_host_nix_missing
         "do not add git to wrap makeBinPath: {driver}"
     );
     assert!(
-        driver.contains("run .#deploy-rs-switch"),
-        "coreutils-id dest-contract vendor inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
+        !body.contains("run .#deploy-rs-switch") && !body.contains("run .#deploy-dry-run"),
+        "driver must not call the retired vendor .#deploy-rs-switch activator and must not nest .#deploy-dry-run: {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),

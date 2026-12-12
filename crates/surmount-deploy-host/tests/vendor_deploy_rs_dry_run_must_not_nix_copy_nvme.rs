@@ -119,8 +119,21 @@ fn vendor_deploy_rs_dry_run_must_not_nix_copy_nvme() {
         "just deploy-dry-run must call shared `_deploy-pipeline` with `--dry-run`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}: {dry}"
     );
     assert!(
-        just_cmd.contains(&format!("--store {VENDOR_STORE}")) && just_cmd.contains(RUN_SWITCH),
-        "shared pipeline must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}"
+        just_cmd.contains(&format!("--store {VENDOR_STORE}")),
+        "shared pipeline must build in the vendor `--store`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}"
+    );
+    assert!(
+        !just_cmd.contains(RUN_SWITCH),
+        "shared pipeline must not call the retired vendor `{RUN_SWITCH}` activator; deploy-rs runs on horizon"
+    );
+    assert!(
+        just_cmd.contains("\"$deploy_bin/bin/deploy\"")
+            && just_cmd.contains("--skip-checks --remote-build"),
+        "shared pipeline must run the realized deploy-rs on horizon with --skip-checks --remote-build"
+    );
+    assert!(
+        just_cmd.contains("--to daemon") && !just_cmd.contains("--no-check-sigs"),
+        "shared pipeline must import with copy --to daemon and never --no-check-sigs"
     );
     assert!(
         just_cmd.contains("store sign") && just_cmd.contains("SURMOUNT_BUILDER_SECRET_KEY_FILE"),
@@ -187,10 +200,8 @@ fn vendor_deploy_rs_dry_run_must_not_nix_copy_nvme() {
         "do not overrideAttrs wrap pkgs.openssh; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        reveals.contains("vendor-deploy-rs-must-find-ssh.nix")
-            && (reveals.contains("Could not find executable 'ssh'")
-                || extra_ssh_nix.contains("Could not find executable 'ssh'")),
-        "tests/dry-run-reveals-deploy.nix must keep the vendor ssh dest-contract; unique remaining {UNIQUE_REMAINING}"
+        extra_ssh_nix.contains("Could not find executable 'ssh'"),
+        "tests/vendor-deploy-rs-must-find-ssh.nix must keep guarding the leftover vendor tool as a standalone contract (it is no longer imported by tests/dry-run-reveals-deploy.nix because just deploy does not call the leftover tool); unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         extra_ssh_nix.contains("pkgs.openssh")

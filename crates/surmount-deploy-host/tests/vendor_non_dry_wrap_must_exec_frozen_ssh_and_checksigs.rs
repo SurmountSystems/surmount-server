@@ -547,8 +547,21 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         "keep one quoted remote bash -lc; unique remaining unexpected argument 'just-deploy'"
     );
     assert!(
-        just_cmd.contains(&format!("--store {VENDOR_STORE}")) && just_cmd.contains(RUN_SWITCH),
-        "shared pipeline must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}"
+        just_cmd.contains(&format!("--store {VENDOR_STORE}")),
+        "shared pipeline must build in the vendor `--store`; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !just_cmd.contains(RUN_SWITCH),
+        "shared pipeline must not call the retired vendor `{RUN_SWITCH}` activator; deploy-rs runs on horizon"
+    );
+    assert!(
+        just_cmd.contains("\"$deploy_bin/bin/deploy\"")
+            && just_cmd.contains("--skip-checks --remote-build"),
+        "shared pipeline must run the realized deploy-rs on horizon with --skip-checks --remote-build"
+    );
+    assert!(
+        just_cmd.contains("--to daemon") && !just_cmd.contains("--no-check-sigs"),
+        "shared pipeline must import with copy --to daemon and never --no-check-sigs"
     );
     assert!(
         just_cmd.contains("store sign") && just_cmd.contains(KEY_ENV),
@@ -567,13 +580,20 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         first_deploy_cmd.starts_with('@') || first_deploy_cmd.contains("_deploy-pipeline"),
         "just deploy recipe must stay quiet (`@`) and call `_deploy-pipeline`; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
+    // The shared pipeline no longer binds the vendor `--store` around
+    // deploy-rs, so it needs no frozen ssh. It reaches surmount-1 with the
+    // horizon ssh, key-only, and never forwards an agent.
     assert!(
-        just_cmd.contains("readlink -f") && just_cmd.contains(LIVE_SSH),
-        "shared pipeline must `readlink -f {LIVE_SSH}` before vendor `--store` bind; unique remaining {UNIQUE_REMAINING}"
+        just_cmd.contains("BatchMode=yes")
+            && just_cmd.contains("IdentitiesOnly=yes")
+            && just_cmd.contains("IdentityFile="),
+        "shared pipeline must ssh with an explicit IdentityFile, BatchMode=yes and IdentitiesOnly=yes; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        just_cmd.contains("copy") && just_cmd.contains(FROZEN_ENV),
-        "shared pipeline must copy the frozen OpenSSH closure into vendor store before `--store` bind; unique remaining {UNIQUE_REMAINING}"
+        !just_cmd.contains("ssh -A")
+            && !just_cmd.contains("ForwardAgent=yes")
+            && !just_cmd.contains(&format!("{FROZEN_ENV}=")),
+        "shared pipeline must not forward an agent or set the frozen ssh env; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         !just.contains("fish -c concatenates")
@@ -656,9 +676,8 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
         "deploy-app.nix must not stub dry-run ssh with eval of the remote command; unique remaining {UNIQUE_REMAINING}: {child_ssh_cmd}"
     );
     assert!(
-        exec_cmd.contains("readlink -f") && exec_cmd.contains(LIVE_SSH)
-            || just_cmd.contains("readlink -f"),
-        "wrap or justfile must resolve {LIVE_SSH} with readlink -f before vendor `--store` bind; unique remaining {UNIQUE_REMAINING}"
+        app_cmd.contains("readlink -f") && app_cmd.contains(LIVE_SSH),
+        "the leftover vendor wrap (nix/deploy-app.nix) must resolve {LIVE_SSH} with readlink -f before its vendor `--store` bind; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         app_cmd.contains(LIVE_SSH),

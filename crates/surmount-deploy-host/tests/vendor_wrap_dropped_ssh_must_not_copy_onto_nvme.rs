@@ -169,8 +169,26 @@ fn vendor_wrap_dropped_ssh_copy_to_surmount_1_must_not_default_copy_onto_nvme() 
         "just deploy must call shared `_deploy-pipeline`; unique remaining {UNIQUE_REMAINING}: {deploy}"
     );
     assert!(
-        just_cmd.contains(&format!("--store {VENDOR_STORE}")) && just_cmd.contains(RUN_SWITCH),
-        "shared pipeline must be vendor `--store` `{RUN_SWITCH}`; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_SSH_CONN}; also {UNIQUE_COPY}"
+        just_cmd.contains(&format!("--store {VENDOR_STORE}")),
+        "shared pipeline must build in the vendor `--store`; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !just_cmd.contains(RUN_SWITCH),
+        "shared pipeline must not call the retired vendor `{RUN_SWITCH}` activator; deploy-rs runs on horizon"
+    );
+    assert!(
+        just_cmd.contains("\"$deploy_bin/bin/deploy\"")
+            && just_cmd.contains("--skip-checks --remote-build"),
+        "shared pipeline must run the realized deploy-rs on horizon with --skip-checks --remote-build"
+    );
+    assert!(
+        just_cmd.contains("--to daemon") && !just_cmd.contains("--no-check-sigs"),
+        "shared pipeline must import with copy --to daemon and never --no-check-sigs"
+    );
+    assert!(
+        !just_cmd.contains(&format!("--store {LIVE_NVME_STORE} "))
+            && !just_cmd.contains(&format!("--to {LIVE_NVME_STORE} ")),
+        "shared pipeline must never address the live `{LIVE_NVME_STORE}` as a --store or --to target; live import is `copy --to daemon` only; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         just_cmd.contains("store sign") && just_cmd.contains("SURMOUNT_BUILDER_SECRET_KEY_FILE"),

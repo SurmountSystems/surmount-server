@@ -21,6 +21,10 @@ const UNIQUE_REMAINING: &str = concat!(
 
 const TEXT_OPEN: &str = "text = ''";
 
+/// The only `${...}` the writeTextFile body may leave unescaped: Nix
+/// interpolants. Every other `${` is bash and must be `''${`.
+const NIX_INTERPOLANTS: [&str; 3] = ["pkgs.runtimeShell", "wrapPath", "extraFlag"];
+
 fn driver_text() -> &'static str {
     include_str!("../../../nix/deploy-dry-run-horizon.nix")
 }
@@ -37,33 +41,6 @@ fn write_text_indented_body(src: &str) -> &str {
     &after_open[..close]
 }
 
-fn is_ident_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_'
-}
-
-fn is_ident_continue(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
-/// Shell parameter-expansion operator after the identifier:
-/// `:-` `:=` `:?` `:+` `%` `%%` `#` `##` `/`.
-fn looks_like_shell_param_expansion(interior: &str) -> bool {
-    let ident_end = interior
-        .find(|c: char| !is_ident_continue(c))
-        .unwrap_or(interior.len());
-    if ident_end == 0 || !is_ident_start(interior.chars().next().unwrap_or('\0')) {
-        return false;
-    }
-    let rest = &interior[ident_end..];
-    rest.starts_with(":-")
-        || rest.starts_with(":=")
-        || rest.starts_with(":?")
-        || rest.starts_with(":+")
-        || rest.starts_with('%')
-        || rest.starts_with('#')
-        || rest.starts_with('/')
-}
-
 struct UnescapedShell {
     line_no: usize,
     snippet: String,
@@ -73,19 +50,22 @@ fn line_number_at(src: &str, byte_index: usize) -> usize {
     src[..byte_index].bytes().filter(|b| *b == b'\n').count() + 1
 }
 
-/// Unescaped `${` (not preceded by `''`) whose interior is a bash
-/// parameter expansion. Intended Nix interpolants such as
-/// `${pkgs.runtimeShell}` and `${wrapPath}` are not shell expansions.
+/// Unescaped `${` (not preceded by `''`) whose interior is not one of
+/// the intended Nix interpolants. A `'''${` is the escape for `''` followed
+/// by a live Nix antiquotation, so it is flagged too.
 fn unescaped_shell_interpolants(body: &str) -> Vec<UnescapedShell> {
     let mut found = Vec::new();
     let bytes = body.as_bytes();
     let mut i = 0;
     while i + 1 < bytes.len() {
         if bytes[i] == b'$' && bytes[i + 1] == b'{' {
-            let escaped = i >= 2 && bytes[i - 2] == b'\'' && bytes[i - 1] == b'\'';
+            let escaped = i >= 2
+                && bytes[i - 2] == b'\''
+                && bytes[i - 1] == b'\''
+                && !(i >= 3 && bytes[i - 3] == b'\'');
             if let Some(rel) = body[i + 2..].find('}') {
                 let interior = &body[i + 2..i + 2 + rel];
-                if !escaped && looks_like_shell_param_expansion(interior) {
+                if !escaped && !NIX_INTERPOLANTS.contains(&interior) {
                     let line_no = line_number_at(body, i);
                     let line = body[i..]
                         .lines()
@@ -112,8 +92,12 @@ fn horizon_dry_run_script_shell_interpolants_are_nix_escaped() {
     let src = driver_text();
     let body = write_text_indented_body(src);
     assert!(
-        body.contains("PPID"),
-        "indented script must still walk PPID; unique remaining {UNIQUE_REMAINING}"
+        body.contains("''${ssh_base[@]}") && body.contains("''${builder_key}"),
+        "the escape check must not be vacuous: the indented script still has escaped bash expansions; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !body.contains("'''${"),
+        "`'''${{` is an escaped quote pair followed by a live Nix antiquotation (the builder_key bug); write `\\\"''${{var}}\\\"` or `\"''${{var}}\"`; unique remaining {UNIQUE_REMAINING}"
     );
     let unescaped = unescaped_shell_interpolants(body);
     assert!(

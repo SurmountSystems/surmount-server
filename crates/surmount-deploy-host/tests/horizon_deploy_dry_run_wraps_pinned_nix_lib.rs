@@ -39,25 +39,6 @@ fn exec_lines(driver: &str) -> Vec<&str> {
         .collect()
 }
 
-fn path_wraps_pinned_nix_bin_before_exec(driver: &str) -> bool {
-    driver.contains("nix-2.36.0")
-        && (driver.contains("export PATH=") || driver.contains("PATH=\""))
-        && (driver.contains("/bin:") || driver.contains("/bin:$PATH") || driver.contains("/bin:$"))
-}
-
-fn lib_dir_on_dynamic_loader(driver: &str) -> bool {
-    driver.contains("LD_LIBRARY_PATH")
-        && (driver.contains("/lib") || driver.contains("makeLibraryPath"))
-        && driver.contains(LIBNIXUTIL)
-}
-
-fn interpolates_store_nix_elf_without_lib(driver: &str) -> bool {
-    let eval_interpolated = driver.contains("${pkgs.nix}/bin/nix")
-        || driver.contains("${pkgs.nix.outPath}")
-        || driver.contains("shebang") && driver.contains("nix-2.36.0/bin/nix");
-    eval_interpolated && !lib_dir_on_dynamic_loader(driver)
-}
-
 fn make_bin_path_slice(driver: &str) -> Option<&str> {
     let start = driver.find("makeBinPath")?;
     let rest = &driver[start..];
@@ -76,55 +57,53 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_lib_not_exec_checkout_nix_dir_or_
         "flake apps.deploy-dry-run must still import the horizon driver"
     );
 
+    let body = driver
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+
     // EXIT=126: exec of PATH `nix` that is checkout nix/ directory.
-    let execs = exec_lines(driver);
-    for line in &execs {
-        let bare_nix = line.contains("exec nix ")
-            || line.contains("exec nix\n")
-            || line.trim_end().ends_with("exec nix")
-            || line.contains("exec nix --");
-        if bare_nix {
-            assert!(
-                path_wraps_pinned_nix_bin_before_exec(driver),
-                "bare `exec nix` without wrapping vendor nix-2.36.0/bin first on PATH resolves to checkout nix/ ({CHECKOUT_NIX_DIR_EXEC}): {line}"
-            );
-        }
+    for line in exec_lines(driver) {
         assert!(
             !line.contains("exec ./nix") && !line.contains("exec nix/"),
-            "driver must not exec checkout nix/ directory: {line}"
+            "driver must not exec checkout nix/ directory ({CHECKOUT_NIX_DIR_EXEC}): {line}"
         );
     }
-    assert!(
-        path_wraps_pinned_nix_bin_before_exec(driver),
-        "wrap PATH must put vendor nix-2.36.0/bin first so `nix` is the ELF, not checkout nix/ ({CHECKOUT_NIX_DIR_EXEC}): {driver}"
-    );
     assert!(
         !driver.contains("PATH=\".:") && !driver.contains("PATH=.:"),
         "wrap PATH must not put checkout `.` first (that makes `nix` the nix/ directory): {driver}"
     );
+    assert!(
+        body.contains("export PATH=\"${wrapPath}:$PATH\""),
+        "horizon wrap PATH is the Nix-built coreutils bin dir ahead of the caller PATH, so `nix` is the caller's nix ELF, not checkout nix/ ({CHECKOUT_NIX_DIR_EXEC}): {driver}"
+    );
 
-    // EXIT=2: fail closed solely because live 26.05 current-system nix is missing.
+    // EXIT=2: no local fail-closed on a missing live current-system nix.
+    // The remote vendor --store clients run the live host nix on
+    // surmount-1 through PATH=/run/current-system/sw/bin.
     assert!(
         !driver.contains(UNIQUE_REMAINING_EXIT2),
         "driver must not fail closed with unique remaining {UNIQUE_REMAINING_EXIT2}"
     );
     assert!(
         !driver.contains(CURRENT_SYSTEM_NIX),
-        "wrap PATH is pinned Nix 2.36, not live 26.05 {CURRENT_SYSTEM_NIX}: {driver}"
+        "driver must not require the file {CURRENT_SYSTEM_NIX} (PATH dir only): {driver}"
+    );
+    assert!(
+        body.contains("export PATH=/run/current-system/sw/bin:"),
+        "remote vendor --store clients must find the live host nix through PATH=/run/current-system/sw/bin: {driver}"
     );
 
-    // EXIT=127: vendor nix-2.36.0 must load libnixutil.so.2.36.0.
+    // EXIT=127: never interpolate or exec a store nix ELF whose
+    // libnixutil.so.2.36.0 lib dir is not on the loader path.
     assert!(
-        driver.contains(LIBNIXUTIL),
-        "driver must name {LIBNIXUTIL} so vendor nix-2.36.0 can load it (EXIT=127): {driver}"
-    );
-    assert!(
-        lib_dir_on_dynamic_loader(driver),
-        "interpolating or execing vendor nix-2.36.0 without its lib dir is EXIT=127; wrap must put that lib dir on LD_LIBRARY_PATH: {driver}"
-    );
-    assert!(
-        !interpolates_store_nix_elf_without_lib(driver),
-        "Nix-eval interpolation of a store nix ELF without its lib dir is EXIT=127: {driver}"
+        !body.contains("nix-2.36.0")
+            && !body.contains("LD_LIBRARY_PATH")
+            && !body.contains(LIBNIXUTIL)
+            && !driver.contains("${pkgs.nix}")
+            && !driver.contains("${pkgs.nix.outPath}"),
+        "driver must not interpolate or exec a store nix ELF ({LIBNIXUTIL} EXIT=127): {driver}"
     );
 
     // Adjacent unsigned-cargo dest-contract must stay green.
@@ -166,8 +145,8 @@ fn horizon_deploy_dry_run_must_wrap_pinned_nix_lib_not_exec_checkout_nix_dir_or_
         "do not add git to wrap makeBinPath: {driver}"
     );
     assert!(
-        driver.contains("run .#deploy-rs-switch"),
-        "pinned-nix-lib dest-contract vendor inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
+        !body.contains("run .#deploy-rs-switch") && !body.contains("run .#deploy-dry-run"),
+        "driver must not call the retired vendor .#deploy-rs-switch activator and must not nest .#deploy-dry-run: {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),

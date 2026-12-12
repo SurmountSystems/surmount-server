@@ -52,48 +52,12 @@ fn exec_lines(driver: &str) -> Vec<&str> {
         .collect()
 }
 
-fn path_wraps_pinned_nix_bin_before_exec(driver: &str) -> bool {
-    driver.contains("nix-2.36.0")
-        && (driver.contains("export PATH=") || driver.contains("PATH=\""))
-        && (driver.contains("/bin:") || driver.contains("/bin:$PATH") || driver.contains("/bin:$"))
-}
-
-fn nix_lib_on_dynamic_loader(driver: &str) -> bool {
-    driver.contains("LD_LIBRARY_PATH")
-        && (driver.contains("/lib") || driver.contains("makeLibraryPath"))
-        && driver.contains(LIBNIXUTIL)
-}
-
-fn glibc_from_nix_elf_rpath_or_interpreter(driver: &str) -> bool {
-    let rpath = driver.contains("patchelf --print-rpath")
-        || driver.contains("patchelf --print-interpreter")
-        || driver.contains("print-interpreter")
-        || driver.contains("print-rpath");
-    let needed = driver.contains("patchelf --print-needed") || driver.contains("readelf -d");
-    rpath || needed
-}
-
 fn vendor_store_as_nixbuilder(driver: &str) -> bool {
     let joined = non_comment_lines(driver).join("\n");
     if !joined.contains(&format!("--store {VENDOR_STORE}")) {
         return false;
     }
     joined.contains(NIXBUILDER_AT) || joined.contains("nixbuilder@surmount-1")
-}
-
-fn vendor_local_exec_requires_root(driver: &str) -> bool {
-    let joined = non_comment_lines(driver).join("\n");
-    let id_root = joined.contains("id -u")
-        && (joined.contains("id -u\"")
-            || joined.contains("$(id -u)")
-            || joined.contains("`id -u`")
-            || joined.contains("id -u "));
-    let euid = joined.contains("EUID") && (joined.contains("EUID") && joined.contains("0"));
-    let root_eq = joined.contains("id -u") && joined.contains("!= 0")
-        || joined.contains("id -u") && joined.contains("-ne 0")
-        || joined.contains("EUID") && joined.contains("-ne 0")
-        || joined.contains("EUID") && joined.contains("!= 0");
-    (id_root && root_eq) || (euid && root_eq)
 }
 
 fn make_bin_path_slice(driver: &str) -> Option<&str> {
@@ -115,10 +79,6 @@ fn horizon_deploy_dry_run_must_not_exec_vendor_ld_linux_or_glob_glibc_244_or_sto
 
     // EXIT=127: exec vendor ld-linux with globbed glibc-2.44 is GLIBC_PRIVATE.
     let execs = exec_lines(driver);
-    assert!(
-        !execs.is_empty(),
-        "horizon driver must still exec vendor --store dry-run"
-    );
     for line in &execs {
         assert!(
             !line.contains(LD_LINUX),
@@ -143,22 +103,18 @@ fn horizon_deploy_dry_run_must_not_exec_vendor_ld_linux_or_glob_glibc_244_or_sto
         "driver must not glob vendor {GLIBC_GLOB} (that is not the glibc nix-2.36.0 was linked against; unique remaining {UNIQUE_REMAINING_GLIBC_PRIVATE}): {driver}"
     );
 
-    // PATH wrap with the RPATH glibc nix-2.36.0 was linked against, not a glob.
+    // The vendor store client is the live host nix on surmount-1
+    // (/run/current-system/sw/bin), never vendor nix-2.36.0 as a host ELF.
     assert!(
-        path_wraps_pinned_nix_bin_before_exec(driver),
-        "wrap PATH must put vendor nix-2.36.0/bin first: {driver}"
+        body.contains("export PATH=/run/current-system/sw/bin:"),
+        "remote vendor --store clients must use the live host nix from /run/current-system/sw/bin: {driver}"
     );
     assert!(
-        driver.contains(LIBNIXUTIL),
-        "driver must still name {LIBNIXUTIL} so vendor nix-2.36.0 can load it: {driver}"
-    );
-    assert!(
-        nix_lib_on_dynamic_loader(driver),
-        "PATH wrap must put vendor nix-2.36.0 lib on LD_LIBRARY_PATH / RPATH: {driver}"
-    );
-    assert!(
-        !body.contains("glibc_lib=") || glibc_from_nix_elf_rpath_or_interpreter(driver),
-        "if the driver names a glibc lib dir, it must come from vendor nix-2.36.0 ELF RPATH or interpreter, not a glob of vendor glibc-2.44: {driver}"
+        !body.contains("nix-2.36.0")
+            && !body.contains("LD_LIBRARY_PATH")
+            && !body.contains(LIBNIXUTIL)
+            && !body.contains("glibc_lib"),
+        "driver must not run vendor nix-2.36.0 as a host ELF, set LD_LIBRARY_PATH or keep a vendor glibc dir ({UNIQUE_REMAINING_GLIBC_PRIVATE}): {driver}"
     );
 
     // EXIT=1: vendor --store as nixbuilder cannot chown vendor store.
@@ -167,8 +123,8 @@ fn horizon_deploy_dry_run_must_not_exec_vendor_ld_linux_or_glob_glibc_244_or_sto
         "vendor --store as nixbuilder is {UNIQUE_REMAINING_CHOWN}: {driver}"
     );
     assert!(
-        vendor_local_exec_requires_root(driver),
-        "vendor --store local exec must fail-closed unless root (proven systemd helper class; unique remaining {UNIQUE_REMAINING_CHOWN}): {driver}"
+        body.contains("target=root@surmount-1"),
+        "vendor --store runs over ssh as root@surmount-1 (unique remaining {UNIQUE_REMAINING_CHOWN}): {driver}"
     );
     assert!(
         driver.contains("root@surmount-1"),
@@ -218,8 +174,8 @@ fn horizon_deploy_dry_run_must_not_exec_vendor_ld_linux_or_glob_glibc_244_or_sto
         "do not add git to wrap makeBinPath: {driver}"
     );
     assert!(
-        driver.contains("run .#deploy-rs-switch"),
-        "must-not-exec-ld-linux dest-contract vendor inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
+        !body.contains("run .#deploy-rs-switch") && !body.contains("run .#deploy-dry-run"),
+        "driver must not call the retired vendor .#deploy-rs-switch activator and must not nest .#deploy-dry-run: {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),

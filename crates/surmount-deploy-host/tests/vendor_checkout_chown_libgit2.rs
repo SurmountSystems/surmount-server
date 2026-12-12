@@ -1,9 +1,8 @@
-//! Vendor helper and vendor branch of
-//! `nix/deploy-dry-run-horizon.nix` must chown the vendor checkout
-//! (not `vendor/`) to the vendor Nix user (root) before they fetch
-//! the checkout as a Git flake. `nix run .#` from that checkout is
-//! internally `git+file:///mnt/hdd/projects/server`. rsync `-a` leaves
-//! uid 1000. libgit2 refuses a checkout the current user does not own.
+//! The horizon-driven pipeline must never make Nix fetch the vendor
+//! checkout as a Git flake (`git+file:///mnt/hdd/projects/server`), so
+//! libgit2 can never refuse that checkout as "not owned by current user".
+//! It builds from the staged `path:/root/surmount-path-flake` instead,
+//! and it must never chown `vendor/` (the vendor Nix store).
 //!
 //! Unique remaining this dest-contract would have caught (quoted vendor
 //! helper `nix --store vendor run .#surmount-deploy-host -- --dry-run`
@@ -19,17 +18,13 @@
 //!        error: opening Git repository "/mnt/hdd/projects/server": repository path '/mnt/hdd/projects/server' is not owned by current user (libgit2 error code = 7)
 //! ```
 //!
-//! Prior same class START=`2026-12-08T06:33:04Z` EXIT=1. Do not set
-//! `require-sigs` false. Do not wrap `pkgs.openssh`. Do not nest vendor
-//! `--store`. Do not use flake ref `path:/mnt/hdd/projects/server`. Do not
-//! exec nested `run .#deploy-dry-run`. Do not chown `vendor/`.
-//!
-//! File-level `include_str` of the in-tree vendor driver. Vendor
-//! helper lives at
-//! `/mnt/hdd/projects/server/.grok-scratch/vendor-deploy-dry-run-systemd.sh`
-//! (not crane src). Vendor dest-contract cargo reads that helper.
-//! Compile-time `include_str` of that helper is the justfile class:
-//! vendor crane would unique-remain `couldn't read` helper.
+//! Law now: the old vendor branch that chowned the checkout and ran
+//! `nix run .#` from it is retired. The staged flake is a root-owned 0700
+//! directory made by `nix/deploy-rs-stage-path-flake.sh` (rsync
+//! `--no-owner --no-group`, `vendor/` and `.git` excluded). Do not set
+//! `require-sigs` false. Do not wrap `pkgs.openssh`. Do not use flake ref
+//! `path:/mnt/hdd/projects/server`. Do not exec nested
+//! `run .#deploy-dry-run`. Do not chown `vendor/`.
 
 const UNIQUE_REMAINING: &str = concat!(
     "opening Git repository \"/mnt/hdd/projects/server\": ",
@@ -37,162 +32,63 @@ const UNIQUE_REMAINING: &str = concat!(
     "(libgit2 error code = 7)"
 );
 
-const VENDOR_HELPER: &str =
-    "/mnt/hdd/projects/server/.grok-scratch/vendor-deploy-dry-run-systemd.sh";
-const VENDOR_BRANCH_IF: &str = "if [ -d \"$store/nix/store\" ]; then";
-const CHECKOUT: &str = "/mnt/hdd/projects/server";
 const GIT_FILE_CHECKOUT: &str = "git+file:///mnt/hdd/projects/server";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
-const RUN_DEPLOY_HOST: &str = "run .#deploy-rs-switch";
-const VENDOR_NIX_USER: &str = "root";
-const VENDOR_DIR: &str = "/mnt/hdd/projects/server/vendor";
+const STAGED_FLAKE: &str = "path:/root/surmount-path-flake#";
+const STAGE_SCRIPT: &str = "nix/deploy-rs-stage-path-flake.sh";
 
 fn driver_text() -> &'static str {
     include_str!("../../../nix/deploy-dry-run-horizon.nix")
 }
 
-fn vendor_local_branch(driver: &str) -> &str {
-    let start = driver.find(VENDOR_BRANCH_IF).unwrap_or_else(|| {
-        panic!("vendor branch `{VENDOR_BRANCH_IF}` missing; unique remaining {UNIQUE_REMAINING}")
-    });
-    let after = &driver[start..];
-    let rsync = after.find("rsync -a --delete").unwrap_or_else(|| {
-        panic!("rsync after vendor branch missing; unique remaining {UNIQUE_REMAINING}")
-    });
-    &after[..rsync]
+fn just_text() -> &'static str {
+    include_str!("../../../justfile")
 }
 
-fn non_comment_lines(text: &str) -> Vec<&str> {
-    text.lines()
-        .filter(|line| !line.trim().starts_with('#'))
-        .collect()
+fn stage_script_text() -> &'static str {
+    include_str!("../../../nix/deploy-rs-stage-path-flake.sh")
 }
 
 fn non_comment_text(text: &str) -> String {
-    non_comment_lines(text).join("\n")
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
-fn vendor_helper_text() -> Option<String> {
-    std::fs::read_to_string(VENDOR_HELPER).ok()
-}
-
-fn first_run_deploy_host_line(text: &str) -> &str {
-    non_comment_lines(text)
-        .into_iter()
-        .find(|line| {
-            let t = line.trim();
-            t.contains(RUN_DEPLOY_HOST) && !t.contains("FAIL_CLOSED") && !t.starts_with("echo ")
-        })
-        .unwrap_or_else(|| {
-            panic!("missing {RUN_DEPLOY_HOST}; unique remaining {UNIQUE_REMAINING}: {text}")
-        })
-}
-
-fn prefix_before_run_deploy_host<'a>(text: &'a str, run_line: &str) -> &'a str {
-    text.find(run_line).map(|idx| &text[..idx]).unwrap_or_else(|| {
-        panic!(
-            "{RUN_DEPLOY_HOST} line not found for prefix; unique remaining {UNIQUE_REMAINING}: {run_line}"
-        )
-    })
-}
-
-fn has_vendor_skip(body: &str) -> bool {
-    body.contains("! -name vendor")
-        || body.contains("vendor -prune")
-        || body.contains("/vendor -prune")
-        || body.contains("*/vendor")
-        || body.contains(&format!("-path \"{VENDOR_DIR}\""))
-        || body.contains("-path \"$checkout/vendor\"")
-}
-
-fn is_forbidden_vendor_chown_line(line: &str) -> bool {
-    let t = line.trim();
-    if !t.contains("chown") {
-        return false;
-    }
-    if t.contains("! -name vendor")
-        || t.contains("vendor -prune")
-        || t.contains("*/vendor")
-        || t.contains("-path \"$checkout/vendor\"")
-        || t.contains(&format!("-path \"{VENDOR_DIR}\""))
-    {
-        return false;
-    }
-    t.contains("/vendor") || t.contains("$checkout/vendor") || t.contains("\"$checkout/vendor\"")
-}
-
-fn is_recursive_whole_checkout_chown(line: &str) -> bool {
-    let t = line.trim();
-    if !t.contains("chown") || !t.contains("-R") {
-        return false;
-    }
-    if t.contains("! -name vendor")
-        || t.contains("vendor -prune")
-        || t.contains("*/vendor")
-        || t.contains("\"$ent\"")
-        || t.contains("{}")
-    {
-        return false;
-    }
-    let targets_checkout = t.contains(&format!("chown -R root:root {CHECKOUT}"))
-        || t.contains("chown -R root:root \"$checkout\"")
-        || t.contains("chown -R root:root $checkout")
-        || t.contains(&format!("/bin/chown -R root:root {CHECKOUT}"))
-        || t.contains("/bin/chown -R root:root \"$checkout\"");
-    if !targets_checkout {
-        return false;
-    }
-    let has_subdir = t.contains(&format!("{CHECKOUT}/")) || t.contains("$checkout/");
-    targets_checkout && !has_subdir
-}
-
-fn assert_chown_checkout_not_vendor_before_git_file(text: &str, source: &str) {
-    let run_line = first_run_deploy_host_line(text);
+fn assert_no_git_checkout_fetch(text: &str, source: &str) {
+    let body = non_comment_text(text);
     assert!(
-        !run_line.contains("run .#deploy-dry-run"),
-        "{source} must not exec nested .#deploy-dry-run ({UNIQUE_REMAINING}): {run_line}"
+        !body.contains(GIT_FILE_CHECKOUT),
+        "{source} must not fetch the vendor checkout as a Git flake ({UNIQUE_REMAINING})"
     );
     assert!(
-        !run_line.contains(GIT_FILE_CHECKOUT),
-        "{source} must not pass explicit {GIT_FILE_CHECKOUT} as a flake ref; nix run .# from the checkout is git+file after checkout chown (unique remaining {UNIQUE_REMAINING}): {run_line}"
-    );
-
-    let prefix = prefix_before_run_deploy_host(text, run_line);
-    let body = non_comment_text(prefix);
-    assert!(
-        body.contains("chown"),
-        "{source} must chown the vendor checkout (not vendor/) to vendor Nix user {VENDOR_NIX_USER} before {RUN_DEPLOY_HOST}; unique remaining {UNIQUE_REMAINING}: {prefix}"
+        !body.contains(FORBIDDEN_PATH_FLAKE),
+        "{source} must not use flake ref {FORBIDDEN_PATH_FLAKE} (copies vendor/nix-store into the Nix store)"
     );
     assert!(
-        body.contains("chown root:root") || body.contains("/bin/chown root:root"),
-        "{source} must chown to vendor Nix user {VENDOR_NIX_USER} (root:root); unique remaining {UNIQUE_REMAINING}: {prefix}"
+        body.contains(&format!(
+            "{STAGED_FLAKE}deploy.nodes.mail-vps.profiles.system.path"
+        )),
+        "{source} must build the activatable path from the staged flake {STAGED_FLAKE} (not a git+file checkout): {UNIQUE_REMAINING}"
     );
     assert!(
-        body.contains("chown -R root:root") || body.contains("/bin/chown -R root:root"),
-        "{source} must chown -R checkout entries to {VENDOR_NIX_USER} so .git is owned; unique remaining {UNIQUE_REMAINING}: {prefix}"
+        body.contains(STAGE_SCRIPT),
+        "{source} must stage the flake with {STAGE_SCRIPT} before it builds"
     );
     assert!(
-        body.contains(CHECKOUT) || body.contains("$checkout"),
-        "{source} must name vendor checkout {CHECKOUT} in the chown; unique remaining {UNIQUE_REMAINING}: {prefix}"
+        !body.contains("run .#deploy-dry-run") && !body.contains("run .#deploy-rs-switch"),
+        "{source} must not exec nested run .#deploy-dry-run or the retired run .#deploy-rs-switch"
     );
     assert!(
-        has_vendor_skip(&body),
-        "{source} must leave vendor/ alone (skip vendor in checkout chown); unique remaining {UNIQUE_REMAINING}: {prefix}"
+        !body.contains("require-sigs") && !body.contains("pkgs.openssh"),
+        "{source} must not set require-sigs false or wrap pkgs.openssh"
     );
-
-    for line in non_comment_lines(prefix) {
-        assert!(
-            !is_forbidden_vendor_chown_line(line),
-            "{source} must not chown {VENDOR_DIR}; unique remaining {UNIQUE_REMAINING}: {line}"
-        );
-        assert!(
-            !is_recursive_whole_checkout_chown(line),
-            "{source} must not chown -R the whole checkout including vendor/; unique remaining {UNIQUE_REMAINING}: {line}"
-        );
-        let t = line.trim();
-        if t.contains(GIT_FILE_CHECKOUT) && !t.contains("FAIL_CLOSED") && !t.starts_with("echo ") {
-            panic!(
-                "{source} would run {GIT_FILE_CHECKOUT} as a flake ref; unique remaining {UNIQUE_REMAINING}: {line}"
+    for line in body.lines() {
+        if line.contains("chown") {
+            assert!(
+                !line.contains("/vendor") && !line.contains("$checkout/vendor"),
+                "{source} must never chown vendor/ (the vendor Nix store): {line}"
             );
         }
     }
@@ -200,8 +96,6 @@ fn assert_chown_checkout_not_vendor_before_git_file(text: &str, source: &str) {
 
 #[test]
 fn vendor_helper_and_branch_chown_checkout_not_vendor_for_libgit2() {
-    let driver = driver_text();
-
     assert_eq!(
         UNIQUE_REMAINING,
         concat!(
@@ -210,47 +104,19 @@ fn vendor_helper_and_branch_chown_checkout_not_vendor_for_libgit2() {
             "(libgit2 error code = 7)"
         )
     );
+    assert_no_git_checkout_fetch(driver_text(), "horizon driver");
+    assert_no_git_checkout_fetch(just_text(), "justfile pipeline");
 
-    let branch = vendor_local_branch(driver);
-    assert_chown_checkout_not_vendor_before_git_file(branch, "vendor branch");
+    // The staged tree is root-owned and never carries vendor/ or .git.
+    let stage = stage_script_text();
     assert!(
-        branch.contains("id -u") && branch.contains(" -ne 0"),
-        "vendor branch must still run vendor Nix as root; unique remaining {UNIQUE_REMAINING}"
-    );
-
-    assert!(
-        !driver.contains("require-sigs"),
-        "do not set require-sigs false: {driver}"
+        stage.contains("--no-owner --no-group")
+            && stage.contains("--delete-excluded")
+            && stage.contains("chmod 0700 -- \"$staging\""),
+        "stage script must stage a root-owned 0700 tree without copying checkout ownership; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        !driver.contains("pkgs.openssh"),
-        "do not wrap pkgs.openssh: {driver}"
+        stage.contains("for p in vendor .git target crates/target; do"),
+        "stage script must still refuse a staged tree holding vendor/, .git or target/"
     );
-    let forbidden_checkout_ref = format!("{FORBIDDEN_PATH_FLAKE}\"");
-    assert!(
-        !driver.contains(&forbidden_checkout_ref)
-            && !driver.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-        "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
-    );
-
-    if let Some(helper) = vendor_helper_text() {
-        assert!(
-            !helper.contains("require-sigs"),
-            "do not set require-sigs false in vendor helper: {helper}"
-        );
-        assert!(
-            !helper.contains("pkgs.openssh"),
-            "do not wrap pkgs.openssh in vendor helper: {helper}"
-        );
-        assert!(
-            !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}\""))
-                && !helper.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
-            "forbidden vendor checkout flake ref in helper: {helper}"
-        );
-        assert!(
-            helper.contains("User=root") || helper.contains("User=root\n"),
-            "vendor helper vendor Nix user must be {VENDOR_NIX_USER}; unique remaining {UNIQUE_REMAINING}"
-        );
-        assert_chown_checkout_not_vendor_before_git_file(&helper, "vendor helper");
-    }
 }

@@ -121,7 +121,9 @@ let
 in
 {
   type = "app";
-  inherit program;
+  # Flake apps.program must be a store-path string. inherit of the
+  # writeTextFile derivation is a set and nix run fails closed.
+  program = "${program}";
   meta.description =
     if vendorDryRun then
       "Four-step helper with --dry-run mapped to --dry-activate"

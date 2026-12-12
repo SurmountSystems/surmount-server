@@ -71,9 +71,20 @@ fn laptop_deploy_dry_run_must_not_import_unsigned_vendor_cargo() {
             && !driver.contains(&format!("{FORBIDDEN_PATH_FLAKE}#")),
         "forbidden vendor checkout flake ref {FORBIDDEN_PATH_FLAKE}: {driver}"
     );
+    let commands: String = driver
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        driver.contains("run .#deploy-rs-switch"),
-        "unsigned-cargo dest-contract vendor inner is run .#deploy-rs-switch (nested .#deploy-dry-run stays forbidden): {driver}"
+        !commands.contains("run .#deploy-rs-switch") && !commands.contains("run .#deploy-dry-run"),
+        "driver must not call the retired vendor .#deploy-rs-switch activator and must not nest .#deploy-dry-run: {driver}"
+    );
+    assert!(
+        driver.contains(
+            "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages."
+        ) && driver.contains("--builders"),
+        "deploy-rs must come from the pinned flake input (cache.nixos.org, signed), never the crane farm or unsigned vendor cargo; unique remaining {UNIQUE_REMAINING}: {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),

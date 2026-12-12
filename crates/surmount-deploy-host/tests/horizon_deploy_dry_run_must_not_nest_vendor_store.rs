@@ -1,6 +1,6 @@
-//! Vendor branch of `nix/deploy-dry-run-horizon.nix` (when
-//! `$store/nix/store` exists) must not exec a nested
-//! `nix --store /mnt/hdd/projects/server/vendor/nix-store`.
+//! The horizon pipeline (`nix/deploy-dry-run-horizon.nix`) must never
+//! run a nested vendor `nix --store /mnt/hdd/projects/server/vendor/nix-store`
+//! client, and must never overlap two vendor `--store` clients.
 //!
 //! Unique remaining this dest-contract would have caught (quoted vendor
 //! `nix --store /mnt/hdd/projects/server/vendor/nix-store run .#deploy-dry-run`,
@@ -13,23 +13,13 @@
 //! error: changing ownership of "/mnt/hdd/projects/server/vendor/nix-store/nix/store": Invalid argument
 //! ```
 //!
-//! Cause: vendor `nix --store vendor run .#deploy-dry-run` builds the
-//! horizon writeTextFile driver, then that driver execs a second
-//! `nix --store vendor run .#deploy-rs-switch`. Nested vendor
-//! `--store` chowns vendor store and fails Invalid argument even as root.
-//! Current recipe law vendor inner is one vendor `--store` client
-//! running `.#deploy-rs-switch`, with `-- --dry-run` on the dry-run path, not
-//! a nested second `--store` and not nested `.#deploy-dry-run`. Laptop
-//! `nix run .#deploy` stays the old miss.
-//!
-//! Vendor branch dest: exec parent nix `/proc/$PPID/exe` when it is a nix
-//! ELF to `run .#deploy-rs-switch -- --dry-run` WITHOUT a second
-//! `--store vendor` if that parent already has vendor store. Laptop
-//! `nix run .#deploy-dry-run` stays the writeTextFile: rsync source-only then
-//! ssh vendor `--store` run .#deploy-rs-switch. Do not exec vendor
-//! nix-2.36.0 as a host ELF. Do not exec vendor ld-linux. Do not glob
-//! vendor glibc. Do not set `require-sigs` false. Do not wrap
-//! `pkgs.openssh`. Do not use flake ref `path:/mnt/hdd/projects/server`.
+//! Law now: the old vendor-bound parent nix and its `/proc/$PPID/exe`
+//! vendor branch are retired. Every vendor `--store` client is one ssh
+//! call from horizon to root@surmount-1, and `require_idle` (COUNT=0)
+//! runs before each of them. No `exec` of a vendor `--store` client, no
+//! nested `.#deploy-dry-run`, no vendor ld-linux, no vendor glibc glob.
+//! Do not set `require-sigs` false. Do not wrap `pkgs.openssh`. Do not
+//! use flake ref `path:/mnt/hdd/projects/server`.
 
 const UNIQUE_REMAINING: &str = concat!(
     "error: changing ownership of ",
@@ -37,11 +27,9 @@ const UNIQUE_REMAINING: &str = concat!(
 );
 
 const VENDOR_STORE: &str = "/mnt/hdd/projects/server/vendor/nix-store";
-const VENDOR_BRANCH_IF: &str = "if [ -d \"$store/nix/store\" ]; then";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 const LD_LINUX: &str = "ld-linux-x86-64.so.2";
 const GLIBC_GLOB: &str = "*-glibc-2.44*/lib";
-const COREUTILS_ID: &str = "${pkgs.coreutils}/bin/id";
 const RUN_SWITCH: &str = "run .#deploy-rs-switch";
 const NESTED_DEPLOY_DRY_RUN: &str = "run .#deploy-dry-run";
 
@@ -55,30 +43,12 @@ fn non_comment_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-fn vendor_local_branch(driver: &str) -> &str {
-    let start = driver.find(VENDOR_BRANCH_IF).unwrap_or_else(|| {
-        panic!("vendor branch `{VENDOR_BRANCH_IF}` missing; unique remaining {UNIQUE_REMAINING}")
-    });
-    let after = &driver[start..];
-    let rsync = after.find("rsync -a --delete").unwrap_or_else(|| {
-        panic!("rsync after vendor branch missing; unique remaining {UNIQUE_REMAINING}")
-    });
-    &after[..rsync]
-}
-
 fn exec_lines(text: &str) -> Vec<&str> {
     text.lines()
         .filter(|line| {
             let trimmed = line.trim();
             trimmed.contains("exec ") && !trimmed.starts_with('#')
         })
-        .collect()
-}
-
-fn nested_vendor_store_execs(branch: &str) -> Vec<&str> {
-    exec_lines(branch)
-        .into_iter()
-        .filter(|line| line.contains("--store") && line.contains(VENDOR_STORE))
         .collect()
 }
 
@@ -92,66 +62,62 @@ fn horizon_deploy_dry_run_must_not_nest_vendor_store() {
         "flake apps.deploy-dry-run must still import the horizon driver; unique remaining was {UNIQUE_REMAINING}"
     );
 
-    let branch = vendor_local_branch(driver);
-    let nested = nested_vendor_store_execs(branch);
+    let body = non_comment_lines(driver).join("\n");
+
+    let nested: Vec<&str> = exec_lines(&body)
+        .into_iter()
+        .filter(|line| line.contains("--store") && line.contains(VENDOR_STORE))
+        .collect();
     assert!(
         nested.is_empty(),
-        "vendor branch must not exec nested `nix --store {VENDOR_STORE}` (unique remaining {UNIQUE_REMAINING}): {nested:?}"
+        "driver must not exec a vendor `nix --store {VENDOR_STORE}` client (unique remaining {UNIQUE_REMAINING}): {nested:?}"
     );
-
-    let branch_execs = exec_lines(branch);
-    assert!(
-        !branch_execs.is_empty(),
-        "vendor branch must still exec parent nix `{RUN_SWITCH} -- --dry-run` without a second vendor --store; unique remaining {UNIQUE_REMAINING}"
-    );
-    for line in &branch_execs {
+    for line in exec_lines(&body) {
         assert!(
-            line.contains(RUN_SWITCH),
-            "vendor branch exec must {RUN_SWITCH}, not nested {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING}): {line}"
-        );
-        assert!(
-            !line.contains(NESTED_DEPLOY_DRY_RUN),
-            "vendor branch must not exec nested {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING}): {line}"
+            !line.contains(NESTED_DEPLOY_DRY_RUN) && !line.contains(RUN_SWITCH),
+            "driver must not exec nested {NESTED_DEPLOY_DRY_RUN} or the retired {RUN_SWITCH} ({UNIQUE_REMAINING}): {line}"
         );
         assert!(
             !line.contains(LD_LINUX),
             "do not exec vendor {LD_LINUX}: {line}"
         );
-        assert!(
-            !line.contains("*-nix-2.36.0/bin/nix") && !line.contains("exec \"$nix_bin\""),
-            "do not exec vendor nix-2.36.0 as a host ELF (GLIBC_2.43): {line}"
-        );
     }
-
-    let branch_body = non_comment_lines(branch).join("\n");
     assert!(
-        branch_body.contains("/proc/")
-            && (branch_body.contains("/exe")
-                || branch_body.contains("PPID")
-                || branch_body.contains("$PPID")),
-        "vendor branch must exec parent nix /proc/$PPID/exe when it is a nix ELF, without a second vendor --store; unique remaining {UNIQUE_REMAINING}: {branch}"
+        !body.contains(NESTED_DEPLOY_DRY_RUN) && !body.contains(RUN_SWITCH),
+        "driver must not name nested {NESTED_DEPLOY_DRY_RUN} or the retired {RUN_SWITCH} in any command ({UNIQUE_REMAINING})"
     );
     assert!(
-        branch.contains(COREUTILS_ID) && branch.contains("id -u"),
-        "coreutils wrap and root id check stay; unique remaining {UNIQUE_REMAINING}: {branch}"
-    );
-    assert!(
-        branch.contains(UNIQUE_REMAINING),
-        "non-root vendor --store must still quote {UNIQUE_REMAINING}: {branch}"
+        !body.contains("/proc/") && !body.contains("PPID"),
+        "the vendor-bound parent nix (/proc/$PPID/exe) is retired; the driver must not exec a parent nix ({UNIQUE_REMAINING})"
     );
 
-    let after_rsync = driver
-        .split("rsync -a --delete")
-        .nth(1)
-        .expect("horizon rsync+ssh path missing");
+    // One vendor --store client at a time: require_idle (COUNT=0) is
+    // defined, runs before the vendor build, and runs again right before
+    // the remote sign, which is the other vendor client.
     assert!(
-        after_rsync.contains(&format!("--store {VENDOR_STORE}"))
-            && after_rsync.contains(RUN_SWITCH),
-        "laptop nix run .#deploy-dry-run stays rsync then ssh vendor --store {RUN_SWITCH}: {after_rsync}"
+        body.contains("require_idle() {")
+            && body.contains(&format!("--store {VENDOR_STORE}\" | grep -q .")),
+        "driver must define require_idle as a COUNT=0 check on vendor --store clients ({UNIQUE_REMAINING})"
     );
+    let first_idle = body
+        .find("\n      require_idle\n")
+        .expect("require_idle call missing");
+    let build = body
+        .find("activatable=$(rbash")
+        .expect("vendor build step missing");
     assert!(
-        !after_rsync.contains(NESTED_DEPLOY_DRY_RUN),
-        "laptop rsync/ssh path must not nest {NESTED_DEPLOY_DRY_RUN} ({UNIQUE_REMAINING}): {after_rsync}"
+        first_idle < build,
+        "require_idle must run before the vendor build ({UNIQUE_REMAINING})"
+    );
+    let sign = body.find("store sign").expect("remote sign step missing");
+    let last_idle = body
+        .rmatch_indices("\n      require_idle\n")
+        .next()
+        .map(|(i, _)| i)
+        .unwrap();
+    assert!(
+        build < last_idle && last_idle < sign,
+        "require_idle must run again between the vendor build and the remote sign, which is a second vendor client ({UNIQUE_REMAINING})"
     );
 
     assert!(
