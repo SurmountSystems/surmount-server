@@ -1087,6 +1087,75 @@ in
           option). Management-publish config stays lean either way.
         '';
       };
+
+      # Onion service DoS and guard-discovery hardening (arti-v2.9.0 keys).
+      pow = {
+        enable = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            Set enable_pow in every [onion_services."<nickname>"] table:
+            clients must solve an Equi-X proof-of-work puzzle when the service
+            is under high load, and higher-effort requests are served first.
+            Needs an Arti built with the hs-pow-full cargo feature (the
+            Surmount artiOnionService package sets
+            passthru.surmountHsPowFull). Arti rejects the whole config when
+            enable_pow is true on a binary built without it, so startDaemon
+            fails closed at eval for a package without that claim. Arti reads
+            enable_pow only at start, so a change restarts the unit.
+          '';
+        };
+
+        rendQueueDepth = mkOption {
+          type = types.ints.positive;
+          default = 8192;
+          description = ''
+            pow_rend_queue_depth: the maximum number of entries in the
+            rendezvous request queue while PoW is on. Each entry takes a few
+            KB (about 32 MB per onion service at the default 8192).
+          '';
+        };
+      };
+
+      introRateLimit = {
+        perSecond = mkOption {
+          type = types.ints.positive;
+          default = 25;
+          description = ''
+            First element of rate_limit_at_intro: the allowed introduction
+            request rate per second, sent to the introduction point (the
+            DOS_PARAMS extension, C Tor HiddenServiceEnableIntroDoSRatePerSec).
+            Arti does not enforce it locally. Zero would disable the defense
+            upstream, so the option only accepts positive values.
+          '';
+        };
+
+        burst = mkOption {
+          type = types.ints.positive;
+          default = 200;
+          description = ''
+            Second element of rate_limit_at_intro: the maximum number of
+            introductions in a single burst (C Tor
+            HiddenServiceEnableIntroDoSBurstPerSec).
+          '';
+        };
+      };
+
+      vanguards.mode = mkOption {
+        type = types.enum [
+          "auto"
+          "full"
+          "lite"
+          "disabled"
+        ];
+        default = "full";
+        description = ''
+          [vanguards] mode in arti.toml, the layer-2 and layer-3 guard sets
+          that defend an onion service against guard discovery. auto means
+          lite vanguards. Anything but auto or disabled needs Arti's default
+          vanguards cargo feature, which the Surmount package keeps.
+        '';
+      };
     };
 
     web = {

@@ -1,4 +1,5 @@
-# Surmount-owned Arti with onion-service-service (hidden service publish).
+# Surmount-owned Arti with onion-service-service (hidden service publish) and
+# hs-pow-full (onion service proof-of-work).
 #
 # Why not stock pkgs.arti from the host nixpkgs channel?
 #   That channel packages Arti 1.4.2 (client-default features only). Upstream
@@ -32,8 +33,14 @@
 #   The flake passes a rustPlatform whose rustc/cargo meet MSRV (from the
 #   nixpkgs-rust input), without rebasing the whole host OS channel.
 #
-# Features: onion-service-service on the arti binary (HS publish / tor-hsrproxy).
-#   Prefer this lean feature over nixpkgs-unstable `full` unless build needs
+# Features: onion-service-service on the arti binary (HS publish / tor-hsrproxy)
+#   and hs-pow-full (onion service proof-of-work, Equi-X). Without hs-pow-full,
+#   arti-v2.9.0 crates/tor-hsservice/src/config.rs rejects enable_pow = true
+#   with NoCompileTimeSupport, so the module's PoW stanzas need this feature.
+#   Upstream marks hs-pow-full __is_experimental (crates/arti/Cargo.toml).
+#   vanguards is already a default feature of the arti binary and
+#   buildFeatures adds to the default set, so it needs no entry here.
+#   Prefer these lean features over nixpkgs-unstable `full` unless build needs
 #   expand. arti-client's matching feature pulls keymgr as needed for HS
 #   identity. Do not enable the arti binary experimental top-level `keymgr`
 #   unless a future residual proves it is required beyond onion-service-service.
@@ -78,6 +85,12 @@
 let
   # Single source of truth for pin, drv version, and GitLab tag.
   version = "2.9.0";
+
+  # One list for buildFeatures, checkFeatures and the passthru claim.
+  onionServiceFeatures = [
+    "onion-service-service"
+    "hs-pow-full"
+  ];
 in
 assert lib.assertMsg (
   artiUnstable != null
@@ -122,10 +135,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
   ]
   ++ lib.optionals stdenv.hostPlatform.isLinux [ openssl ];
 
-  # Lean HS publish surface (not nixpkgs-unstable `full`).
+  # Lean HS publish surface plus PoW (not nixpkgs-unstable `full`).
   # buildRustPackage maps buildFeatures -> cargoBuildFeatures on the drv.
-  buildFeatures = [ "onion-service-service" ];
-  checkFeatures = [ "onion-service-service" ];
+  buildFeatures = onionServiceFeatures;
+  checkFeatures = onionServiceFeatures;
 
   checkFlags = [
     # problematic test that hangs the build (same skip as nixpkgs 2.7.0; still skipped on 2.8.0)
@@ -147,7 +160,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     # Stock pkgs.arti must not set this. Operators who point package at stock
     # arti must set packageIsOnionServiceCapable manually (documented footgun).
     surmountOnionServiceCapable = true;
-    onionServiceFeatures = [ "onion-service-service" ];
+    inherit onionServiceFeatures;
+    # Module gate for enable_pow: only a binary built with hs-pow-full accepts
+    # it (see Features above).
+    surmountHsPowFull = true;
     # Honest packaging provenance for audits.
     surmountArtiPackaging = {
       mode = "gitlab-source-cargoHash-set";
@@ -157,12 +173,13 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
 
   meta = {
-    description = "Arti with onion-service-service (Surmount HS publish package)";
+    description = "Arti with onion-service-service and hs-pow-full (Surmount HS publish package)";
     longDescription = ''
       Surmount-owned build of upstream Arti ${finalAttrs.version} from Tor
       Project GitLab (tag arti-v${finalAttrs.version}), with cargo feature
       onion-service-service so `arti proxy` can publish Tor onion/hidden
-      services (tor-hsrproxy path). Distinct from stock pkgs.arti (client-
+      services (tor-hsrproxy path), and hs-pow-full so onion services can
+      require proof-of-work under load. Distinct from stock pkgs.arti (client-
       default and often channel-lagged). Pair with Surmount module
       option packageIsOnionServiceCapable (auto when this package is selected
       via passthru.surmountOnionServiceCapable). Never contains HS private keys.

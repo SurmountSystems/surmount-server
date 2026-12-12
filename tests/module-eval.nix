@@ -93,10 +93,15 @@ let
       pname = "arti-onion-service";
       passthru = {
         surmountOnionServiceCapable = true;
-        onionServiceFeatures = [ "onion-service-service" ];
+        surmountHsPowFull = true;
+        onionServiceFeatures = [
+          "onion-service-service"
+          "hs-pow-full"
+        ];
       };
       # passthru attrs are also visible at top-level on real derivations.
       surmountOnionServiceCapable = true;
+      surmountHsPowFull = true;
     };
     # services.splora.package default is pkgs.splora. Keep this a cheap fake
     # so extraGroups eval never instantiates crane / rocksdb.
@@ -555,7 +560,94 @@ let
     assert lib.hasInfix "127.0.0.1:8090" toml;
     assert !(lib.hasInfix "BEGIN PRIVATE" toml);
     assert !(lib.hasInfix "PRIVATE KEY" toml);
+    # arti.toml changes must restart the unit (watch_configuration = false).
+    assert builtins.elem e.config.environment.etc."surmount/arti.toml".source svc.restartTriggers;
     "t6-arti-start-daemon-complete-no-accept-ok";
+
+  # Onion service hardening defaults (arti-v2.9.0 keys): PoW, intro rate limit
+  # and full vanguards on every per-site onion service, daemon started with
+  # the Surmount package that carries hs-pow-full.
+  t6l-arti-hardening-defaults =
+    let
+      e = evalSurmount {
+        artiHiddenService.enable = true;
+        artiHiddenService.startDaemon = true;
+      };
+      failed = failedAssertions e;
+      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      backend = e.config.environment.etc."surmount/arti-backend-target".text;
+      svc = e.config.systemd.services.surmount-arti-hidden-service;
+      count = needle: lib.length (lib.splitString needle toml) - 1;
+      stanzas = count "[onion_services.";
+    in
+    assert failed == [ ];
+    assert e.config.surmount.artiHiddenService.pow.enable == true;
+    assert e.config.surmount.artiHiddenService.pow.rendQueueDepth == 8192;
+    assert e.config.surmount.artiHiddenService.introRateLimit.perSecond == 25;
+    assert e.config.surmount.artiHiddenService.introRateLimit.burst == 200;
+    assert e.config.surmount.artiHiddenService.vanguards.mode == "full";
+    assert stanzas >= 1;
+    # Every onion service table carries each key exactly once.
+    assert count "enable_pow = true\n" == stanzas;
+    assert count "pow_rend_queue_depth = 8192\n" == stanzas;
+    assert count "rate_limit_at_intro = [25, 200]\n" == stanzas;
+    assert !(lib.hasInfix "enable_pow = false" toml);
+    # One top-level [vanguards] table, in full mode.
+    assert count "[vanguards]\nmode = \"full\"\n" == 1;
+    assert count "[vanguards]" == 1;
+    assert lib.hasInfix "enablePow=true" backend;
+    assert lib.hasInfix "powRendQueueDepth=8192" backend;
+    assert lib.hasInfix "introRateLimit=25,200" backend;
+    assert lib.hasInfix "vanguardsMode=full" backend;
+    assert lib.hasInfix "packageClaimsHsPowFull=true" backend;
+    assert builtins.elem e.config.environment.etc."surmount/arti.toml".source svc.restartTriggers;
+    "t6l-arti-hardening-defaults-ok";
+
+  # Typed options override every hardening key; PoW off needs no hs-pow-full.
+  t6m-arti-hardening-options-override =
+    let
+      e = evalSurmount {
+        artiHiddenService.enable = true;
+        artiHiddenService.startDaemon = true;
+        artiHiddenService.pow.enable = false;
+        artiHiddenService.pow.rendQueueDepth = 4096;
+        artiHiddenService.introRateLimit.perSecond = 10;
+        artiHiddenService.introRateLimit.burst = 50;
+        artiHiddenService.vanguards.mode = "lite";
+      };
+      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+    in
+    assert failedAssertions e == [ ];
+    assert lib.hasInfix "enable_pow = false\n" toml;
+    assert !(lib.hasInfix "enable_pow = true" toml);
+    assert lib.hasInfix "pow_rend_queue_depth = 4096\n" toml;
+    assert lib.hasInfix "rate_limit_at_intro = [10, 50]\n" toml;
+    assert lib.hasInfix "[vanguards]\nmode = \"lite\"\n" toml;
+    "t6m-arti-hardening-options-override-ok";
+
+  # enable_pow = true on a package without hs-pow-full fails at eval, not at
+  # activation (arti-v2.9.0 rejects the config). pow.enable = false passes.
+  t6n-arti-pow-needs-hs-pow-full =
+    let
+      withPackage =
+        extra:
+        evalSurmount (
+          {
+            artiHiddenService.enable = true;
+            artiHiddenService.startDaemon = true;
+            artiHiddenService.package = pkgs.arti;
+            artiHiddenService.packageIsOnionServiceCapable = true;
+          }
+          // extra
+        );
+      powOn = failedAssertions (withPackage { });
+      powOff = failedAssertions (withPackage {
+        artiHiddenService.pow.enable = false;
+      });
+    in
+    assert builtins.any (a: lib.hasInfix "hs-pow-full" a.message) powOn;
+    assert powOff == [ ];
+    "t6n-arti-pow-needs-hs-pow-full-ok";
 
   t6b-arti-start-daemon-ok =
     let
@@ -4894,6 +4986,9 @@ let
     t6h-arti-bad-backend-address-asserts
     t6i-arti-accept-incomplete-no-weaken
     t6k-arti-surmount-package-auto-capable
+    t6l-arti-hardening-defaults
+    t6m-arti-hardening-options-override
+    t6n-arti-pow-needs-hs-pow-full
     t6k2-arti-stock-only-still-fail-closed
     t6k3-explicit-stock-package-needs-claim
     t6j-arti-https-auto-local-cleartext

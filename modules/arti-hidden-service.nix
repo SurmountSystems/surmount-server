@@ -42,6 +42,15 @@
 # the RPC connect-file extension (.json to .toml), which this module does
 # not use.
 #
+# Hardening (2026-12-12, from the Tor flooding research video; keys checked
+# against arti-v2.9.0 arti-example-config.toml and tor-hsservice/src/config.rs):
+# each onion service sets enable_pow, pow_rend_queue_depth and
+# rate_limit_at_intro, and arti.toml sets [vanguards] mode. Options:
+# artiHiddenService.pow, .introRateLimit and .vanguards.mode. enable_pow needs
+# a binary built with hs-pow-full (Surmount artiOnionService); startDaemon
+# fails closed otherwise. The unit restarts when arti.toml changes because
+# watch_configuration is false and enable_pow cannot change at runtime.
+#
 # Packaging: Surmount flake exposes pkgs.artiOnionService (distinct from stock
 # pkgs.arti): current upstream source build + cargo feature
 # onion-service-service. When package is null, this module prefers
@@ -69,6 +78,7 @@ let
   hostPaths = import ./lib/host-paths.nix { inherit lib; };
   localCleartext = import ./lib/local-cleartext.nix { inherit lib; };
   publicOnion = import ./lib/public-onion-sites.nix { inherit lib; };
+  artiHardening = import ./lib/arti-hardening.nix { inherit lib; };
 
   sploraProxy = cfg.sploraProxy;
   sploraPortalHost =
@@ -117,6 +127,11 @@ let
   # Operator bool OR Surmount-marked package. Stock path stays fail-closed.
   onionServiceCapable = hs.packageIsOnionServiceCapable || packageClaimsOnionServiceCapable;
 
+  # Surmount artiOnionService sets passthru.surmountHsPowFull (built with the
+  # hs-pow-full cargo feature). enable_pow = true is a config error without it.
+  packageClaimsHsPowFull =
+    pkg != null && ((pkg.passthru.surmountHsPowFull or false) || (pkg.surmountHsPowFull or false));
+
   # Safe for unit strings when package missing (assertion fails closed).
   artiBin = if pkg != null then "${pkg}/bin/arti" else "arti-package-missing";
 
@@ -160,6 +175,7 @@ let
         ["80", "${proxyTarget}"],
         ["*", "destroy"]
     ]
+    ${artiHardening.onionServiceHardeningKeys { inherit (hs) pow introRateLimit; }}
 
   '') publicOnionSites;
 
@@ -210,6 +226,9 @@ let
     console = "info"
     log_sensitive_information = false
 
+    # Layer-2 and layer-3 guard sets against guard discovery. auto is lite.
+    ${artiHardening.vanguardsTable { inherit (hs.vanguards) mode; }}
+
     # Per-site v3 onions reverse-proxying to management UI cleartext.
     # Backend is cleartext TCP or unix: (not TLS). Stalwart admin/JMAP publish
     # options default false and do not add stanzas yet.
@@ -255,6 +274,20 @@ in
           For a non-Surmount binary, set packageIsOnionServiceCapable = true only
           when that binary was built with onion-service-service (footgun if lied).
           Or leave startDaemon false.
+        '';
+      }
+      {
+        # arti-v2.9.0 tor-hsservice config.rs: enable_pow = true without the
+        # hs-pow-full build feature is a ConfigBuildError, so Arti would not
+        # start. Fail closed at eval instead of at activation.
+        assertion = !(hs.startDaemon && hs.pow.enable) || packageClaimsHsPowFull;
+        message = ''
+          surmount.artiHiddenService.pow.enable is true but the selected arti
+          package does not claim hs-pow-full (passthru.surmountHsPowFull).
+          Arti refuses enable_pow = true when built without the hs-pow-full
+          cargo feature. Happy path: leave package null so the module uses
+          pkgs.artiOnionService, or set pow.enable = false for a package built
+          without hs-pow-full.
         '';
       }
       {
@@ -401,6 +434,10 @@ in
         "surmount-management-ui.service"
       ];
       wants = [ "network-online.target" ];
+      # watch_configuration is false and enable_pow cannot change at runtime,
+      # so a new arti.toml must restart the unit (a changed log level did not
+      # apply on the 2026-12-12 deploy without this).
+      restartTriggers = [ artiConfig ];
       # Fail closed if HS identity dir is missing (deploy secrets on host).
       # Condition failure => inactive (dead), not restart loop.
       # NOTE: existence only; ownership must allow User=surmount-arti to write
@@ -473,6 +510,11 @@ in
       publishStalwartJmap=${if hs.publishStalwartJmap then "true" else "false"}
       package=${if pkg != null then pkg.pname or "arti" else "missing"}
       configKind=management-publish
+      enablePow=${if hs.pow.enable then "true" else "false"}
+      powRendQueueDepth=${toString hs.pow.rendQueueDepth}
+      introRateLimit=${toString hs.introRateLimit.perSecond},${toString hs.introRateLimit.burst}
+      vanguardsMode=${hs.vanguards.mode}
+      packageClaimsHsPowFull=${if packageClaimsHsPowFull then "true" else "false"}
       publicOnionSiteCount=${toString (lib.length publicOnionSites)}
       publishedHostnamesDir=${publishedHostnamesDir}
     '';

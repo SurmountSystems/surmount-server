@@ -54,6 +54,18 @@ let
     assert builtins.elem "onion-service-service" checkFeatures;
     "t1-onion-service-feature-ok";
 
+  # Onion service PoW: arti-v2.9.0 rejects enable_pow = true without hs-pow-full.
+  expectedFeatures = [
+    "onion-service-service"
+    "hs-pow-full"
+  ];
+  t1b =
+    assert builtins.elem "hs-pow-full" buildFeatures;
+    assert builtins.elem "hs-pow-full" checkFeatures;
+    assert buildFeatures == expectedFeatures;
+    assert checkFeatures == expectedFeatures;
+    "t1b-hs-pow-full-feature-ok";
+
   t2 =
     assert capable;
     "t2-capable-passthru-ok";
@@ -74,7 +86,15 @@ let
 
   t6 =
     assert builtins.elem "onion-service-service" passthruFeatures;
+    assert builtins.elem "hs-pow-full" passthruFeatures;
+    assert passthruFeatures == buildFeatures;
     "t6-passthru-onion-service-features-ok";
+
+  # Module gate for enable_pow (modules/arti-hidden-service.nix).
+  t6b =
+    assert (pkg.passthru.surmountHsPowFull or false);
+    assert !((pkgs.arti.passthru.surmountHsPowFull or false));
+    "t6b-hs-pow-full-claim-ok";
 
   # Named contract: Surmount owns GitLab-source packaging for arti 2.9.0
   # with this prefetched cargoHash. Reject the old missing-hash mode.
@@ -93,11 +113,13 @@ let
   results = [
     t0
     t1
+    t1b
     t2
     t3
     t4
     t5
     t6
+    t6b
     t7
   ];
 in
