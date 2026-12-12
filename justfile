@@ -5,9 +5,10 @@
 # vendor --store clients. 1. Build the activatable profile in the
 # vendor store on surmount-1. 2. Rehearse live copy, then fail closed
 # on short /nix headroom. 3. Sign on horizon via ssh-ng remote-store.
-# Secret key never on surmount-1. 4. Import --to daemon, then
-# realize deploy-rs on horizon with --builders '' from the pinned
-# flake input (cache.nixos.org, require-sigs true) and run that
+# Secret key never on surmount-1. 4. Import --to daemon, run
+# nix/deploy-preflight.sh, then realize deploy-rs on horizon with
+# --builders '' from the staged path flake packages.deploy-rs after
+# horizon_stage exists (not unsigned vendor cargo) and run that
 # binary on horizon with --skip-checks --remote-build. Do not copy
 # deploy-rs onto surmount-1 via ssh://.
 # Dry-run last flag is --dry-run (maps to --dry-activate). They must
@@ -144,12 +145,12 @@ _deploy-pipeline extra_deploy_flag *args:
     require_idle
     nix --extra-experimental-features 'nix-command flakes' store sign -r --key-file "$builder_key_file" --store 'ssh-ng://root@surmount-1?remote-store=/mnt/hdd/projects/server/vendor/nix-store' "$activatable"
     rbash "set -euo pipefail; export PATH=/run/current-system/sw/bin:\$PATH; trusted=\$(nix config show trusted-public-keys); extra=(); if ! printf '%s' \"\$trusted\" | grep -F -q '${builder_key}'; then extra=(--option extra-trusted-public-keys '${builder_key}'); fi; nix --extra-experimental-features 'nix-command flakes' copy --from /mnt/hdd/projects/server/vendor/nix-store --to daemon \"\${extra[@]}\" $activatable"
+    bash {{ quote(justfile_directory() / "nix/deploy-preflight.sh") }} "$activatable"
     case "$(uname -m)" in
       x86_64) nix_system=x86_64-linux ;;
       aarch64) nix_system=aarch64-linux ;;
       *) echo "deploy: unsupported uname -m" >&2; exit 1 ;;
     esac
-    deploy_bin=$(nix build --builders '' --no-link --print-out-paths "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages.${nix_system}.deploy-rs")
     evaluated=$(rbash "export PATH=/run/current-system/sw/bin:\$PATH; nix --extra-experimental-features 'nix-command flakes' eval --raw path:/root/surmount-path-flake#deploy.nodes.mail-vps.profiles.system.path")
     if [ "$evaluated" != "$activatable" ]; then
       echo "deploy: evaluated profile path does not equal activatable" >&2
@@ -174,6 +175,7 @@ _deploy-pipeline extra_deploy_flag *args:
       echo "deploy: horizon-staged evaluated profile path does not equal activatable" >&2
       exit 1
     fi
+    deploy_bin=$(nix build --builders '' --no-link --print-out-paths "path:${horizon_stage}#packages.${nix_system}.deploy-rs")
     if [ -n "$extra_rs" ]; then
       NIX_CONFIG="builders =" "$deploy_bin/bin/deploy" --skip-checks --remote-build --ssh-opts "-o IdentityFile=${ssh_key} -o BatchMode=yes -o IdentitiesOnly=yes" "path:${horizon_stage}#mail-vps" "$extra_rs" $extra_args
     else

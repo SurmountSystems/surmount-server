@@ -70,6 +70,21 @@ let
 
   stopNames = units: map (unit: unit.name) (builtins.filter unitIsStopped units);
 
+  # Restart list: a changed unit restarts when restartIfChanged is true
+  # and stopIfChanged is false. sshd must be on this list. Skipping
+  # sshd (restartIfChanged false) is the old lockout and must fail.
+  unitIsRestarted =
+    unit:
+    let
+      removed = unit.removed or false;
+      changed = unit.changed or false;
+      stopIfChanged = unit.stopIfChanged or true;
+      restartIfChanged = unit.restartIfChanged or true;
+    in
+    changed && restartIfChanged && !stopIfChanged && !removed;
+
+  restartNames = units: map (unit: unit.name) (builtins.filter unitIsRestarted units);
+
   checkDeployProgram =
     fixture:
     let
@@ -122,6 +137,20 @@ let
       throw ("activation stop list contains " + builtins.concatStringsSep ", " hit)
     else
       "activation-stop-ok";
+
+  # Dry-run must fail closed when sshd would not restart across a unit
+  # change. stopIfChanged false plus restartIfChanged true is a restart,
+  # not a stop. Do not treat an empty stop list as enough.
+  checkSshdRestartOnChange =
+    fixture:
+    let
+      units = fixture.units or [ ];
+      names = restartNames units;
+    in
+    if builtins.elem "sshd.service" names then
+      "sshd-restart-on-change-ok"
+    else
+      throw "activation would not restart sshd.service";
 
   # Kernel module name in hosts/mail-vps/configuration.nix is virtio_scsi.
   # virtio-scsi is the same module with a hyphen. libkmod is the initrd input.
@@ -241,6 +270,30 @@ let
     ];
   };
 
+  badSshdSkipRestart = {
+    units = [
+      {
+        name = "sshd.service";
+        removed = false;
+        changed = true;
+        stopIfChanged = false;
+        restartIfChanged = false;
+      }
+    ];
+  };
+
+  goodSshdRestart = {
+    units = [
+      {
+        name = "sshd.service";
+        removed = false;
+        changed = true;
+        stopIfChanged = false;
+        restartIfChanged = true;
+      }
+    ];
+  };
+
   badInitrd = {
     inputs = [ "other-lib" ];
     modules = [ "virtio_scsi" ];
@@ -302,15 +355,18 @@ let
   eth0Flags =
     hasInfix "network-addresses-eth0.stopIfChanged = false;" netText
     && hasInfix "network-addresses-eth0.restartIfChanged = false;" netText;
-  sshdFlags =
-    hasInfix "systemd.services.sshd.stopIfChanged = false;" netText
-    && hasInfix "systemd.services.sshd.restartIfChanged = false;" netText;
+  sshdStopIfChangedFalse = hasInfix "systemd.services.sshd.stopIfChanged = false;" netText;
+  sshdRestartIfChangedFalse = hasInfix "systemd.services.sshd.restartIfChanged = false;" netText;
+  sshdRestartIfChangedTrue = hasInfix "systemd.services.sshd.restartIfChanged = true;" netText;
   eth0Gate = hasInfix "config.networking.interfaces ? eth0" netText;
 
   # Mail-host activation defines eth0 outside this public file. This
   # check does not read that file and does not record an address.
   # Deploy 4 stopped network-addresses-eth0.service, so the interface
   # was present. The module applies the flags only in that case.
+  # sshd stopIfChanged false keeps SSH up. sshd restartIfChanged true
+  # restarts the unit so a new login works. Modeling both flags from
+  # one inverted boolean treated restart true as a stop.
   realStopUnits = [
     {
       name = "network-addresses-eth0.service";
@@ -324,23 +380,34 @@ let
       name = "sshd.service";
       removed = false;
       changed = true;
-      stopIfChanged = !sshdFlags;
-      restartIfChanged = !sshdFlags;
+      stopIfChanged = !sshdStopIfChangedFalse;
+      restartIfChanged = !sshdRestartIfChangedFalse;
       stopOnRemoval = true;
     }
   ];
 
   realStopList = stopNames realStopUnits;
+  realRestartList = restartNames realStopUnits;
 
   realStopStatus =
     if !eth0Gate then
       throw "networking.nix does not gate network-addresses-eth0 on the eth0 interface"
-    else if eth0Flags && sshdFlags then
+    else if !eth0Flags then
+      throw ("real activation would stop " + builtins.concatStringsSep ", " realStopList)
+    else if sshdRestartIfChangedFalse then
+      throw "modules/networking.nix must not set systemd.services.sshd.restartIfChanged = false;"
+    else if !sshdRestartIfChangedTrue then
+      throw "modules/networking.nix must set systemd.services.sshd.restartIfChanged = true;"
+    else if !sshdStopIfChangedFalse then
+      throw "modules/networking.nix must set systemd.services.sshd.stopIfChanged = false;"
+    else if realStopList != [ ] then
+      throw ("real activation would stop " + builtins.concatStringsSep ", " realStopList)
+    else if !(builtins.elem "sshd.service" realRestartList) then
+      throw "real activation would not restart sshd.service across a unit change"
+    else
       mustPass "real-activation-stop" (checkActivationStopList {
         stopList = realStopList;
-      })
-    else
-      throw ("real activation would stop " + builtins.concatStringsSep ", " realStopList);
+      });
 
   # storePaths entries are submodules ({ source, enable, ... }), not bare
   # strings. Coercing the set throws. virtio-scsi is the hyphen spelling
@@ -436,7 +503,7 @@ let
           t = trimLeft line;
         in
         t != "" && !(startsWith "#" t) && !(startsWith "set " t) && !(startsWith "[" t)
-      ) justLines;
+      ) lines;
       pipelineBlob = builtins.concatStringsSep "\n" allCommands;
       hasPipeline =
         hasInfix "ssh" pipelineBlob
@@ -787,7 +854,12 @@ let
         (mustThrow "bad-activation-stop" (checkActivationStopList badStop))
         (mustThrow "bad-activation-stop-sshd" (checkActivationStopList badStopSshd))
         (mustPass "good-activation-stop" (checkActivationStopList goodStop))
+        (mustThrow "bad-sshd-skip-restart" (checkSshdRestartOnChange badSshdSkipRestart))
+        (mustPass "good-sshd-restart" (checkSshdRestartOnChange goodSshdRestart))
         realStopStatus
+        (mustPass "real-sshd-restart" (checkSshdRestartOnChange {
+          units = realStopUnits;
+        }))
         (mustThrow "bad-initrd-libkmod" (checkInitrd badInitrd))
         (mustThrow "bad-initrd-virtio" (checkInitrd badInitrdVirtio))
         (mustPass "good-initrd" (checkInitrd goodInitrd))
@@ -813,7 +885,9 @@ in
     checkDeployProgram
     checkDeployClientFeatures
     checkActivationStopList
+    checkSshdRestartOnChange
     checkInitrd
+    realStopStatus
     ;
 
   # Bad initrd fixture. Evaluating this attr throws.

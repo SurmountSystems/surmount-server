@@ -71,14 +71,17 @@ let
   horizon = builtins.readFile ../nix/deploy-dry-run-horizon.nix;
   flake = builtins.readFile ../flake.nix;
   app = builtins.readFile ../nix/deploy-app.nix;
+  preflight = builtins.readFile ../nix/deploy-preflight.sh;
   pipeline = recipeBody just "_deploy-pipeline extra_deploy_flag *args:";
   pipelineCmd = commandLinesOf pipeline;
+  horizonCmd = commandLinesOf horizon;
   deployRecipe = recipeBody just "deploy *args:";
   dryRecipe = recipeBody just "deploy-dry-run *args:";
   vendorStore = "/mnt/hdd/projects/server/vendor/nix-store";
   sshNgSignStore = "ssh-ng://root@surmount-1?remote-store=" + vendorStore;
   builderKey = "surmount-builder-1:2wSqYlhUy5k5Sd7qixG6sHxkOt6CU3IIL8Ty3ZKC01I=";
-  deployInput = "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717";
+  stagedJust = "path:\${horizon_stage}#packages.\${nix_system}.deploy-rs";
+  stagedHorizon = "path:''\${horizon_stage}#packages.''\${nix_system}.deploy-rs";
   activatable = "deploy.nodes.mail-vps.profiles.system.path";
   hostLocalSrc = ".local/share/surmount/host-local";
   hostLocalDst = "/root/surmount-server/host-local";
@@ -87,6 +90,7 @@ let
   iRehearse = indexOf "deploy-copy-rehearsal" pipelineCmd;
   iSign = indexOf "store sign" pipelineCmd;
   iDaemon = indexOf "--to daemon" pipelineCmd;
+  iPreflight = indexOf "deploy-preflight.sh" pipelineCmd;
   iRemote = indexOf "--remote-build" pipelineCmd;
 
   need =
@@ -122,12 +126,15 @@ let
     ++ need pipelineCmd ''"$builder_key_file"'' "shared pipeline step 3 must sign with the resolved builder_key_file"
     ++ forbid pipelineCmd ''--key-file "$SURMOUNT_BUILDER_SECRET_KEY_FILE"'' "shared pipeline must not read the signing key path straight from an exported env var"
     ++ need pipelineCmd "--to daemon" "shared pipeline step 4 must nix copy --to daemon"
+    ++ need pipelineCmd "deploy-preflight.sh" "shared pipeline must invoke deploy-preflight.sh after --to daemon"
+    ++ need pipelineCmd ''deploy-preflight.sh") }} "$activatable"'' "shared pipeline must pass the activatable path as argv1 to deploy-preflight.sh"
     ++ need pipelineCmd "extra-trusted-public-keys" "shared pipeline step 4 must gate extra-trusted-public-keys"
     ++ need pipelineCmd "trusted-public-keys" "shared pipeline step 4 must read live nix config show trusted-public-keys"
     ++ need pipelineCmd builderKey "shared pipeline step 4 must use the surmount-builder-1 public key"
     ++ need pipelineCmd "--skip-checks" "shared pipeline step 4 must pass --skip-checks"
     ++ need pipelineCmd "--remote-build" "shared pipeline step 4 must pass --remote-build"
-    ++ need pipelineCmd deployInput "shared pipeline step 4 must realize deploy-rs from the pinned flake input"
+    ++ need pipelineCmd stagedJust "shared pipeline must realize deploy-rs from path:\${horizon_stage}#packages.\${nix_system}.deploy-rs"
+    ++ forbid pipelineCmd "github:serokell/deploy-rs/34e1c589" "shared pipeline must not realize github:serokell/deploy-rs"
     ++ need pipelineCmd "--builders ''" "shared pipeline step 4 must realize deploy-rs with --builders ''"
     ++ need pipelineCmd "evaluated" "shared pipeline must assert evaluated profile path equals activatable"
     ++ need pipelineCmd "--dry-activate" "shared pipeline must map dry-run onto deploy-rs --dry-activate"
@@ -150,16 +157,18 @@ let
         && iRehearse != null
         && iSign != null
         && iDaemon != null
+        && iPreflight != null
         && iRemote != null
         && iBuild < iRehearse
         && iRehearse < iSign
         && iSign < iDaemon
-        && iDaemon < iRemote
+        && iDaemon < iPreflight
+        && iPreflight < iRemote
       then
         [ ]
       else
         [
-          "just deploy 4-step order must be vendor-store build, rehearsal, ssh-ng store sign, --to daemon, then --remote-build"
+          "just deploy 4-step order must be vendor-store build, rehearsal, ssh-ng store sign, --to daemon, deploy-preflight.sh, then --remote-build"
         ]
     );
 
@@ -216,11 +225,14 @@ let
     ++ forbid horizon ''--key-file "$SURMOUNT_BUILDER_SECRET_KEY_FILE"'' "horizon helper must not read the signing key path straight from an exported env var"
     ++ need horizon sshNgSignStore "horizon helper step 3 must sign via ssh-ng remote-store"
     ++ need horizon "--to daemon" "horizon helper step 4 must nix copy --to daemon"
+    ++ need horizon "deploy-preflight.sh" "horizon helper must invoke deploy-preflight.sh after --to daemon"
+    ++ need horizon ''./nix/deploy-preflight.sh "$activatable"'' "horizon helper must pass the activatable path as argv1 to deploy-preflight.sh"
     ++ need horizon "extra-trusted-public-keys" "horizon helper must gate extra-trusted-public-keys"
     ++ need horizon builderKey "horizon helper must use the surmount-builder-1 public key"
     ++ need horizon "--skip-checks" "horizon helper must pass --skip-checks"
     ++ need horizon "--remote-build" "horizon helper must pass --remote-build"
-    ++ need horizon deployInput "horizon helper must realize deploy-rs from the pinned flake input"
+    ++ need horizon stagedHorizon "horizon helper must realize deploy-rs from path:''\${horizon_stage}#packages.''\${nix_system}.deploy-rs"
+    ++ forbid horizonCmd "github:serokell/deploy-rs/34e1c589" "horizon helper must not realize github:serokell/deploy-rs"
     ++ need horizon "--builders ''" "horizon helper must realize deploy-rs with --builders ''"
     ++ need horizon "evaluated" "horizon helper must assert evaluated profile path equals activatable"
     ++ need horizon "--dry-activate" "horizon helper must map dry-run onto --dry-activate"
@@ -268,7 +280,15 @@ let
         [ "leftover vendor deploy-rs-switch wrap must keep --checksigs" ]
     );
 
-  problems = pipelineProblems ++ recipeProblems ++ horizonProblems ++ flakeProblems;
+  preflightProblems =
+    need preflight "would restart" "deploy-preflight.sh must parse would restart"
+    ++ need preflight "would NOT restart" "deploy-preflight.sh must parse would NOT restart"
+    ++ need preflight "would NOT stop" "deploy-preflight.sh must skip would NOT stop instead of failing on it"
+    ++ need preflight "sshd.service" "deploy-preflight.sh must gate SSH-class path-diff on sshd.service"
+    ++ forbid (commandLinesOf preflight) "--no-check-sigs" "deploy-preflight.sh must not pass --no-check-sigs"
+    ++ forbid preflight "/home/hunter" "deploy-preflight.sh must not hardcode /home/hunter";
+
+  problems = pipelineProblems ++ recipeProblems ++ horizonProblems ++ flakeProblems ++ preflightProblems;
 in
 {
   ok =

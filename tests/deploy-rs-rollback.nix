@@ -246,6 +246,31 @@ let
       "just deploy must not call grok-scratch or script/vendor-deploy.sh"
     else if builtins.pathExists ../script/vendor-deploy.sh then
       "naive script/vendor-deploy.sh must not be the product helper"
+    else if !(builtins.pathExists ../nix/patches/deploy-rs-reactivate-fallback.patch) then
+      "missing nix/patches/deploy-rs-reactivate-fallback.patch"
+    else if
+      let
+        patchText = builtins.readFile ../nix/patches/deploy-rs-reactivate-fallback.patch;
+      in
+      !hasInfix "switch-to-configuration" patchText
+      || !hasInfix "deploy-rs-activate" patchText
+    then
+      "patch must run deploy-rs-activate if present, else switch-to-configuration"
+    else if !hasInfix "deploy-rs-reactivate-fallback.patch" flakeText then
+      "flake.nix must apply nix/patches/deploy-rs-reactivate-fallback.patch"
+    else if !hasInfix "deployRs = patched.packages" flakeText then
+      "mail-vm-test must pass deployRs = patched.packages.\${system}.deploy-rs"
+    else if !hasInfix "deploy-rs = patched.packages" flakeText then
+      "packages must export patched.packages.\${system}.deploy-rs as deploy-rs"
+    else if !hasInfix "deploy-rs = patched;" flakeText then
+      "deploy-node must receive the patched deploy-rs attr"
+    else if hasInfix ''print-out-paths "github:serokell/deploy-rs/'' (commandLinesOf horizonText) then
+      "horizon CLI must not realize github:serokell/deploy-rs; use the staged path flake"
+    else if
+      !hasInfix "print-out-paths" (commandLinesOf horizonText)
+      || !hasInfix "#packages.''" (commandLinesOf horizonText)
+    then
+      "horizon CLI must realize patched deploy-rs from path:\${horizon_stage}#packages."
     else
       null;
 

@@ -5,11 +5,12 @@
 # run of this app. Dry-run last flag is --dry-run, mapped to
 # --dry-activate. Do not weaken substituter trust. IdentityFile is
 # SURMOUNT_SSH_KEY or HOME/.ssh/id_ed25519. Never a path flake of the
-# vendor checkout. Step 4 realizes deploy-rs with --builders '' from
+# vendor checkout. Step 4 realizes patched deploy-rs with --builders ''
+# from the staged path flake after horizon_stage exists, not
 # github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717
-# and runs that binary on horizon. Do not copy it onto surmount-1 via
-# ssh://. Leftover vendor tool is nix run .#deploy-rs-switch. just
-# deploy must not call it.
+# and not bare .#packages.x86_64-linux.deploy-rs. Runs that binary on
+# horizon. Do not copy it onto surmount-1 via ssh://. Leftover vendor
+# tool is nix run .#deploy-rs-switch. just deploy must not call it.
 {
   pkgs,
   vendorDryRun ? true,
@@ -80,13 +81,13 @@ let
       require_idle
       nix --extra-experimental-features 'nix-command flakes' store sign -r --key-file "$builder_key_file" --store 'ssh-ng://root@surmount-1?remote-store=/mnt/hdd/projects/server/vendor/nix-store' "$activatable"
       rbash "set -euo pipefail; export PATH=/run/current-system/sw/bin:\$PATH; trusted=\$(nix config show trusted-public-keys); extra=(); if ! printf '%s' \"\$trusted\" | grep -F -q \"''${builder_key}\"; then extra=(--option extra-trusted-public-keys \"''${builder_key}\"); fi; nix --extra-experimental-features 'nix-command flakes' copy --from /mnt/hdd/projects/server/vendor/nix-store --to daemon \"\''${extra[@]}\" $activatable"
+      ./nix/deploy-preflight.sh "$activatable"
       case "$(uname -m)" in
         x86_64) nix_system=x86_64-linux ;;
         aarch64) nix_system=aarch64-linux ;;
         *) echo "deploy: unsupported uname -m" >&2; exit 1 ;;
       esac
       empty_builders=""
-      deploy_bin=$(nix build --builders "$empty_builders" --no-link --print-out-paths "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages.''${nix_system}.deploy-rs")
       evaluated=$(rbash "export PATH=/run/current-system/sw/bin:\$PATH; nix --extra-experimental-features 'nix-command flakes' eval --raw path:/root/surmount-path-flake#deploy.nodes.mail-vps.profiles.system.path")
       if [ "$evaluated" != "$activatable" ]; then
         echo "deploy: evaluated profile path does not equal activatable" >&2
@@ -106,6 +107,7 @@ let
       trap 'rm -rf "$horizon_src" "$horizon_stage"' EXIT
       git -C "$repo_dir" archive --format=tar "$vendor_rev" | tar -x -C "$horizon_src"
       bash "$horizon_src/nix/deploy-rs-stage-path-flake.sh" "$horizon_src" "$horizon_stage" "$host_local_src" "$horizon_src/nix/path-flake-rsync-excludes.txt"
+      deploy_bin=$(nix build --builders "$empty_builders" --no-link --print-out-paths "path:''${horizon_stage}#packages.''${nix_system}.deploy-rs")
       horizon_evaluated=$(nix --extra-experimental-features 'nix-command flakes' eval --builders "$empty_builders" --raw "path:''${horizon_stage}#deploy.nodes.mail-vps.profiles.system.path")
       if [ "$horizon_evaluated" != "$activatable" ]; then
         echo "deploy: horizon-staged evaluated profile path does not equal activatable" >&2

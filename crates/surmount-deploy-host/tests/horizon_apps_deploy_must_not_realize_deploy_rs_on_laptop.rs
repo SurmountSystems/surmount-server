@@ -177,10 +177,12 @@ fn horizon_apps_deploy_must_not_realize_deploy_rs_on_laptop() {
     assert!(
         driver.contains("\"$deploy_bin/bin/deploy\"")
             && driver.contains("--skip-checks --remote-build")
-            && driver.contains(
-                "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages."
-            ),
-        "horizon driver must run deploy-rs realized at runtime from the pinned flake input with --skip-checks --remote-build; unique remaining {UNIQUE_REMAINING}"
+            && driver.contains("path:''${horizon_stage}#packages.''${nix_system}.deploy-rs"),
+        "horizon driver must run deploy-rs realized at runtime from path:''${{horizon_stage}}#packages.''${{nix_system}}.deploy-rs with --skip-checks --remote-build; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        just_text().contains("path:${horizon_stage}#packages.${nix_system}.deploy-rs"),
+        "justfile must realize deploy-rs from path:${{horizon_stage}}#packages.${{nix_system}}.deploy-rs; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         driver.contains("nix build --builders \"$empty_builders\"")

@@ -168,6 +168,43 @@
           inherit system;
         };
 
+      # Patched deploy-rs: reactivate last generation runs deploy-rs-activate
+      # if present, else $PROFILE/bin/switch-to-configuration switch. Overlay
+      # plus overrideAttrs so packages.deploy-rs and lib.activate.nixos share
+      # that activate binary.
+      mkPatchedDeployRs =
+        system:
+        let
+          pkgs = import nixpkgs {
+            inherit system;
+            overlays = [
+              deploy-rs.overlays.default
+              (final: prev: {
+                deploy-rs = prev.deploy-rs // {
+                  deploy-rs = prev.deploy-rs.deploy-rs.overrideAttrs (old: {
+                    patches = (old.patches or [ ]) ++ [
+                      ./nix/patches/deploy-rs-reactivate-fallback.patch
+                    ];
+                  });
+                };
+              })
+            ];
+          };
+        in
+        {
+          inherit (pkgs.deploy-rs) lib;
+          packages = {
+            inherit (pkgs.deploy-rs) deploy-rs;
+            default = pkgs.deploy-rs.deploy-rs;
+          };
+        };
+
+      patchedBySystem = forAllSystems mkPatchedDeployRs;
+      patched = {
+        lib = forAllSystems (system: patchedBySystem.${system}.lib);
+        packages = forAllSystems (system: patchedBySystem.${system}.packages);
+      };
+
       # nixpkgs-rust: rustc/cargo for Arti MSRV + matching arti for cargoDeps.
       mkPkgsRust =
         system:
@@ -429,7 +466,10 @@
       # Node schema for deploy-rs. Vendor-only apps.deploy-rs-switch is
       # nix/deploy-app.nix. Horizon apps.deploy and apps.deploy-dry-run are
       # vendor SSH drivers (nix/deploy-dry-run-horizon.nix).
-      deploy = import ./nix/deploy-node.nix { inherit self deploy-rs; };
+      deploy = import ./nix/deploy-node.nix {
+        inherit self;
+        deploy-rs = patched;
+      };
 
       packages = forAllSystems (
         system:
@@ -621,6 +661,8 @@
             pkgsOokla.callPackage ./nix/packages/speedtest.nix { };
           # tokei from the host nixpkgs channel. Replaces boyter/scc.
           tokei = pkgs.tokei;
+          # Same patched CLI as activate-rs inside the profile.
+          deploy-rs = patched.packages.${system}.deploy-rs;
           default = self.packages.${system}.management-ui;
         }
       );
@@ -1333,7 +1375,7 @@
               import ./tests/mail.nix {
                 inherit pkgs;
                 inherit (pkgs) lib;
-                nixosTest = pkgs.nixosTest or pkgs.testers.runNixOSTest;
+                nixosTest = pkgs.testers.nixosTest;
                 # runNixOSTest pins node.pkgs to this overlaid set and marks
                 # nixpkgs.overlays read-only. Do not assign that option here.
                 surmountModules = [
@@ -1341,6 +1383,7 @@
                   ./modules
                 ];
                 managementUi = self.packages.${system}.management-ui;
+                deployRs = patched.packages.${system}.deploy-rs;
               }
             else
               pkgs.runCommand "mail-vm-test-skip" { } ''

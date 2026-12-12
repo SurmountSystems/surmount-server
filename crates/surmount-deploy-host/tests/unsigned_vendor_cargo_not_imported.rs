@@ -81,10 +81,14 @@ fn laptop_deploy_dry_run_must_not_import_unsigned_vendor_cargo() {
         "driver must not call the retired vendor .#deploy-rs-switch activator and must not nest .#deploy-dry-run: {driver}"
     );
     assert!(
-        driver.contains(
-            "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages."
-        ) && driver.contains("--builders"),
-        "deploy-rs must come from the pinned flake input (cache.nixos.org, signed), never the crane farm or unsigned vendor cargo; unique remaining {UNIQUE_REMAINING}: {driver}"
+        justfile.contains("path:${horizon_stage}#packages.${nix_system}.deploy-rs")
+            && justfile.contains("--builders"),
+        "justfile must realize deploy-rs from path:${{horizon_stage}}#packages.${{nix_system}}.deploy-rs with --builders, never unsigned vendor cargo; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        driver.contains("path:''${horizon_stage}#packages.''${nix_system}.deploy-rs")
+            && driver.contains("--builders"),
+        "horizon driver must realize deploy-rs from path:''${{horizon_stage}}#packages.''${{nix_system}}.deploy-rs with --builders, never unsigned vendor cargo; unique remaining {UNIQUE_REMAINING}: {driver}"
     );
     assert!(
         driver.contains("max-jobs 32") && driver.contains("cores 32"),

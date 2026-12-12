@@ -15,8 +15,7 @@ name = "surmount_rekey"
 path = "src/lib.rs"
 
 [dependencies]
-anyhow.workspace = true
-# 0.12 is the same BIP-173 Bech32 used by age identity strings (AGE-SECRET-KEY-1
+# 0.12 is the same BIP-173 Bech32 used by age identity strings (AGE-SECRET-KEY-1)
 # / age1). nostr already locked 0.12.0. encode_lower, Bech32, Hrp, and
 # CheckedHrpstring stay the surface this crate calls.
 bech32 = "0.12"

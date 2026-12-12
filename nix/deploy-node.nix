@@ -20,6 +20,8 @@
       user = "root";
       autoRollback = true;
       magicRollback = true;
+      # Patched lib.activate.nixos: reactivate last generation runs
+      # deploy-rs-activate if present, else switch-to-configuration switch.
       path = deploy-rs.lib.x86_64-linux.activate.nixos self.nixosConfigurations.mail-vps;
     };
   };

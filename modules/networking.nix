@@ -59,10 +59,10 @@ in
       };
 
       # A switch must not stop sshd. Stopping sshd.service drops SSH.
-      # restartIfChanged false skips the unit. stopIfChanged false would
-      # restart it, and that restart is not this stop list.
+      # stopIfChanged false keeps the unit running across the switch.
+      # restartIfChanged true restarts sshd when the unit changes.
       systemd.services.sshd.stopIfChanged = false;
-      systemd.services.sshd.restartIfChanged = false;
+      systemd.services.sshd.restartIfChanged = true;
 
       # Host name stays in hosts/*/configuration.nix so NixOS VM tests
       # (nodes.<name>) can set their own without conflicts.

@@ -109,8 +109,9 @@ fn vendor_helper_realizes_deploy_rs_before_exec() {
 
     // just deploy and just deploy-dry-run are thin recipes over the one
     // shared `_deploy-pipeline`. The pipeline builds in the vendor store,
-    // then realizes deploy-rs on horizon from the pinned flake input
-    // before it execs `"$deploy_bin/bin/deploy"`.
+    // then realizes deploy-rs on horizon from
+    // path:${horizon_stage}#packages.${nix_system}.deploy-rs after
+    // horizon_stage exists, before it execs `"$deploy_bin/bin/deploy"`.
     let just_cmd = command_text(just);
     assert!(
         deploy_cmd.contains("_deploy-pipeline")
@@ -123,11 +124,16 @@ fn vendor_helper_realizes_deploy_rs_before_exec() {
         "pipeline must build in vendor `--store {VENDOR_STORE}` and must not call the retired `{RUN_SWITCH}` activator; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
-        just_cmd.contains(
-            "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages."
-        ) && just_cmd.contains("nix build --builders ''")
+        just_cmd.contains("path:${horizon_stage}#packages.${nix_system}.deploy-rs")
+            && just_cmd.contains("nix build --builders ''")
             && just_cmd.contains("\"$deploy_bin/bin/deploy\""),
-        "pipeline must realize deploy-rs from the pinned input with --builders '' before it execs the binary; unique remaining {UNIQUE_REMAINING}"
+        "pipeline must realize deploy-rs from path:${{horizon_stage}}#packages.${{nix_system}}.deploy-rs with --builders '' before it execs the binary; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        !just_cmd.contains(
+            "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717#packages."
+        ),
+        "pipeline must not realize github:serokell/deploy-rs; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(
         just_cmd.contains("max-jobs 32")
