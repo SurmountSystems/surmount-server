@@ -201,7 +201,7 @@ fn tab_is_rejected_and_earlier_rows_stay() {
     let dir = scratch();
     let good = write_file(&dir, "good.service", b"Ok\n");
     let bad = write_file(&dir, "bad.service", b"A\tB\n");
-    assert_case(&[bad.clone()], 1, "");
+    assert_case(std::slice::from_ref(&bad), 1, "");
     assert_case(&[good, bad], 1, &row("good.service", "Ok\\n"));
 }
 
@@ -221,6 +221,6 @@ fn missing_file_is_rejected_after_earlier_rows() {
     let dir = scratch();
     let good = write_file(&dir, "good.service", b"Ok\n");
     let missing = dir.join("missing.service");
-    assert_case(&[missing.clone()], 1, "");
+    assert_case(std::slice::from_ref(&missing), 1, "");
     assert_case(&[good, missing], 1, &row("good.service", "Ok\\n"));
 }
