@@ -25,6 +25,13 @@ members = [
   "crates/surmount-shc",
   "crates/surmount-stalwart-ops",
   "crates/surmount-static-sites",
+]
+# lib.cleanSource crates: not workspace members. exclude so isolated
+# cargo --manifest-path does not walk up to this root (glibc-gen-as-const
+# is the same class). Do not put [lints] workspace = true in those
+# crate manifests.
+exclude = [
+  "crates/surmount-glibc-gen-as-const",
   "crates/surmount-systemd-builtin-units",
 ]
 
