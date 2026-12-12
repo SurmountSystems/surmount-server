@@ -12,20 +12,28 @@
 #   config.json (see modules/stalwart-service.nix).
 #
 # Packaging mode: pinned upstream *release binary* FODs (default).
-#   Cargo source builds (rustPlatform) are preferred when cargo vendor works,
-#   but the live store at /var/lib/stalwart-mail was created before 1.0.
-#   Stalwart 1.x refuses that store. This pin stays the newest 0.16.x
-#   release binary (0.16.27) until the operator accepts a store
-#   migration. Do not bump to 1.x and do not rewrite the store.
+#   Cargo source builds (rustPlatform) are preferred when cargo vendor works.
+#
+# Two pins live in this file, chosen by the version argument:
+#   0.16.27 (default)  the live engine. The store under /var/lib/stalwart-mail
+#                      was created before 1.0 and Stalwart 1.x refuses it.
+#                      This is what pkgs.stalwart-mail resolves to.
+#   1.2.4              the migration target (flake package stalwart-mail-v1,
+#                      pkgs.stalwart-mail-v1). Nothing runs it until
+#                      surmount.stalwartStoreMigrate.cutover is true (see
+#                      modules/stalwart-store-migrate.nix). It opens only a v1
+#                      store written by stalwart-migrate, never the old store.
 #
 # Bump procedure:
-#   1. Set version = "X.Y.Z" to match GitHub tag vX.Y.Z on stalwartlabs/stalwart.
+#   1. Add a pins entry "X.Y.Z" matching GitHub tag vX.Y.Z on
+#      stalwartlabs/stalwart. Change the default version only for the engine
+#      that must run live.
 #   2. Prefetch each arch:
 #        nix store prefetch-file \
 #          https://github.com/stalwartlabs/stalwart/releases/download/vX.Y.Z/stalwart-x86_64-unknown-linux-gnu.tar.gz
 #        nix store prefetch-file \
 #          https://github.com/stalwartlabs/stalwart/releases/download/vX.Y.Z/stalwart-aarch64-unknown-linux-gnu.tar.gz
-#   3. Paste hashes into sources below.
+#   3. Paste the hashes into that pins entry.
 #   4. Bump webui / spam-filter FODs if upstream release notes require it.
 #   5. Re-read UPGRADING notes in the tag for config surface changes.
 
@@ -38,29 +46,46 @@
   openssl,
   zlib,
   callPackage,
+  # Which pin to build. See pins below.
+  version ? "0.16.27",
 }:
 
 let
-  # Checked 2026-11-30: GitHub tag v0.16.27 (released 2026-10-18).
-  # Newest 0.16.x; no v0.16.28 tag. Latest 1.x is v1.2.2.
-  # v1.0.0 notes: existing v0.16.x deployments cannot be upgraded in place.
-  # v0.16.27 says an upgrade from 0.16.x replaces the binary. Added and
-  # Changed are empty, so the settings schema does not change.
-  # UPGRADING/v0_16.md is the 0.15-and-below migration, which this pin
-  # already passed. Do not bump to 1.x.
-  version = "0.16.27";
-
   # Release asset hashes (gnu libc). musl variants exist upstream if needed.
-  sources = {
-    x86_64-linux = fetchurl {
-      url = "https://github.com/stalwartlabs/stalwart/releases/download/v${version}/stalwart-x86_64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-PUVIBT5xMM3GKIE04orsxQBPIlScxSodvaDKSP8LMBo=";
+  # Checked 2026-12-12 against GitHub releases (asset digests match the
+  # tarballs fetched on surmount-1 for the rehearsal):
+  #   v0.16.27 (published 2026-10-18) is the newest 0.16.x. Added and Changed
+  #     are empty, so the settings schema did not change from 0.16.26.
+  #   v1.2.4 (published 2026-12-07T15:15:36Z) is the newest 1.x. Its upgrade
+  #     notes ask for the WebUI 2.2.0 pin (nix/packages/stalwart-webui.nix) and
+  #     for the new Administrator role permissions, which a first start with
+  #     STALWART_UPDATE_ROLE_PERMISSIONS=true adds (see
+  #     surmount.stalwartStoreMigrate.updateRolePermissions).
+  # v1.0.0 notes: an existing v0.16.x deployment cannot be upgraded in place;
+  # stalwart-migrate (nix/packages/stalwart-migrate.nix) copies the store.
+  pins = {
+    "0.16.27" = {
+      x86_64-linux = "sha256-PUVIBT5xMM3GKIE04orsxQBPIlScxSodvaDKSP8LMBo=";
+      aarch64-linux = "sha256-IVMByESeO/jv1MOc1VfcZdw37Fvtq0fxXCLvJGMRANc=";
     };
-    aarch64-linux = fetchurl {
-      url = "https://github.com/stalwartlabs/stalwart/releases/download/v${version}/stalwart-aarch64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-IVMByESeO/jv1MOc1VfcZdw37Fvtq0fxXCLvJGMRANc=";
+    "1.2.4" = {
+      x86_64-linux = "sha256-ToG2Zr5X6ZlFsVHejfymnEkeD+umS4r5hIWlIKzF3H0=";
+      aarch64-linux = "sha256-uxhXmb0H2MC19wuVBYcvGRa44QuAWnlHM+Ep6c+bjtQ=";
     };
   };
+
+  hashes = pins.${version} or (throw "stalwart-mail: no pin for version ${version}");
+
+  sources = lib.mapAttrs (
+    system: hash:
+    let
+      arch = lib.head (lib.splitString "-" system);
+    in
+    fetchurl {
+      url = "https://github.com/stalwartlabs/stalwart/releases/download/v${version}/stalwart-${arch}-unknown-linux-gnu.tar.gz";
+      inherit hash;
+    }
+  ) hashes;
 
   src =
     sources.${stdenv.hostPlatform.system}

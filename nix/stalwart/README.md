@@ -25,6 +25,7 @@ When `surmount.enable` is true, `modules/mail.nix` installs under
 | Path | Role |
 |------|------|
 | `free-public-443-for-axum-edge.ndjson` | Operator `stalwart-cli apply` template to drop Stalwart public HTTPS |
+| `report-delivery-schedule.ndjson` | Idempotent `stalwart-cli apply` plan that adds the `report` virtual queue and delivery schedule (30 min, 1 h, 2 h retries, 8 attempts) that outbound DMARC and TLS reports need. Run after the 1.x cutover; proven on a copy of the migrated store |
 | `README-free-public-443.txt` | Short host-local runbook (query, dry-run, apply) |
 | `dkim-signature-ed25519-stalwart.example.ndjson` | Example `DkimSignature` create (Ed25519; selector `stalwart`; edit `DOMAIN_ID_PLACEHOLDER`) |
 | `dkim-signature-rsa-stalwart.example.ndjson` | Example `DkimSignature` create (RSA-4096; selector `stalwart-rsa`; edit `DOMAIN_ID_PLACEHOLDER`) |

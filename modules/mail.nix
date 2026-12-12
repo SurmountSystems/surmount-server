@@ -134,7 +134,9 @@ in
         openFirewall = lib.mkDefault false;
         dataDir = cfg.mailDataDir;
         storeType = "RocksDb";
-        storePath = "${cfg.mailDataDir}/db";
+        # mkDefault: surmount.stalwartStoreMigrate.cutover retargets this to the
+        # migrated v1 store (modules/stalwart-store-migrate.nix).
+        storePath = lib.mkDefault "${cfg.mailDataDir}/db";
 
         # Hostname for logs / defaults. Public URL can be set later.
         extraEnvironment = {
@@ -191,6 +193,11 @@ in
           "surmount/mail-domains.txt".text = concatMapStringsSep "\n" (d: d) allDomains + "\n";
           "surmount/stalwart/free-public-443-for-axum-edge.ndjson".source =
             ../nix/stalwart/free-public-443-for-axum-edge.ndjson;
+          # 1.x store after stalwart-migrate has no 'report' delivery schedule
+          # (the 0.16 MtaDeliverySchedule singleton was unreadable). Without it
+          # every DMARC/TLS report logs "Strategy not found" and is never sent.
+          "surmount/stalwart/report-delivery-schedule.ndjson".source =
+            ../nix/stalwart/report-delivery-schedule.ndjson;
           "surmount/stalwart/README-free-public-443.txt".source = ../nix/stalwart/README-free-public-443.txt;
           # DKIM Day-1: Ed25519 example apply plan + host runbook (operator
           # applies after valid stalwart-token). Private key is Domain B path,

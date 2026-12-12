@@ -202,9 +202,12 @@ let
 
     # stdout -> journald via the unit. Never log HS keys.
     [logging]
-    # debug records circuits and publish failures. Sensitive material
-    # (including hidden-service keys) stays off. Do not set trace.
-    console = "debug"
+    # info is Arti's own default and keeps bootstrap, onion-service status
+    # and descriptor re-upload lines. debug also logged every circuit build
+    # and every retried descriptor upload (about 1,500 lines in the first 8
+    # minutes after a deploy, 2026-12-12). Sensitive material (including
+    # hidden-service keys) stays off. Do not set trace.
+    console = "info"
     log_sensitive_information = false
 
     # Per-site v3 onions reverse-proxying to management UI cleartext.
@@ -423,7 +426,7 @@ in
         RestartSec = "10s";
         # Ordinary CFS. Not fifo, not rr, not idle I/O, not realtime I/O.
         Nice = -18;
-        # stdout is the Arti console (debug, sensitive off). Burst so a
+        # stdout is the Arti console (info, sensitive off). Burst so a
         # circuit storm does not drop the first publish failure.
         SyslogIdentifier = "surmount-arti-hidden-service";
         StandardOutput = "journal";

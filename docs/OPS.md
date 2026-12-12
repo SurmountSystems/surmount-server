@@ -1815,7 +1815,7 @@ priority (-20), not `Nice` unset. No public log dump on the apex site.
 | sshd | journald | `LogLevel VERBOSE` (auth fail / disconnect; no passwords) |
 | fail2ban | journald | Transitional sshd jail; `backend = systemd` |
 | nft `surmount_guard` | kernel -> journald | `log prefix "surmount-nft-ban-drop: "` when logging on |
-| Arti | journald via stdout | `console = debug`; `log_sensitive_information = false` (no HS keys) |
+| Arti | journald via stdout | `console = info`; `log_sensitive_information = false` (no HS keys) |
 | nix-daemon | journald | Remote builder path; niced + MemoryMax; per-unit log burst kept high so OOM start is visible; not mail |
 | surmount-lake (if enabled) | journald | Default-off; niced + MemoryMax on the lake unit; SyslogIdentifier `surmount-lake` |
 | Vaultwarden (if enabled) | journald via stdout | `LOG_LEVEL=info`; never `LOG_FILE`; never ADMIN_TOKEN |

@@ -1,0 +1,2 @@
+{"@type":"upsert","object":"MtaVirtualQueue","matchOn":["name"],"value":{"queue-report":{"name":"report","description":"DMARC and TLS report delivery queue","threadsPerNode":5}}}
+{"@type":"upsert","object":"MtaDeliverySchedule","matchOn":["name"],"value":{"schedule-report":{"name":"report","description":"DMARC and TLS report delivery schedule","queueId":"#queue-report","retry":{"@type":"Custom","intervals":{"0":{"duration":1800000},"1":{"duration":3600000},"2":{"duration":7200000}}},"expiry":{"@type":"Attempts","maxAttempts":8}}}}

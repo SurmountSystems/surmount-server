@@ -162,7 +162,7 @@ not grow that set.
   **operator direction YYYY-MM-DD** labels.
 - **No ADR jargon.** Plain English open choices only:
   [open-choices.md](open-choices.md).
-- Evidence for Stalwart stores (the 0.16.15 research note; living pin is 1.0.2 in `nix/packages/stalwart-mail.nix`):
+- Evidence for Stalwart stores (the 0.16.15 research note; live pin is 0.16.27 and the 1.x target is 1.2.4, both in `nix/packages/stalwart-mail.nix`):
   `docs/research/stalwart-0.16.15-stores-evidence.md`.
   Historical 0.11.8 only:
   `docs/research/stalwart-stores-evidence-2026-07-30.md`.

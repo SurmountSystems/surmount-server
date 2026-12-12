@@ -256,6 +256,8 @@
       surmountOverlay = system: final: prev: {
         surmount-management-ui = self.packages.${system}.management-ui;
         stalwart-mail = self.packages.${system}.stalwart-mail;
+        stalwart-mail-v1 = self.packages.${system}.stalwart-mail-v1;
+        stalwart-migrate = self.packages.${system}.stalwart-migrate;
         stalwart = self.packages.${system}.stalwart-mail;
         stalwart-cli = self.packages.${system}.stalwart-cli;
         vandelay = self.packages.${system}.vandelay;
@@ -503,10 +505,15 @@
           management-ui = pkgs.callPackage ./nix/packages/management-ui.nix {
             inherit craneLib pkgsRust;
           };
-          # Release binary 0.16.26. Not a cargo source build. The live
-          # store under /var/lib/stalwart-mail is pre-1.0. Stalwart 1.x
-          # refuses that store. Do not pass rustPlatform here.
+          # Release binaries, not cargo source builds. Do not pass
+          # rustPlatform here. stalwart-mail is the live 0.16.27 engine: the
+          # store under /var/lib/stalwart-mail is pre-1.0 and Stalwart 1.x
+          # refuses it. stalwart-mail-v1 is the 1.2.4 migration target. It runs
+          # only after surmount.stalwartStoreMigrate.cutover (modules/
+          # stalwart-store-migrate.nix). stalwart-migrate copies the store.
           stalwart-mail = pkgs.callPackage ./nix/packages/stalwart-mail.nix { };
+          stalwart-mail-v1 = pkgs.callPackage ./nix/packages/stalwart-mail.nix { version = "1.2.4"; };
+          stalwart-migrate = pkgs.callPackage ./nix/packages/stalwart-migrate.nix { };
           stalwart = self.packages.${system}.stalwart-mail;
           stalwart-cli = pkgs.callPackage ./nix/packages/stalwart-cli.nix { };
           vandelay = pkgs.callPackage ./nix/packages/vandelay.nix { };
@@ -1342,6 +1349,8 @@
           management-ui = self.packages.${system}.management-ui;
 
           # Optional / heavy (not in ci aggregate).
+          stalwart-mail-v1 = self.packages.${system}.stalwart-mail-v1;
+          stalwart-migrate = self.packages.${system}.stalwart-migrate;
           stalwart-webui = self.packages.${system}.stalwart-webui;
           stalwart-spam-filter = self.packages.${system}.stalwart-spam-filter;
 
@@ -1417,7 +1426,8 @@
               echo "  nix run .#surmount-inxi-host -- --help"
               echo "  nix run .#surmount-leftover-homes -- --tree"
               echo "  nix build .#management-ui"
-              echo "  nix build .#stalwart-mail   # release binary 0.16.26"
+              echo "  nix build .#stalwart-mail   # release binary 0.16.27 (live)"
+              echo "  nix build .#stalwart-mail-v1   # release binary 1.2.4 (cutover target)"
             '';
           };
         }

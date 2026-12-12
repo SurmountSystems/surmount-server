@@ -358,7 +358,7 @@ Axum. `POST /api/v1/accounts/password` sends the plaintext secret only over
 the already-authenticated operator session to loopback Stalwart
 (`x:Account/set` `credentials.0` `@type Password`). The engine hashes.
 
-Stalwart tag v0.16.24 (source re-checked 2026-10-03; the living pin in `nix/packages/stalwart-mail.nix` is **1.0.2** as of 2026-11-03) uses
+Stalwart tag v0.16.24 (source re-checked 2026-10-03; the live pin in `nix/packages/stalwart-mail.nix` is **0.16.27** and the 1.x cutover target is **1.2.4** as of 2026-12-12; the Argon2id default was not re-read on the 1.2.4 tag) uses
 `Authentication.passwordHashAlgorithm`. The enum default is **Argon2id**.
 Source (tag `v0.16.24`, re-checked 2026-10-03):
 

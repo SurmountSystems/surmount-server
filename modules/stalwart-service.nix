@@ -234,6 +234,20 @@ in
 
     # Kept so older mail.nix references to settings do not explode during
     # migration. 0.16 ignores TOML; settings are not written to disk here.
+    logRetention = lib.mkOption {
+      type = lib.types.str;
+      default = "30d";
+      example = "14d";
+      description = ''
+        How long files under /var/log/stalwart are kept. Stalwart's Log
+        tracer (the default tracer of the 0.16 and 1.x registry) starts a new
+        file every day and never deletes old ones, and the unit only writes
+        the directory systemd creates for it (LogsDirectory). A systemd-tmpfiles
+        age rule removes older files and nothing else. Use a systemd time span
+        such as 30d.
+      '';
+    };
+
     settings = lib.mkOption {
       type = lib.types.attrs;
       default = { };
@@ -290,6 +304,9 @@ in
     systemd.tmpfiles.rules = [
       "d '${cfg.dataDir}' 0750 ${cfg.user} ${cfg.group} - -"
       "d '${cfg.storePath}' 0750 ${cfg.user} ${cfg.group} - -"
+      # Age-based cleanup only (type e: adjust an existing directory, never
+      # create it). LogsDirectory below creates it and owns its mode.
+      "e /var/log/stalwart - - - ${cfg.logRetention} -"
     ];
 
     systemd.services.stalwart-mail = {
@@ -332,6 +349,17 @@ in
         ReadWritePaths = [ cfg.dataDir ];
         CacheDirectory = "stalwart-mail";
         StateDirectory = "stalwart-mail";
+        # systemd creates StateDirectory with 0755 and re-applies that mode at
+        # every start, which overrode the 0750 tmpfiles rule for dataDir
+        # (found 0755 on surmount-1, 2026-12-12). Mail lives under it.
+        StateDirectoryMode = "0750";
+        # Stalwart's default Log tracer writes /var/log/stalwart. Without this
+        # directory every start logged "Log collector error: Failed to create
+        # log file" (2026-12-12) because ProtectSystem=strict hides /var/log.
+        # The tracer's events also go to journald; the files feed the WebUI
+        # log viewer. Pruned by logRetention above.
+        LogsDirectory = "stalwart";
+        LogsDirectoryMode = "0750";
 
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];

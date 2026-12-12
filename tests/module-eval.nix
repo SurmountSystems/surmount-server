@@ -62,6 +62,7 @@ let
       webui = null;
     };
     stalwart-cli = prev.writeShellScriptBin "stalwart-cli" "exit 0";
+    stalwart-migrate = prev.writeShellScriptBin "stalwart-migrate" "exit 0";
     # mail.nix puts pkgs.vandelay on systemPackages. t36 (and any
     # systemPackages walk) forces that attr; keep it a cheap fake.
     vandelay = prev.writeShellScriptBin "vandelay" "exit 0";
@@ -590,6 +591,7 @@ let
           webui = null;
         };
         stalwart-cli = prev.writeShellScriptBin "stalwart-cli" "exit 0";
+        stalwart-migrate = prev.writeShellScriptBin "stalwart-migrate" "exit 0";
         surmount-management-ui = prev.writeShellScriptBin "surmount-management-ui" "exit 0";
         # Hide arti if the channel provides it.
         arti = null;
@@ -801,6 +803,7 @@ let
           webui = null;
         };
         stalwart-cli = prev.writeShellScriptBin "stalwart-cli" "exit 0";
+        stalwart-migrate = prev.writeShellScriptBin "stalwart-migrate" "exit 0";
         surmount-management-ui = prev.writeShellScriptBin "surmount-management-ui" "exit 0";
         arti = prev.writeShellScriptBin "arti" "exit 0" // {
           pname = "arti";
@@ -2134,6 +2137,26 @@ let
     assert !(builtins.any (p: lib.hasInfix "STALWART_RECOVERY_ADMIN=" p) efList);
     assert !(env ? STALWART_RECOVERY_ADMIN);
     "t34-stalwart-recovery-envfile-path-only-ok";
+
+  # State dir mode and the Log tracer directory. surmount-1 ran with 0755 on
+  # /var/lib/stalwart-mail because StateDirectory re-applies its own mode, and
+  # logged "Failed to create log file" under /var/log/stalwart on every start.
+  t34b-stalwart-state-and-log-dirs =
+    let
+      e = evalSurmount { };
+      sc = e.config.systemd.services.stalwart-mail.serviceConfig;
+      rules = e.config.systemd.tmpfiles.rules;
+      dataDir = toString e.config.services.stalwart.dataDir;
+    in
+    assert failedAssertions e == [ ];
+    assert sc.StateDirectory == "stalwart-mail";
+    assert sc.StateDirectoryMode == "0750";
+    assert builtins.elem "d '${dataDir}' 0750 stalwart-mail stalwart-mail - -" rules;
+    assert sc.LogsDirectory == "stalwart";
+    assert sc.LogsDirectoryMode == "0750";
+    assert builtins.elem "e /var/log/stalwart - - - 30d -" rules;
+    assert sc.ProtectSystem == "strict";
+    "t34b-stalwart-state-and-log-dirs-ok";
 
   # H3: explicit empty recoveryAdminEnvFile opts out of unit EnvironmentFile.
   t34b-stalwart-recovery-envfile-default-empty =
@@ -4079,7 +4102,8 @@ let
     assert requireFamilies "surmount-arti-scaffold-status" [ "AF_UNIX" ] scaffoldSc;
     assert requireSyslog "surmount-arti-scaffold-status" "surmount-arti-scaffold-status" scaffoldSc;
     assert requireJournalStreams "surmount-arti-scaffold-status" scaffoldSc;
-    assert lib.hasInfix "console = \"debug\"" toml;
+    assert lib.hasInfix "console = \"info\"" toml;
+    assert !(lib.hasInfix "console = \"debug\"" toml);
     assert lib.hasInfix "log_sensitive_information = false" toml;
     assert !(lib.hasInfix "console = \"trace\"" toml);
     "t65-gated-off-units-journal-burst-ok";
@@ -4107,7 +4131,8 @@ let
     assert sc.ProtectSystem == "strict";
     assert (!(sc ? MemoryDenyWriteExecute)) || sc.MemoryDenyWriteExecute == false;
     assert requireAfUnix "surmount-arti-hidden-service" sc;
-    assert lib.hasInfix "console = \"debug\"" toml;
+    assert lib.hasInfix "console = \"info\"" toml;
+    assert !(lib.hasInfix "console = \"debug\"" toml);
     assert lib.hasInfix "log_sensitive_information = false" toml;
     assert !(lib.hasInfix "console = \"trace\"" toml);
     "t66-arti-daemon-journal-burst-ok";
@@ -4920,6 +4945,7 @@ let
     t33c-acme-external-hook-packaged-dns-hook
     t33b-acme-off-no-acme-tmpfiles
     t34-stalwart-recovery-envfile-path-only
+    t34b-stalwart-state-and-log-dirs
     t34b-stalwart-recovery-envfile-default-empty
     t34c-stalwart-recovery-envfile-bad-path-asserts
     t34d-stalwart-recovery-extra-env-password-asserts

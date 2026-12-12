@@ -1012,6 +1012,13 @@ reimport the live Stalwart data directory. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) section 3, section 5, and
 this heading.
 
+Update 2026-12-12: the 1.x plan exists and is gated. `stalwart-mail` stays the
+live 0.16.27 pin; `stalwart-mail-v1` (1.2.4) and `stalwart-migrate` (1.1.0) are
+separate pins. `surmount.stalwartStoreMigrate.cutover` stays false until the
+operator approves the final migration. Runbook and rehearsal results:
+[docs/MIGRATION.md](docs/MIGRATION.md) section *Stalwart 0.16 to 1.x store
+migration*. Never point the 1.x engine at `/var/lib/stalwart-mail/db`.
+
 ## Remaining tracker is GitHub issue 48 (operator 2026-12-09)
 
 Remaining tracker is GitHub issue 48. Do not mint a second issue. See also:
