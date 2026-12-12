@@ -58,12 +58,11 @@ fn vendor_store_flag_in_argv(argv: &str) -> bool {
             if vendor_store_ok(value).is_ok() {
                 return true;
             }
-        } else if token == "--store" {
-            if let Some(value) = tokens.next() {
-                if vendor_store_ok(value).is_ok() {
-                    return true;
-                }
-            }
+        } else if token == "--store"
+            && let Some(value) = tokens.next()
+            && vendor_store_ok(value).is_ok()
+        {
+            return true;
         }
     }
     false

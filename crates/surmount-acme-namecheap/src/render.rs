@@ -183,13 +183,13 @@ where
 
 fn refuse_public_tree(out: &Path) -> anyhow::Result<()> {
     for c in out.components() {
-        if let std::path::Component::Normal(n) = c {
-            if n == "hosts" || n == "secrets" || n == "docs" {
-                return Err(die(
-                    "render-host-profile-acme",
-                    "refuse writing under the public git work tree (hosts/, secrets/, docs/)",
-                ));
-            }
+        if let std::path::Component::Normal(n) = c
+            && (n == "hosts" || n == "secrets" || n == "docs")
+        {
+            return Err(die(
+                "render-host-profile-acme",
+                "refuse writing under the public git work tree (hosts/, secrets/, docs/)",
+            ));
         }
     }
     Ok(())

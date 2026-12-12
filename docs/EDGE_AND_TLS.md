@@ -681,9 +681,10 @@ change issuance.
   published addresses (`SURMOUNT_ONION_SITE_NICKNAMES_FILE` +
   `SURMOUNT_ONION_PUBLISHED_HOSTNAMES_DIR`, optional
   `SURMOUNT_ONION_SITES_DIR` / `SURMOUNT_ONION_MAP_FILE`), plus
-  `SURMOUNT_PRIMARY_DOMAIN`, `SURMOUNT_SERVICES_HOSTNAME`, extra static
-  Hosts, and extra mail Hosts to skip. Each public HTTP Host gets its
-  own v3 (port 443, `h2`, ma 86400). Mail and unmapped hosts emit
+  `SURMOUNT_PRIMARY_DOMAIN`, `SURMOUNT_SERVICES_HOSTNAME`, and extra
+  mail Hosts to skip. Static vhosts and splora Hosts map only through
+  their own published v3. Each public HTTP Host gets its own v3 (port
+  443, `h2`, ma 86400). Mail and unmapped hosts emit
   nothing. Sharing one v3 across Hosts is a correlation leak. No
   hot-reload; restart the unit after hostname file, map file, static
   vhost map, or env change (same as PEMs).

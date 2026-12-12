@@ -70,11 +70,10 @@ use crate::config::{AcmeRenewSettings, AppConfig};
 use crate::directory::Directory;
 use crate::mta_sts::{mta_sts_policy_body, should_serve_mta_sts_policy};
 use crate::redirect::{
-    HostSurface, HttpToHttps, RedirectBindDecision, RedirectStatus,
-    apex_public_path_is_edge_exception, classify_host_surface, https_port_for_redirect,
-    is_public_non_console_surface, redirect_bind_decision, redirect_http_to_https,
-    request_authority_host, should_reject_public_static_api, should_serve_apex_coming_soon,
-    static_vhost_document_root,
+    HostSurface, HttpToHttps, RedirectBindDecision, apex_public_path_is_edge_exception,
+    classify_host_surface, https_port_for_redirect, is_public_non_console_surface,
+    redirect_bind_decision, redirect_http_to_https, request_authority_host,
+    should_reject_public_static_api, should_serve_apex_coming_soon, static_vhost_document_root,
 };
 use crate::tls::{
     HandshakeLoggingAcceptor, HttpsStartupDecision, RUSTLS_ACCEPTOR_READY, https_startup_decision,
@@ -1654,7 +1653,7 @@ async fn http_redirect_handler(State(state): State<Arc<AppState>>, request: Requ
         &state.config.primary_domain,
         &state.config.services_hostname,
     ) {
-        Some(location) => redirect_response(&location, RedirectStatus::PermanentRedirect308),
+        Some(location) => redirect_response(&location),
         None => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
 }
@@ -1724,17 +1723,19 @@ async fn apex_public_host_middleware(
     }
     // Extra Hosts: serve the document root including `/.well-known/*`.
     // Health probes stay on the edge. Missing files are closed 404, never console.
-    if surface == HostSurface::StaticVhost && path_only != "/health" && path_only != "/api/health" {
-        if let Some(root) = static_vhost_document_root(&host, &state.config.static_vhosts) {
-            if document_root_is_ready(root) {
-                return match apex_static_file(root, path) {
-                    Some(file) => serve_apex_static_file(&file),
-                    None => (StatusCode::NOT_FOUND, "not found").into_response(),
-                };
-            }
-            // Configured extra Host without index.html: closed 404, never console.
-            return (StatusCode::NOT_FOUND, "not found").into_response();
+    if surface == HostSurface::StaticVhost
+        && path_only != "/health"
+        && path_only != "/api/health"
+        && let Some(root) = static_vhost_document_root(&host, &state.config.static_vhosts)
+    {
+        if document_root_is_ready(root) {
+            return match apex_static_file(root, path) {
+                Some(file) => serve_apex_static_file(&file),
+                None => (StatusCode::NOT_FOUND, "not found").into_response(),
+            };
         }
+        // Configured extra Host without index.html: closed 404, never console.
+        return (StatusCode::NOT_FOUND, "not found").into_response();
     }
     if should_serve_apex_coming_soon(&host, primary, services, path) {
         let html = pages::render_coming_soon(primary, env!("CARGO_PKG_VERSION"));
@@ -1954,16 +1955,13 @@ fn http_upgrade_location(
     }
 }
 
-/// Build a permanent HTTPS upgrade response (308 preferred for method preserve).
-fn redirect_response(location: &str, status: RedirectStatus) -> Response {
-    match status {
-        RedirectStatus::MovedPermanently301 => Redirect::permanent(location).into_response(),
-        RedirectStatus::PermanentRedirect308 => (
-            StatusCode::PERMANENT_REDIRECT,
-            [(header::LOCATION, location.to_string())],
-        )
-            .into_response(),
-    }
+/// Permanent HTTPS upgrade response: 308 keeps the request method.
+fn redirect_response(location: &str) -> Response {
+    (
+        StatusCode::PERMANENT_REDIRECT,
+        [(header::LOCATION, location.to_string())],
+    )
+        .into_response()
 }
 
 async fn shutdown_signal() {
@@ -2041,12 +2039,13 @@ mod edge_wire_tests {
     }
 
     #[test]
-    fn redirect_response_uses_308_by_default_preference() {
-        let resp = redirect_response(
-            "https://services.example.test/",
-            RedirectStatus::PermanentRedirect308,
-        );
+    fn redirect_response_is_308_with_location() {
+        let resp = redirect_response("https://services.example.test/");
         assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            "https://services.example.test/"
+        );
     }
 
     #[test]
@@ -2283,12 +2282,13 @@ mod edge_wire_tests {
             "example.test",
             "services.example.test",
             Some(&fixture_onion_url()),
-            true,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            &[] as &[&str],
         )
     }
 
@@ -2308,12 +2308,13 @@ mod edge_wire_tests {
             "example.test",
             "services.example.test",
             Some(&fixture_onion_url()),
-            true,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            extra_hosts,
         )
     }
 
@@ -5598,12 +5599,13 @@ mod edge_wire_tests {
             "example.test",
             "services.example.test",
             Some(&fixture_onion_url()),
-            false,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: false,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             Vec::new(),
-            &[],
-            &[],
-            &[] as &[&str],
         );
         let state = rebuild_state_with_config(config);
         let app = build_router(state);
@@ -5640,8 +5642,12 @@ mod edge_wire_tests {
             "example.test",
             "services.example.test",
             Some(&fixture_onion_url()),
-            true,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &["services.example.test".into()],
+                alt_svc_disabled_hosts: &["services.example.test".into()],
+            },
             crate::onion_discovery::per_site_mappings(
                 "example.test",
                 "services.example.test",
@@ -5650,9 +5656,6 @@ mod edge_wire_tests {
             .into_iter()
             .filter(|m| m.clearnet_host != "services.example.test")
             .collect::<Vec<_>>(),
-            &["services.example.test".into()],
-            &["services.example.test".into()],
-            &[] as &[&str],
         );
         let expected_apex = onion_location_for(&config.onion_discovery, "example.test", "/");
         let state = rebuild_state_with_config(config);

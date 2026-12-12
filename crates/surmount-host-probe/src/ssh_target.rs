@@ -56,10 +56,10 @@ pub fn resolve_target(
     if let Some(t) = cli_target.filter(|s| !s.is_empty()) {
         return reject_option_shaped(t);
     }
-    if let Ok(t) = env::var("SURMOUNT_DEPLOY_TARGET") {
-        if !t.is_empty() {
-            return reject_option_shaped(&t);
-        }
+    if let Ok(t) = env::var("SURMOUNT_DEPLOY_TARGET")
+        && !t.is_empty()
+    {
+        return reject_option_shaped(&t);
     }
     let env_file = env_file_override
         .map(PathBuf::from)

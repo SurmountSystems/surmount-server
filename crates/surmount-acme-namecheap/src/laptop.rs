@@ -89,13 +89,8 @@ struct Cfg {
     issue: bool,
     install: bool,
     check: bool,
-    #[allow(dead_code)]
     live: bool,
-    #[allow(dead_code)]
-    install_timer: bool,
     restart_ui: bool,
-    #[allow(dead_code)]
-    directory_arg: String,
     namecheap_env: PathBuf,
     domains: String,
     email: String,
@@ -368,9 +363,7 @@ where
         install,
         check,
         live,
-        install_timer,
         restart_ui,
-        directory_arg,
         namecheap_env: namecheap,
         domains,
         email,
@@ -781,7 +774,7 @@ fn parse_domain_list(domains: &str) -> Vec<String> {
 }
 
 fn is_cloudflare_extra(name: &str) -> bool {
-    CLOUDFLARE_EXTRA_ZONES.iter().any(|z| *z == name)
+    CLOUDFLARE_EXTRA_ZONES.contains(&name)
 }
 
 fn floor_intended_leaf(profile_domains: &[String]) -> String {

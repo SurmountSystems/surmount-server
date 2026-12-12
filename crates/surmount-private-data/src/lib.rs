@@ -167,9 +167,7 @@ fn scan_one(mode: &Mode, root: &Path, path: &Path) -> Result<Vec<Hit>, ScanError
 }
 
 fn read_worktree_file(path: &Path, root: &Path) -> Vec<u8> {
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else if path.exists() {
+    let abs = if path.is_absolute() || path.exists() {
         path.to_path_buf()
     } else {
         root.join(path)

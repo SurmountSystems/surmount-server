@@ -132,7 +132,7 @@ _deploy-pipeline extra_deploy_flag *args:
       exit 1
     fi
     printf '%s\n' "$activatable"
-    just deploy-copy-rehearsal "$activatable"
+    just deploy-copy-rehearsal --host "${target#root@}" "$activatable"
     nar_line=$(rbash "export PATH=/run/current-system/sw/bin:\$PATH; nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features nix-command path-info -S $activatable")
     nar_size=${nar_line##*[[:space:]]}
     avail=$(rbash "df -B1 --output=avail /nix | tail -n 1 | tr -d ' '")
@@ -188,11 +188,9 @@ deploy *args:
 deploy-dry-run *args:
     @just _deploy-pipeline "--dry-run" "$@"
 
-# Live-disk vs live-DB copy rehearsal. Thin SSH, outside the vendor bind.
-# Vendor path-info -r, bulk live path-info --stdin, live test -e.
-# Exit 1 if a path is live-DB-valid and missing on live disk.
-deploy-copy-rehearsal toplevel:
-    ssh -o IdentityFile={{ quote(env("SURMOUNT_SSH_KEY", home_directory() / ".ssh/id_ed25519")) }} -o BatchMode=yes -o IdentitiesOnly=yes root@surmount-1 -- {{ quote("bash -lc " + quote("set -euo pipefail; export PATH=/run/current-system/sw/bin:$PATH; unset NIX_STORE; toplevel=" + quote(toplevel) + "; case \"$toplevel\" in /nix/store/*) ;; *) echo deploy-copy-rehearsal: toplevel must be a /nix/store path >&2; exit 1 ;; esac; vendor_list=$(ionice -c 3 nice -n 19 nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features \"nix-command\" path-info -r \"$toplevel\") || exit 1; if [ -z \"$vendor_list\" ]; then echo deploy-copy-rehearsal: vendor path-info -r returned no paths >&2; exit 1; fi; live_json=$(printf '%s\\n' \"$vendor_list\" | ionice -c 3 nice -n 19 nix --extra-experimental-features \"nix-command\" path-info --stdin --json | tr -d '\\n') || true; if [ -z \"$live_json\" ]; then echo deploy-copy-rehearsal: live path-info --stdin returned no JSON >&2; exit 1; fi; already=0; would=0; bad=0; while IFS= read -r p; do [ -n \"$p\" ] || continue; if test -e \"$p\"; then already=$((already + 1)); else would=$((would + 1)); if printf '%s' \"$live_json\" | grep -F -q \"\\\"$p\\\":{\" || printf '%s' \"$live_json\" | grep -F -q \"\\\"$p\\\": {\"; then bad=$((bad + 1)); fi; fi; done < <(printf '%s\\n' \"$vendor_list\"); printf 'already-present: %s\\nwould-copy: %s\\n' \"$already\" \"$would\"; if [ \"$bad\" -gt 0 ]; then echo \"deploy-copy-rehearsal: $bad path(s) live-DB-valid and missing on live disk\" >&2; exit 1; fi")) }}
+# Live-disk vs live-DB copy rehearsal for one host (nix/deploy-copy-rehearsal.nix).
+deploy-copy-rehearsal *args:
+    nix run .#deploy-copy-rehearsal -- "$@"
 
 deploy-host *args:
     nix run .#deploy-host -- "$@"

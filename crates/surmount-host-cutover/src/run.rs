@@ -30,10 +30,10 @@ fn shell_quote(s: &str) -> String {
 }
 
 fn repo_root() -> PathBuf {
-    if let Ok(p) = env::var("SURMOUNT_CUTOVER_REPO_ROOT") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
+    if let Ok(p) = env::var("SURMOUNT_CUTOVER_REPO_ROOT")
+        && !p.is_empty()
+    {
+        return PathBuf::from(p);
     }
     discover_repo_root()
 }
@@ -48,7 +48,7 @@ where
             print!("{USAGE}");
             Ok(())
         }
-        Parse::Run(opts) => run_cutover(opts),
+        Parse::Run(opts) => run_cutover(*opts),
     }
 }
 
@@ -115,14 +115,14 @@ fn print_next(opts: &CutoverOpts, next: &str, extra: &str) {
 }
 
 fn resolve_tool(env_key: &str, names: &[&str]) -> Result<PathBuf, ToolError> {
-    if let Ok(p) = env::var(env_key) {
-        if !p.is_empty() {
-            let pb = PathBuf::from(&p);
-            if pb.is_file() {
-                return Ok(pb);
-            }
-            return Err(ToolError::fail(format!("{env_key} missing: {p}")));
+    if let Ok(p) = env::var(env_key)
+        && !p.is_empty()
+    {
+        let pb = PathBuf::from(&p);
+        if pb.is_file() {
+            return Ok(pb);
         }
+        return Err(ToolError::fail(format!("{env_key} missing: {p}")));
     }
     if let Ok(path) = env::var("PATH") {
         for n in names {
@@ -195,10 +195,10 @@ fn require_kinds(opts: &CutoverOpts) -> Vec<String> {
     }
     if opts.require_namecheap {
         k.push("namecheap-api".into());
-    } else if let Some(st) = opts.staging.as_ref() {
-        if staging_has_kind(st, "namecheap-api") {
-            k.push("namecheap-api".into());
-        }
+    } else if let Some(st) = opts.staging.as_ref()
+        && staging_has_kind(st, "namecheap-api")
+    {
+        k.push("namecheap-api".into());
     }
     k
 }
@@ -258,13 +258,7 @@ fn run_cutover(mut opts: CutoverOpts) -> Result<(), ToolError> {
     if opts.inventory_only {
         let inv = inv_from(&opts)?;
         assert_staging_outside(&inv.staging, &repo)?;
-        return run_inventory(&inv, &repo).map_err(|e| {
-            ToolError::fail(if e.message.contains("refuse") {
-                e.message
-            } else {
-                e.message
-            })
-        });
+        return run_inventory(&inv, &repo).map_err(|e| ToolError::fail(e.message));
     }
 
     if opts.emit_only {
@@ -663,9 +657,8 @@ fn step_dns(opts: &CutoverOpts, _repo: &Path) -> Result<(), ToolError> {
             log_line(
                 "step=dns: note: no --dns-a/--dns-aaaa yet; printed set-host skeleton only (pass addresses to plan apply)",
             );
-        } else if opts.live && !opts.dry_run {
-            run_argv(&cmd)?;
-        } else if env::var("SURMOUNT_DNS_ZONE_NAMECHEAP_MOCK_DIR").is_ok()
+        } else if (opts.live && !opts.dry_run)
+            || env::var("SURMOUNT_DNS_ZONE_NAMECHEAP_MOCK_DIR").is_ok()
             || env::var("SURMOUNT_DNS_ZONE_NAMECHEAP_ENV").is_ok()
         {
             run_argv(&cmd)?;
@@ -718,11 +711,11 @@ fn invoke_deploy(opts: &CutoverOpts) -> Result<(), ToolError> {
         return Ok(());
     }
     print_argv("host-cutover: would run", &argv);
-    if let Ok(p) = env::var("SURMOUNT_CUTOVER_DEPLOY_HOST") {
-        if !p.is_empty() {
-            argv[0] = p;
-            return run_argv(&argv);
-        }
+    if let Ok(p) = env::var("SURMOUNT_CUTOVER_DEPLOY_HOST")
+        && !p.is_empty()
+    {
+        argv[0] = p;
+        return run_argv(&argv);
     }
     surmount_deploy_host::run(argv).map_err(Into::into)
 }
@@ -937,7 +930,7 @@ fn full_cutover(opts: &CutoverOpts, repo: &Path) -> Result<(), ToolError> {
         )?;
     }
 
-    if opts.host_profile.is_some() {
+    if let Some(profile) = opts.host_profile.as_ref() {
         if opts.host_local.is_none() {
             if opts.dry_run {
                 log_line(
@@ -946,7 +939,7 @@ fn full_cutover(opts: &CutoverOpts, repo: &Path) -> Result<(), ToolError> {
                 println!(
                     "host-cutover: dry-run: would run {} --profile {} --out HOST_LOCAL --force",
                     shell_quote("render-host-profile-acme"),
-                    shell_quote(&opts.host_profile.as_ref().unwrap().to_string_lossy())
+                    shell_quote(&profile.to_string_lossy())
                 );
             } else {
                 return Err(ToolError::fail(

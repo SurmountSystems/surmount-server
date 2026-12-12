@@ -199,13 +199,15 @@ where
         remote_create(
             &ssh_cmd,
             &target,
-            &password,
-            &user,
-            &url,
-            &cli,
-            &description,
-            &domain,
-            ensure,
+            ApiKeyCreate {
+                password: &password,
+                user: &user,
+                url: &url,
+                cli: &cli,
+                desc: &description,
+                domain: &domain,
+                ensure,
+            },
         )?
     } else {
         log_line(&format!("create mode=local cli={cli_bin}"));
@@ -491,17 +493,28 @@ pub(crate) fn local_create(
     Ok((text, out.status.code().unwrap_or(1)))
 }
 
-fn remote_create(
-    ssh: &str,
-    target: &str,
-    password: &str,
-    user: &str,
-    url: &str,
-    cli: &str,
-    desc: &str,
-    domain: &str,
+/// One Stalwart API key create: admin credentials, CLI, and key fields.
+#[derive(Clone, Copy)]
+struct ApiKeyCreate<'a> {
+    password: &'a str,
+    user: &'a str,
+    url: &'a str,
+    cli: &'a str,
+    desc: &'a str,
+    domain: &'a str,
     ensure: bool,
-) -> Result<(String, i32)> {
+}
+
+fn remote_create(ssh: &str, target: &str, create: ApiKeyCreate<'_>) -> Result<(String, i32)> {
+    let ApiKeyCreate {
+        password,
+        user,
+        url,
+        cli,
+        desc,
+        domain,
+        ensure,
+    } = create;
     // All remote inputs via quoted script body. Never unquoted KEY=value on ssh argv.
     let script = format!(
         "set -euo pipefail\nexport STALWART_PASSWORD={}\nexport STALWART_USER={}\nURL={}\nCLI={}\nDESC={}\nDOMAIN={}\nENSURE={}\n\

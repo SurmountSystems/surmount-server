@@ -133,20 +133,20 @@ fn smoke_body() -> Result<(), ToolError> {
     let acme_enable_env = unit_env_get(&env_blob, "SURMOUNT_ACME_ENABLE");
     let mut redirect_http_env = unit_env_get(&env_blob, "SURMOUNT_REDIRECT_HTTP_TO_HTTPS");
 
-    if let Ok(v) = env::var("SURMOUNT_SMOKE_TLS_CERT") {
-        if !v.is_empty() {
-            tls_cert_env = Some(v);
-        }
+    if let Ok(v) = env::var("SURMOUNT_SMOKE_TLS_CERT")
+        && !v.is_empty()
+    {
+        tls_cert_env = Some(v);
     }
-    if let Ok(v) = env::var("SURMOUNT_SMOKE_TLS_KEY") {
-        if !v.is_empty() {
-            tls_key_env = Some(v);
-        }
+    if let Ok(v) = env::var("SURMOUNT_SMOKE_TLS_KEY")
+        && !v.is_empty()
+    {
+        tls_key_env = Some(v);
     }
-    if let Ok(v) = env::var("SURMOUNT_SMOKE_REDIRECT_HTTP_TO_HTTPS") {
-        if !v.is_empty() {
-            redirect_http_env = Some(v);
-        }
+    if let Ok(v) = env::var("SURMOUNT_SMOKE_REDIRECT_HTTP_TO_HTTPS")
+        && !v.is_empty()
+    {
+        redirect_http_env = Some(v);
     }
 
     let https_edge = matches!(listen_mode.as_deref(), Some("https" | "HTTPS"));
@@ -177,27 +177,27 @@ fn check_generation(readlink: &str, c: &mut Counters) {
     let run = Command::new(readlink)
         .args(["-f", "/run/current-system"])
         .output();
-    if let Ok(out) = run {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                c.pass(&format!("generation current: {s}"));
-                return;
-            }
-            c.fail_line("generation: /run/current-system empty");
+    if let Ok(out) = run
+        && out.status.success()
+    {
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !s.is_empty() {
+            c.pass(&format!("generation current: {s}"));
             return;
         }
+        c.fail_line("generation: /run/current-system empty");
+        return;
     }
     let run = Command::new(readlink)
         .args(["-f", "/nix/var/nix/profiles/system"])
         .output();
-    if let Ok(out) = run {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                c.pass(&format!("generation current (profiles/system): {s}"));
-                return;
-            }
+    if let Ok(out) = run
+        && out.status.success()
+    {
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !s.is_empty() {
+            c.pass(&format!("generation current (profiles/system): {s}"));
+            return;
         }
     }
     c.fail_line("generation: cannot resolve /run/current-system or profiles/system");

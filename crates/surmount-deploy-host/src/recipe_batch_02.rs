@@ -81,10 +81,8 @@ fn run_deploy(dry_run: bool, args: &[String]) -> Result<(), ToolError> {
     // opens the vendor store. A root client with a non-empty
     // build-users-group chowns that store directory. An empty group
     // skips the chown. The build still runs as this process.
-    if dry_run {
-        if let Some(store) = crate::paths::outer_vendor_store_uri() {
-            cmd.extend(crate::nix_store_flags::vendor_store_nix_argv(&store));
-        }
+    if dry_run && let Some(store) = crate::paths::outer_vendor_store_uri() {
+        cmd.extend(crate::nix_store_flags::vendor_store_nix_argv(&store));
     }
     cmd.extend([
         "run".to_string(),
@@ -196,14 +194,12 @@ fn run_dev() -> Result<(), ToolError> {
     let services = env_or("SURMOUNT_SERVICES_HOSTNAME", "services.demo.local");
     let stalwart = env_or("SURMOUNT_STALWART_URL", "http://127.0.0.1:8081");
     let mut onion = env_or("SURMOUNT_ONION_URL", "");
-    if onion.is_empty() {
-        if let Ok(path) = env::var("SURMOUNT_ONION_HOSTNAME_FILE") {
-            if !path.is_empty() {
-                if let Some(line) = read_onion_hostname(&path) {
-                    onion = line;
-                }
-            }
-        }
+    if onion.is_empty()
+        && let Ok(path) = env::var("SURMOUNT_ONION_HOSTNAME_FILE")
+        && !path.is_empty()
+        && let Some(line) = read_onion_hostname(&path)
+    {
+        onion = line;
     }
     stop_prior_ui(&listen);
     println!("dev: management console -> http://{listen}/  (Stalwart probe {stalwart})");

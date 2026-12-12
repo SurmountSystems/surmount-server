@@ -161,12 +161,11 @@ fn has_pem_private_key(text: &str) -> bool {
                 .bytes()
                 .take_while(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
                 .count();
-            if label_len > 0 {
-                if let Some(after_label) = stripped[label_len..].strip_prefix(' ') {
-                    if after_label.starts_with(&needle) {
-                        return true;
-                    }
-                }
+            if label_len > 0
+                && let Some(after_label) = stripped[label_len..].strip_prefix(' ')
+                && after_label.starts_with(&needle)
+            {
+                return true;
             }
         }
         from = abs + 1;
@@ -932,10 +931,10 @@ fn ipv4_is_allowed(ip: &str) -> bool {
     // 172.16.0.0/12
     if let Some(rest) = ip.strip_prefix("172.") {
         let second = rest.split('.').next().unwrap_or("");
-        if let Ok(n) = second.parse::<u32>() {
-            if (16..=31).contains(&n) {
-                return true;
-            }
+        if let Ok(n) = second.parse::<u32>()
+            && (16..=31).contains(&n)
+        {
+            return true;
         }
     }
     false

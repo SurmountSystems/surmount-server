@@ -17,10 +17,10 @@ pub fn target_user_is_root(target: &str) -> bool {
 }
 
 pub fn operator_ssh_identity(target: &str) -> Option<PathBuf> {
-    if let Ok(p) = env::var("SURMOUNT_DEPLOY_SSH_IDENTITY") {
-        if !p.is_empty() {
-            return Some(PathBuf::from(p));
-        }
+    if let Ok(p) = env::var("SURMOUNT_DEPLOY_SSH_IDENTITY")
+        && !p.is_empty()
+    {
+        return Some(PathBuf::from(p));
     }
     if !target_user_is_root(target) {
         return None;
@@ -171,10 +171,10 @@ pub fn ancestor_is_etterminal() -> bool {
         if pid <= 1 {
             return false;
         }
-        if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
-            if comm_is_etterminal(&comm) {
-                return true;
-            }
+        if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+            && comm_is_etterminal(&comm)
+        {
+            return true;
         }
         match ppid_of(pid) {
             Some(p) if p != pid => pid = p,
@@ -275,10 +275,10 @@ pub fn tcp_port_answers(host: &str, port: u16) -> bool {
         2022 => "SURMOUNT_ET_STATUS_TCP2022",
         _ => "",
     };
-    if !env_name.is_empty() {
-        if let Some(v) = env_port_override(env_name) {
-            return v;
-        }
+    if !env_name.is_empty()
+        && let Some(v) = env_port_override(env_name)
+    {
+        return v;
     }
     probe_tcp_host_port(host, port)
 }

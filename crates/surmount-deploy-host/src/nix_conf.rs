@@ -154,7 +154,7 @@ fn ascii_ws_tokens(value: &str) -> Vec<String> {
         return Vec::new();
     }
     trimmed
-        .split(|c| c == ' ' || c == '\t' || c == '\n')
+        .split([' ', '\t', '\n'])
         .filter(|tok| !tok.is_empty())
         .map(str::to_string)
         .collect()

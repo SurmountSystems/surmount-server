@@ -129,21 +129,18 @@ where
 }
 
 pub fn online_cpus() -> u32 {
-    if let Ok(v) = env::var("SURMOUNT_BUILDER_NPROC") {
-        if let Ok(n) = v.parse::<u32>() {
-            if n > 0 {
-                return n;
-            }
-        }
+    if let Ok(v) = env::var("SURMOUNT_BUILDER_NPROC")
+        && let Ok(n) = v.parse::<u32>()
+        && n > 0
+    {
+        return n;
     }
-    if let Ok(out) = Command::new("nproc").output() {
-        if out.status.success() {
-            if let Ok(n) = String::from_utf8_lossy(&out.stdout).trim().parse::<u32>() {
-                if n > 0 {
-                    return n;
-                }
-            }
-        }
+    if let Ok(out) = Command::new("nproc").output()
+        && out.status.success()
+        && let Ok(n) = String::from_utf8_lossy(&out.stdout).trim().parse::<u32>()
+        && n > 0
+    {
+        return n;
     }
     std::thread::available_parallelism()
         .map(|n| n.get() as u32)
@@ -197,12 +194,11 @@ fn libc_uid() -> u32 {
     // std has no getuid; parse /proc.
     if let Ok(s) = std::fs::read_to_string("/proc/self/status") {
         for line in s.lines() {
-            if let Some(rest) = line.strip_prefix("Uid:") {
-                if let Some(uid) = rest.split_whitespace().next() {
-                    if let Ok(n) = uid.parse() {
-                        return n;
-                    }
-                }
+            if let Some(rest) = line.strip_prefix("Uid:")
+                && let Some(uid) = rest.split_whitespace().next()
+                && let Ok(n) = uid.parse()
+            {
+                return n;
             }
         }
     }

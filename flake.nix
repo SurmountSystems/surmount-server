@@ -856,6 +856,12 @@
             inherit system deploy-rs;
             pkgs = mkPkgsBare system;
           };
+          # just deploy step 2 (live-disk vs live-DB copy rehearsal) for a
+          # target host. mkPkgsBare writeShellApplication; jq parses
+          # nix path-info --json --json-format 2.
+          deploy-copy-rehearsal = import ./nix/deploy-copy-rehearsal.nix {
+            pkgs = mkPkgsBare system;
+          };
           # Four-step horizon helper (mkPkgsBare writeTextFile). Does not
           # interpolate crane or unsigned vendor cargo. Step 4 realizes
           # deploy-rs on horizon from the flake input. just deploy is

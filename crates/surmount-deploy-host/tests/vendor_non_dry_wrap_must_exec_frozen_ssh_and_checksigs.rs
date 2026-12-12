@@ -228,16 +228,16 @@ fn find_nix_bin() -> Option<PathBuf> {
         }
     }
     let extra = Path::new(VENDOR_NIX_STORE);
-    if extra.is_dir() {
-        if let Ok(entries) = fs::read_dir(extra) {
-            for ent in entries.flatten() {
-                let name = ent.file_name();
-                let name = name.to_string_lossy();
-                if name.starts_with("nix-") && !name.contains("nixos") {
-                    let cand = ent.path().join("bin/nix");
-                    if cand.is_file() {
-                        return Some(cand);
-                    }
+    if extra.is_dir()
+        && let Ok(entries) = fs::read_dir(extra)
+    {
+        for ent in entries.flatten() {
+            let name = ent.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("nix-") && !name.contains("nixos") {
+                let cand = ent.path().join("bin/nix");
+                if cand.is_file() {
+                    return Some(cand);
                 }
             }
         }
@@ -653,12 +653,12 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
 
     let simulated = simulated_child_nix_copy_argv(wrap_passes_checksigs_on_every_deploy_exec(exec));
     assert!(
-        !simulated.iter().any(|a| *a == UNIQUE_NO_CHECK_SIGS),
+        !simulated.contains(&UNIQUE_NO_CHECK_SIGS),
         "argv childNix actually receives must not include {UNIQUE_NO_CHECK_SIGS} on any nix copy; unique remaining {UNIQUE_REMAINING}: {simulated:?}"
     );
     let simulated_red = simulated_child_nix_copy_argv(false);
     assert!(
-        simulated_red.iter().any(|a| *a == UNIQUE_NO_CHECK_SIGS),
+        simulated_red.contains(&UNIQUE_NO_CHECK_SIGS),
         "detector must fail closed when wrap omits --checksigs; unique remaining {UNIQUE_REMAINING}"
     );
 

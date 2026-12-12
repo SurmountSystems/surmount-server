@@ -4,15 +4,15 @@ use std::path::{Component, Path, PathBuf};
 
 /// Discover the public git work tree. Env wins (tests / operator).
 pub fn discover_repo_root() -> PathBuf {
-    if let Ok(p) = env::var("SURMOUNT_DEPLOY_REPO_ROOT") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
+    if let Ok(p) = env::var("SURMOUNT_DEPLOY_REPO_ROOT")
+        && !p.is_empty()
+    {
+        return PathBuf::from(p);
     }
-    if let Ok(cwd) = env::current_dir() {
-        if let Some(p) = walk_for_flake(&cwd) {
-            return p;
-        }
+    if let Ok(cwd) = env::current_dir()
+        && let Some(p) = walk_for_flake(&cwd)
+    {
+        return p;
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     if let Some(p) = walk_for_flake(&manifest) {
@@ -171,10 +171,10 @@ fn path_has_product_segment(p: &str) -> bool {
 pub fn is_public_product_path(dest: &Path, repo_root: &Path) -> bool {
     let mut candidates: Vec<PathBuf> = vec![dest.to_path_buf()];
     candidates.push(realpath_m(dest));
-    if dest.exists() || dest.symlink_metadata().is_ok() {
-        if let Ok(c) = dest.canonicalize() {
-            candidates.push(c);
-        }
+    if (dest.exists() || dest.symlink_metadata().is_ok())
+        && let Ok(c) = dest.canonicalize()
+    {
+        candidates.push(c);
     }
     for c in &candidates {
         if path_has_product_segment(&c.to_string_lossy()) {

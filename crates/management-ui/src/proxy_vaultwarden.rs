@@ -872,13 +872,13 @@ mod tests {
     /// Named contract: upstream down => 502 (not 500 dump).
     #[tokio::test]
     async fn vault_proxy_502_when_upstream_down() {
-        let dead = {
-            let lis = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let a = lis.local_addr().unwrap();
-            drop(lis);
-            a
-        };
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        // Bound and never listening: the kernel refuses connections, and the
+        // port stays reserved, so a parallel test cannot take it over.
+        // (Dropping a listener freed the port; another test's server then
+        // answered 404.)
+        let dead_sock = tokio::net::TcpSocket::new_v4().unwrap();
+        dead_sock.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let dead = dead_sock.local_addr().unwrap();
 
         let state = test_proxy_state(true, &format!("http://{dead}"));
         let app = Router::new()
@@ -907,6 +907,8 @@ mod tests {
         );
 
         serve.abort();
+        // Held to here so the refused port is not reused mid-test.
+        drop(dead_sock);
     }
 
     /// Named contract: proxy disabled => 404 on /vault paths.
@@ -1168,16 +1170,15 @@ pub(crate) mod splora {
             };
 
             let portal_host = parse_portal_host(get("SURMOUNT_SPLORA_PORTAL_HOST"), enable)?;
-            if let Some(ref portal) = portal_host {
-                if instances
+            if let Some(ref portal) = portal_host
+                && instances
                     .iter()
                     .any(|inst| inst.hosts.iter().any(|h| h == portal))
-                {
-                    return Err(format!(
-                        "SURMOUNT_SPLORA_PORTAL_HOST={portal} must not also be an indexer Host \
+            {
+                return Err(format!(
+                    "SURMOUNT_SPLORA_PORTAL_HOST={portal} must not also be an indexer Host \
                          (the portal is not a fifth indexer)"
-                    ));
-                }
+                ));
             }
 
             Ok(Self {
@@ -1225,10 +1226,11 @@ pub(crate) mod splora {
                     }
                 }
             }
-            if let Some(portal) = self.portal_host.as_ref() {
-                if !portal.is_empty() && !out.iter().any(|h| h == portal) {
-                    out.push(portal.clone());
-                }
+            if let Some(portal) = self.portal_host.as_ref()
+                && !portal.is_empty()
+                && !out.iter().any(|h| h == portal)
+            {
+                out.push(portal.clone());
             }
             out
         }
@@ -1372,7 +1374,7 @@ pub(crate) mod splora {
         query: Option<String>,
         enabled: &[&str],
     ) -> SploraPublicRoute {
-        if !enabled.iter().any(|name| *name == socket_name) {
+        if !enabled.contains(&socket_name) {
             return SploraPublicRoute::NotFound;
         }
         let rest_is_api = after_network == "/api" || after_network.starts_with("/api/");
@@ -1574,7 +1576,7 @@ pub(crate) mod splora {
     }
 
     fn allowed_instance_name(name: &str) -> bool {
-        ALLOWED_INSTANCE_NAMES.iter().any(|n| *n == name)
+        ALLOWED_INSTANCE_NAMES.contains(&name)
     }
 
     #[derive(Debug, Deserialize)]
@@ -1740,14 +1742,15 @@ pub(crate) mod splora {
         let path = state.config.splora_proxy.queue_path.clone();
         proxy_unix_http(
             state.config.splora_proxy.queue_socket.as_path(),
-            Method::POST,
-            &path,
-            None,
-            &host,
-            proto,
-            &headers,
-            body,
-            false,
+            UnixHttpRequest {
+                method: Method::POST,
+                path: &path,
+                query: None,
+                host: &host,
+                forwarded_proto: proto,
+                headers: &headers,
+                body,
+            },
         )
         .await
     }
@@ -1804,31 +1807,42 @@ pub(crate) mod splora {
 
         proxy_unix_http(
             instance.http_socket.as_path(),
-            method,
-            &backend_path,
-            query.as_deref(),
-            &host,
-            proto,
-            &headers,
-            body,
-            false,
+            UnixHttpRequest {
+                method,
+                path: &backend_path,
+                query: query.as_deref(),
+                host: &host,
+                forwarded_proto: proto,
+                headers: &headers,
+                body,
+            },
         )
         .await
     }
 
+    /// One HTTP/1.1 request to forward over a Unix socket.
+    pub struct UnixHttpRequest<'a> {
+        pub method: Method,
+        pub path: &'a str,
+        pub query: Option<&'a str>,
+        pub host: &'a str,
+        pub forwarded_proto: &'a str,
+        pub headers: &'a HeaderMap,
+        pub body: Bytes,
+    }
+
     /// HTTP/1.1 over a Unix socket. Always sets Host and X-Forwarded-Proto.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn proxy_unix_http(
-        socket: &Path,
-        method: Method,
-        path: &str,
-        query: Option<&str>,
-        host: &str,
-        forwarded_proto: &str,
-        incoming_headers: &HeaderMap,
-        body: Bytes,
-        preserve_upgrade: bool,
-    ) -> Response {
+    /// Upgrade headers are dropped (no WebSocket over this path).
+    pub async fn proxy_unix_http(socket: &Path, req: UnixHttpRequest<'_>) -> Response {
+        let UnixHttpRequest {
+            method,
+            path,
+            query,
+            host,
+            forwarded_proto,
+            headers: incoming_headers,
+            body,
+        } = req;
         let uri = match origin_form_uri(path, query) {
             Ok(u) => u,
             Err(e) => {
@@ -1873,7 +1887,7 @@ pub(crate) mod splora {
             }
         });
 
-        let filtered = filter_request_headers(incoming_headers, preserve_upgrade);
+        let filtered = filter_request_headers(incoming_headers, false);
         let mut builder = hyper::Request::builder().method(method).uri(uri);
         for (name, value) in filtered.iter() {
             builder = builder.header(name, value);
@@ -1898,13 +1912,10 @@ pub(crate) mod splora {
             }
         };
 
-        hyper_response_to_axum(resp, preserve_upgrade).await
+        hyper_response_to_axum(resp).await
     }
 
-    async fn hyper_response_to_axum(
-        resp: hyper::Response<Incoming>,
-        preserve_upgrade: bool,
-    ) -> Response {
+    async fn hyper_response_to_axum(resp: hyper::Response<Incoming>) -> Response {
         let status = resp.status();
         let headers = resp.headers().clone();
         let bytes = match resp.into_body().collect().await {
@@ -1916,7 +1927,7 @@ pub(crate) mod splora {
             }
         };
         let mut out = Response::builder().status(status);
-        let filtered_out = filter_response_headers(&headers, preserve_upgrade);
+        let filtered_out = filter_response_headers(&headers, false);
         if let Some(hmap) = out.headers_mut() {
             for (name, value) in filtered_out.iter() {
                 hmap.append(name, value.clone());

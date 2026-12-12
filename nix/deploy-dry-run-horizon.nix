@@ -68,7 +68,7 @@ let
         exit 1
       fi
       printf '%s\n' "$activatable"
-      just deploy-copy-rehearsal "$activatable"
+      just deploy-copy-rehearsal --host "''${target#root@}" "$activatable"
       nar_line=$(rbash "export PATH=/run/current-system/sw/bin:\$PATH; nix --store /mnt/hdd/projects/server/vendor/nix-store --extra-experimental-features nix-command path-info -S $activatable")
       nar_size=''${nar_line##*[[:space:]]}
       avail=$(rbash "df -B1 --output=avail /nix | tail -n 1 | tr -d ' '")

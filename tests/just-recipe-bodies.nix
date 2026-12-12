@@ -1,9 +1,11 @@
 # Contract: every just recipe is one nix run line, or a dependency list,
 # except _deploy-pipeline (four-step helper), deploy and deploy-dry-run
-# (call that helper; only --dry-run differs), and deploy-copy-rehearsal
-# (thin SSH with bulk live path-info --stdin). A laptop nix run of those
-# names fails this file. Occupancy serialized: do not overlap vendor
-# --store clients.
+# (call that helper; only --dry-run differs). A laptop nix run of
+# deploy or deploy-dry-run fails this file. deploy-copy-rehearsal is one
+# nix run line onto apps.deploy-copy-rehearsal (nix/deploy-copy-rehearsal.nix,
+# mkPkgsBare writeShellApplication, host parameter, jq over
+# path-info --json --json-format 2). Occupancy serialized: do not overlap
+# vendor --store clients.
 {
   lib ? rec {
     inherit (builtins) concatStringsSep filter;
@@ -43,6 +45,9 @@ let
   just = builtins.readFile ../justfile;
   apps = builtins.readFile ../nix/just-recipe-apps.nix;
   flake = builtins.readFile ../flake.nix;
+  rehearsalApp = builtins.readFile ../nix/deploy-copy-rehearsal.nix;
+  rehearsalScript = builtins.readFile ../nix/deploy-copy-rehearsal.sh;
+  horizonHelper = builtins.readFile ../nix/deploy-dry-run-horizon.nix;
   doc = builtins.readFile ../docs/TEST-AND-DEPLOY.md;
   updater = builtins.readFile ../crates/surmount-deploy-host/src/update_maintenance.rs;
   lines = lib.splitString "\n" just;
@@ -68,7 +73,7 @@ let
     "_deploy-pipeline extra_deploy_flag *args:"
     "deploy *args:"
     "deploy-dry-run *args:"
-    "deploy-copy-rehearsal toplevel:"
+    "deploy-copy-rehearsal *args:"
     "deploy-host *args:"
     "btop *args:"
     "host-inxi *args:"
@@ -148,7 +153,6 @@ let
   pipelineRecipes = [
     "_deploy-pipeline"
   ];
-  copyRehearsalRecipes = [ "deploy-copy-rehearsal" ];
 
   skipLine =
     line:
@@ -257,7 +261,7 @@ let
               || !(lib.hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" pipelineBlob)
               || !(lib.hasInfix "store sign" pipelineBlob)
               || !(lib.hasInfix "ssh-ng://root@surmount-1?remote-store=" pipelineBlob)
-              || !(lib.hasInfix "deploy-copy-rehearsal" pipelineBlob)
+              || !(lib.hasInfix "just deploy-copy-rehearsal --host \"\${target#root@}\" \"$activatable\"" pipelineBlob)
               || !(lib.hasInfix "--to daemon" pipelineBlob)
               || !(lib.hasInfix "--remote-build" pipelineBlob)
               || !(lib.hasInfix "extra-trusted-public-keys" pipelineBlob)
@@ -276,23 +280,6 @@ let
               "recipe ${h.name} must not be a laptop nix run"
             else
               null;
-          copyRehearsalProblem =
-            if
-              !(lib.hasInfix "ssh" cmd)
-              || !(lib.hasInfix "IdentityFile=" cmd)
-              || !(lib.hasInfix "id_ed25519" cmd)
-              || !(lib.hasInfix "BatchMode=yes" cmd)
-              || !(lib.hasInfix "IdentitiesOnly=yes" cmd)
-              || !(lib.hasInfix "path-info --stdin" cmd)
-              || !(lib.hasInfix "--store /mnt/hdd/projects/server/vendor/nix-store" cmd)
-              || !(lib.hasInfix "toplevel" cmd)
-              || lib.hasInfix "nix run" cmd
-              || lib.hasInfix "deploy-rs-switch" cmd
-              || lib.hasInfix "nsenter" cmd
-            then
-              "recipe deploy-copy-rehearsal must be thin SSH with path-info --stdin, vendor --store, and toplevel, not nix run, not deploy-rs-switch, not nsenter: ${cmd}"
-            else
-              null;
           bodyProblem =
             if body.cmds == [ ] then
               if h.deps == "" then "recipe ${h.name} has an empty body" else null
@@ -302,8 +289,6 @@ let
               thinSshProblem
             else if builtins.elem h.name pipelineRecipes then
               pipelineProblem
-            else if builtins.elem h.name copyRehearsalRecipes then
-              copyRehearsalProblem
             else if cmd != want then
               "recipe ${h.name} body is not one nix run line: ${cmd}"
             else
@@ -418,18 +403,55 @@ let
       else
         [ ]
     )
-    ++ (
-      if lib.hasInfix "nix run .#deploy-copy-rehearsal -- \"$@\"" just then
-        [ "just deploy-copy-rehearsal must not be a laptop nix run of .#deploy-copy-rehearsal" ]
-      else
-        [ ]
-    )
+    ++ rehearsalProblems
     ++ (
       if builtins.pathExists ../script/vendor-deploy.sh then
         [ "naive script/vendor-deploy.sh must not be the product helper" ]
       else
         [ ]
     );
+
+  # apps.deploy-copy-rehearsal: mkPkgsBare writeShellApplication (no crane,
+  # no surmount-deploy-host, no unsigned vendor cargo on the laptop store),
+  # host parameter, jq over live path-info --json --json-format 2.
+  need = hay: needle: msg: lib.optional (!(lib.hasInfix needle hay)) msg;
+  forbid = hay: needle: msg: lib.optional (lib.hasInfix needle hay) msg;
+  rehearsalProblems =
+    need flake ''
+      deploy-copy-rehearsal = import ./nix/deploy-copy-rehearsal.nix {
+                  pkgs = mkPkgsBare system;'' "flake.nix apps.deploy-copy-rehearsal must import nix/deploy-copy-rehearsal.nix with mkPkgsBare"
+    ++ forbid apps "\"deploy-copy-rehearsal\"" "deploy-copy-rehearsal must not be a surmount-deploy-host recipe app (crane on the laptop store)"
+    ++ need rehearsalApp "pkgs.writeShellApplication" "deploy-copy-rehearsal app must be a writeShellApplication (shellcheck)"
+    ++ need rehearsalApp "builtins.readFile ./deploy-copy-rehearsal.sh" "deploy-copy-rehearsal app body must be nix/deploy-copy-rehearsal.sh"
+    ++ need rehearsalApp "pkgs.jq" "deploy-copy-rehearsal app must put jq on PATH"
+    ++ forbid rehearsalApp "crane" "deploy-copy-rehearsal app must not use crane"
+    ++ forbid rehearsalApp "surmount-deploy-host" "deploy-copy-rehearsal app must not reference surmount-deploy-host"
+    ++ forbid rehearsalApp "pkgs.openssh" "deploy-copy-rehearsal app must use the caller's ssh"
+    ++ forbid rehearsalApp "self." "deploy-copy-rehearsal app must not reference self"
+    ++ need rehearsalScript "host=surmount-1" "deploy-copy-rehearsal default host must be surmount-1"
+    ++ need rehearsalScript "--host)" "deploy-copy-rehearsal must take --host"
+    ++ need rehearsalScript "\"root@$host\"" "deploy-copy-rehearsal must ssh to root@$host"
+    ++ forbid rehearsalScript "root@surmount-1" "deploy-copy-rehearsal must not hardcode root@surmount-1"
+    ++ need rehearsalScript "vendor_store=/mnt/hdd/projects/server/vendor/nix-store" "deploy-copy-rehearsal default vendor store drifted"
+    ++ need rehearsalScript "--store $(printf '%q' \"$vendor_store\") path-info -r" "deploy-copy-rehearsal must list the closure from the vendor --store"
+    ++ need rehearsalScript "path-info --stdin --json --json-format 2" "deploy-copy-rehearsal must read live path-info --stdin --json --json-format 2"
+    ++ need rehearsalScript ".version == 2" "deploy-copy-rehearsal must reject non --json-format 2 output"
+    ++ need rehearsalScript "jq -r --arg vendor" "deploy-copy-rehearsal must parse path-info JSON with jq"
+    ++ forbid rehearsalScript "grep" "deploy-copy-rehearsal must not grep JSON"
+    ++ need rehearsalScript "IdentityFile=\"$ssh_key\"" "deploy-copy-rehearsal must pass IdentityFile"
+    ++ need rehearsalScript "SURMOUNT_SSH_KEY:-$HOME/.ssh/id_ed25519" "deploy-copy-rehearsal key must default to HOME/.ssh/id_ed25519"
+    ++ need rehearsalScript "BatchMode=yes" "deploy-copy-rehearsal must use BatchMode=yes"
+    ++ need rehearsalScript "IdentitiesOnly=yes" "deploy-copy-rehearsal must use IdentitiesOnly=yes"
+    ++ need rehearsalScript "/nix/store/*) ;;" "deploy-copy-rehearsal must require a /nix/store toplevel"
+    ++ need rehearsalScript "already-present: " "deploy-copy-rehearsal must print already-present"
+    ++ need rehearsalScript "would-copy: " "deploy-copy-rehearsal must print would-copy"
+    ++ forbid rehearsalScript "nix copy" "deploy-copy-rehearsal must not copy"
+    ++ forbid rehearsalScript "ForwardAgent" "deploy-copy-rehearsal must not forward the agent"
+    ++ forbid rehearsalScript "nsenter" "deploy-copy-rehearsal must not nsenter"
+    ++ forbid rehearsalScript "deploy-rs-switch" "deploy-copy-rehearsal must not call deploy-rs-switch"
+    ++ forbid rehearsalScript "switch-to-configuration" "deploy-copy-rehearsal must not switch"
+    ++ forbid rehearsalScript "/home/hunter" "deploy-copy-rehearsal must not hardcode /home/hunter"
+    ++ need horizonHelper "just deploy-copy-rehearsal --host \"''\${target#root@}\" \"$activatable\"" "horizon helper must pass --host from target to deploy-copy-rehearsal";
 
   problems = bodyProblems ++ headerProblem ++ appProblems ++ replaceProblems ++ fileProblems;
 in

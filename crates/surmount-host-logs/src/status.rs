@@ -409,13 +409,26 @@ mod tests {
         );
     }
 
+    /// Write an executable script from a child sh, not from this process.
+    /// Tests run in parallel threads. If this process held the script's
+    /// write fd, a sibling test's fork could inherit it until exec, and
+    /// exec of the script fails with ETXTBSY (Text file busy). The child
+    /// owns the only write fd and has exited before the script runs.
     fn write_exec(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        let mut perm = std::fs::metadata(&path).unwrap().permissions();
-        perm.set_mode(0o755);
-        std::fs::set_permissions(&path, perm).unwrap();
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+            .arg("sh")
+            .arg(&path)
+            .arg(body)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "writing {} failed: {status}",
+            path.display()
+        );
         path
     }
 

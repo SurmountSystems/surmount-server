@@ -1,7 +1,6 @@
 //! Hermetic PATH-fixture tests ported from script/test-domain-audit.sh.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,6 +24,26 @@ fn scratch(label: &str) -> PathBuf {
     p
 }
 
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads; if this process held the write fd, a
+/// sibling test's fork could inherit it and exec of the fixture fails with
+/// ETXTBSY (Text file busy).
+fn write_exec(path: &std::path::Path, body: &str) {
+    let status = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
+}
+
 struct Harness {
     bin_dir: PathBuf,
     fixture: PathBuf,
@@ -39,9 +58,9 @@ impl Harness {
         fs::create_dir_all(&fixture).unwrap();
         let fixture_q = fixture.display().to_string();
         let dig = bin_dir.join("dig");
-        fs::write(
+        write_exec(
             &dig,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 set -eu
 FIXTURE={fixture_q:?}
@@ -70,11 +89,9 @@ f="$FIXTURE/$name/$rrtype"
 exit 0
 "#
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&dig, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let curl = bin_dir.join("curl");
-        fs::write(
+        write_exec(
             &curl,
             r#"#!/bin/sh
 set -eu
@@ -97,11 +114,9 @@ if [ "$have_write_out" = 1 ]; then
 fi
 exit 0
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let openssl = bin_dir.join("openssl");
-        fs::write(
+        write_exec(
             &openssl,
             r#"#!/bin/sh
 set -eu
@@ -123,9 +138,7 @@ if [ "${1:-}" = "x509" ]; then
 fi
 exit 0
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(&openssl, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         Self { bin_dir, fixture }
     }
 
@@ -491,4 +504,156 @@ fn check_tls_usage() {
     let h = Harness::new();
     let (rc, _) = h.run(&["check-tls"]);
     assert_eq!(rc, 2);
+}
+
+#[test]
+fn output_file_is_a_plain_text_copy_of_the_report() {
+    let h = Harness::new();
+    h.seed_apex_web("plain.test");
+    let out_file = scratch("output").join("report.txt");
+    let out_arg = out_file.display().to_string();
+    let (rc, out) = h.run(&["--output", &out_arg, "--timeout", "2", "plain.test"]);
+    let saved = fs::read_to_string(&out_file).expect("--output must write the report");
+    assert!(saved.starts_with("Domain posture audit\n"), "{saved}");
+    assert!(saved.contains("Target:      plain.test"), "{saved}");
+    assert!(
+        saved.contains("[PASS] Name servers are published"),
+        "{saved}"
+    );
+    for line in saved.lines() {
+        assert!(out.contains(line), "saved line missing from stdout: {line}");
+    }
+    assert!(!saved.contains('\u{1b}'), "report must be plain text");
+    assert_ne!(rc, 64);
+}
+
+#[test]
+fn output_file_write_failure_is_exit_64() {
+    let h = Harness::new();
+    h.seed_apex_web("plain.test");
+    let bad = scratch("output-bad").join("missing-dir").join("report.txt");
+    let bad_arg = bad.display().to_string();
+    let (rc, out) = h.run(&["--output", &bad_arg, "--timeout", "2", "plain.test"]);
+    assert_eq!(rc, 64, "{out}");
+    assert!(out.contains("could not write --output"), "{out}");
+}
+
+fn smtp_openssl(h: &Harness, exit: i32) -> PathBuf {
+    let log = h.bin_dir.join("openssl.args");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log:?}\nif [ \"$1\" = s_client ] && [ {exit} -ne 0 ]; then\n  echo 'verify error:num=62:hostname mismatch' >&2\nfi\nexit {exit}\n",
+        log = log.display().to_string(),
+    );
+    let openssl = h.bin_dir.join("openssl");
+    write_exec(&openssl, &script);
+    log
+}
+
+#[test]
+fn smtp_starttls_tests_the_lowest_preference_mx() {
+    let h = Harness::new();
+    h.seed_apex_web("smtp.test");
+    h.write_rr(
+        "smtp.test",
+        "MX",
+        &["20 backup.smtp.test.", "10 primary.smtp.test."],
+    );
+    h.write_rr("primary.smtp.test", "A", &["203.0.113.25"]);
+    h.write_rr("backup.smtp.test", "A", &["203.0.113.26"]);
+    let log = smtp_openssl(&h, 0);
+    let (_rc, out) = h.run(&["--smtp", "--timeout", "2", "smtp.test"]);
+    assert!(out.contains("4. SMTP STARTTLS"), "{out}");
+    assert!(
+        out.contains("[PASS] STARTTLS on primary.smtp.test:25"),
+        "{out}"
+    );
+    let args = fs::read_to_string(&log).unwrap();
+    assert!(
+        args.contains("s_client -starttls smtp -connect primary.smtp.test:25"),
+        "{args}"
+    );
+    assert!(
+        args.contains("-verify_hostname primary.smtp.test"),
+        "{args}"
+    );
+    assert!(args.contains("-verify_return_error"), "{args}");
+}
+
+#[test]
+fn smtp_starttls_failure_is_fail_and_without_flag_is_not_run() {
+    let h = Harness::new();
+    h.seed_apex_web("smtp.test");
+    h.write_rr("smtp.test", "MX", &["10 primary.smtp.test."]);
+    h.write_rr("primary.smtp.test", "A", &["203.0.113.25"]);
+    let log = smtp_openssl(&h, 1);
+    let (rc, out) = h.run(&["--smtp", "--timeout", "2", "smtp.test"]);
+    assert!(
+        out.contains(
+            "[FAIL] STARTTLS on primary.smtp.test:25 failed: verify error:num=62:hostname mismatch"
+        ),
+        "{out}"
+    );
+    assert_eq!(rc, 2, "{out}");
+    fs::remove_file(&log).unwrap();
+    let (_rc, out) = h.run(&["--timeout", "2", "smtp.test"]);
+    assert!(!out.contains("SMTP STARTTLS"), "{out}");
+    assert!(!log.exists(), "openssl must not run without --smtp");
+}
+
+/// Replace the harness curl: print WRITE_OUT on stdout, STDERR on stderr,
+/// and exit EXIT.
+fn https_curl(h: &Harness, write_out: &str, stderr: &str, exit: i32) {
+    let script = format!(
+        "#!/bin/sh\nprintf '%s' '{write_out}'\nprintf '%s\\n' '{stderr}' >&2\nexit {exit}\n"
+    );
+    write_exec(&h.bin_dir.join("curl"), &script);
+}
+
+#[test]
+fn https_reachable_2xx_is_pass() {
+    let h = Harness::new();
+    h.seed_apex_web("web.test");
+    let (_rc, out) = h.run(&["--static-site", "--timeout", "2", "web.test"]);
+    assert!(
+        out.contains("[PASS] HTTPS is reachable (code=200 remote=203.0.113.10"),
+        "{out}"
+    );
+    assert!(!out.contains("is not reachable"), "{out}");
+}
+
+#[test]
+fn https_curl_failure_is_fail() {
+    let h = Harness::new();
+    h.seed_apex_web("web.test");
+    https_curl(
+        &h,
+        "code=000 remote= connect=0.000s tls=0.000s total=2.000s redirects=0 final=https://web.test/",
+        "curl: (7) Failed to connect to web.test port 443: Connection refused",
+        7,
+    );
+    let (rc, out) = h.run(&["--static-site", "--timeout", "2", "web.test"]);
+    assert!(
+        out.contains("[FAIL] HTTPS https://web.test/ is not reachable: curl exited 7: curl: (7) Failed to connect"),
+        "{out}"
+    );
+    assert!(!out.contains("[PASS] HTTPS is reachable"), "{out}");
+    assert_eq!(rc, 2, "{out}");
+}
+
+#[test]
+fn https_5xx_final_status_is_fail() {
+    let h = Harness::new();
+    h.seed_apex_web("web.test");
+    https_curl(
+        &h,
+        "code=503 remote=203.0.113.10 connect=0.001s tls=0.002s total=0.003s redirects=0 final=https://web.test/",
+        "",
+        0,
+    );
+    let (rc, out) = h.run(&["--static-site", "--timeout", "2", "web.test"]);
+    assert!(
+        out.contains("[FAIL] HTTPS https://web.test/ is not reachable: final HTTP status \"503\""),
+        "{out}"
+    );
+    assert_eq!(rc, 2, "{out}");
 }

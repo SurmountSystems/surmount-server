@@ -363,12 +363,14 @@ where
             install_local(
                 &src_bytes,
                 &final_path,
-                dest,
                 &it.kind,
                 &it.host_path,
-                a.dry_run,
-                &a.client_ip,
-                &repo_root,
+                LocalTarget {
+                    dest_root: dest,
+                    repo_root: &repo_root,
+                    dry_run: a.dry_run,
+                    client_ip: &a.client_ip,
+                },
             )?;
         } else {
             install_remote(
@@ -597,16 +599,29 @@ fn require_regular_file(path: &Path, label: &str) -> Result<()> {
     Ok(())
 }
 
+/// Where and how install_local writes: the --dest-root, the public git
+/// work tree it must stay out of, --dry-run, and the Namecheap ClientIp.
+#[derive(Clone, Copy)]
+struct LocalTarget<'a> {
+    dest_root: &'a Path,
+    repo_root: &'a Path,
+    dry_run: bool,
+    client_ip: &'a str,
+}
+
 fn install_local(
     src: &[u8],
     final_path: &Path,
-    dest_root: &Path,
     kind: &str,
     host_path: &str,
-    dry_run: bool,
-    client_ip: &str,
-    repo_root: &Path,
+    target: LocalTarget<'_>,
 ) -> Result<()> {
+    let LocalTarget {
+        dest_root,
+        repo_root,
+        dry_run,
+        client_ip,
+    } = target;
     let final_canon = realpath_m(final_path);
     if is_public_product_path(final_path, repo_root)
         || is_public_product_path(&final_canon, repo_root)

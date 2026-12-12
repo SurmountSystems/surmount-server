@@ -43,10 +43,11 @@ pub(crate) fn pinned_nix_from(
     known: &Path,
     stores: &[PathBuf],
 ) -> Option<PathBuf> {
-    if let Some(path) = env_nix {
-        if path.is_file() && pinned_nix_version_ok(&path) {
-            return Some(path);
-        }
+    if let Some(path) = env_nix
+        && path.is_file()
+        && pinned_nix_version_ok(&path)
+    {
+        return Some(path);
     }
     if is_exec_file(known) && pinned_nix_version_ok(known) {
         return Some(known.to_path_buf());

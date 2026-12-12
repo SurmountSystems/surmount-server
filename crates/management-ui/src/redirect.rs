@@ -8,7 +8,6 @@
 //! This module only builds redirect targets and bind decisions.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
@@ -391,30 +390,6 @@ pub fn redirect_http_to_https(
 
     HttpToHttps::Redirect {
         location: https_location(&host_only, path, https_port),
-    }
-}
-
-/// Prefer 308 for method-preserving upgrade; 301 also common for permanent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RedirectStatus {
-    PermanentRedirect308,
-    /// Available for callers that want classic 301; product path uses 308.
-    #[allow(dead_code)]
-    MovedPermanently301,
-}
-
-impl RedirectStatus {
-    pub fn as_u16(self) -> u16 {
-        match self {
-            RedirectStatus::PermanentRedirect308 => 308,
-            RedirectStatus::MovedPermanently301 => 301,
-        }
-    }
-}
-
-impl fmt::Display for RedirectStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.as_u16())
     }
 }
 
@@ -974,12 +949,6 @@ mod tests {
             "services.example.test",
             "/"
         ));
-    }
-
-    #[test]
-    fn redirect_status_codes() {
-        assert_eq!(RedirectStatus::PermanentRedirect308.as_u16(), 308);
-        assert_eq!(RedirectStatus::MovedPermanently301.as_u16(), 301);
     }
 
     #[test]

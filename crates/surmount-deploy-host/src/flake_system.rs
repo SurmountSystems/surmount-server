@@ -43,10 +43,10 @@ pub fn flake_system_command() -> Command {
 /// Host `builtins.currentSystem` for `.#checks.<system>.*` installables.
 /// `CI_SYSTEM` wins when set. Spawn uses [`flake_system_command`].
 pub(crate) fn flake_system() -> Result<String, ToolError> {
-    if let Ok(sys) = env::var("CI_SYSTEM") {
-        if !sys.is_empty() {
-            return Ok(sys);
-        }
+    if let Ok(sys) = env::var("CI_SYSTEM")
+        && !sys.is_empty()
+    {
+        return Ok(sys);
     }
     let mut cmd = flake_system_command();
     let out = crate::audit_remote_nix::command_output(&mut cmd)?;

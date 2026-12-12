@@ -166,10 +166,10 @@ fn find_sites_dir(opts: &Opts) -> Result<PathBuf, SitesError> {
                 continue;
             }
             let base = ent.file_name().to_string_lossy().into_owned();
-            if let Some(vol) = base.split("volume=").nth(1) {
-                if vol.to_ascii_lowercase() == share_lc {
-                    return Ok(ent.path());
-                }
+            if let Some(vol) = base.split("volume=").nth(1)
+                && vol.to_ascii_lowercase() == share_lc
+            {
+                return Ok(ent.path());
             }
         }
     }

@@ -42,18 +42,18 @@ pub fn resolve_tool(name: &str) -> PathBuf {
     if name.contains('/') {
         return PathBuf::from(name);
     }
-    if name == "nix" {
-        if let Some(nix) = crate::pinned_nix::pinned_nix_executable() {
-            return nix;
-        }
+    if name == "nix"
+        && let Some(nix) = crate::pinned_nix::pinned_nix_executable()
+    {
+        return nix;
     }
     if name == "git" {
         return resolve_git();
     }
-    if let Some(found) = which_on_path(name) {
-        if name != "nix" || !crate::mail_host_nix_pin::is_determinate_nix_path(&found) {
-            return found;
-        }
+    if let Some(found) = which_on_path(name)
+        && (name != "nix" || !crate::mail_host_nix_pin::is_determinate_nix_path(&found))
+    {
+        return found;
     }
     let system = Path::new(SYSTEM_BIN).join(name);
     if is_exec_file(&system) {
@@ -69,10 +69,10 @@ pub fn resolve_tool(name: &str) -> PathBuf {
 /// vendor store the same way [`crate::pinned_nix::pinned_nix_executable`]
 /// finds vendor nix.
 fn resolve_git() -> PathBuf {
-    if let Some(found) = which_on_path("git") {
-        if git_survives_vendor_overlay(&found) {
-            return found;
-        }
+    if let Some(found) = which_on_path("git")
+        && git_survives_vendor_overlay(&found)
+    {
+        return found;
     }
     if let Some(git) = git_from_vendor_store() {
         return git;
@@ -172,17 +172,16 @@ pub(crate) fn child_path() -> std::ffi::OsString {
 /// git is the GC-safe lookup; wrap PATH NVMe git is not.
 pub(crate) fn child_path_with_git(git: &Path) -> std::ffi::OsString {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if git.is_file() {
-        if let Some(dir) = git.parent() {
-            dirs.push(dir.to_path_buf());
-        }
+    if git.is_file()
+        && let Some(dir) = git.parent()
+    {
+        dirs.push(dir.to_path_buf());
     }
-    if let Some(nix) = crate::pinned_nix::pinned_nix_executable() {
-        if let Some(dir) = nix.parent() {
-            if !dirs.iter().any(|have| have == dir) {
-                dirs.push(dir.to_path_buf());
-            }
-        }
+    if let Some(nix) = crate::pinned_nix::pinned_nix_executable()
+        && let Some(dir) = nix.parent()
+        && !dirs.iter().any(|have| have == dir)
+    {
+        dirs.push(dir.to_path_buf());
     }
     if let Some(path) = env::var_os("PATH") {
         for dir in env::split_paths(&path) {

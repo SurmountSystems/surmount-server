@@ -41,20 +41,10 @@ edition = "2024"
 # SPDX: https://spdx.org/licenses/Unlicense.html
 license = "Unlicense"
 
-# Style lints that exploded under rustc 1.95 + edition 2024. Safety stays
-# deny via `cargo clippy -- -D warnings` (unused, types, ETXTBSY-class bugs).
+# Default rustc and clippy lints, no allows. Member crates inherit this
+# with `[lints] workspace = true`; `cargo clippy -- -D warnings` fixes
+# what the lints reveal instead of silencing them.
 [workspace.lints.clippy]
-collapsible_if = "allow"
-needless_bool = "allow"
-if_same_then_else = "allow"
-manual_pattern_char_comparison = "allow"
-too_many_arguments = "allow"
-nonminimal_bool = "allow"
-large_enum_variant = "allow"
-unnecessary_unwrap = "allow"
-manual_contains = "allow"
-manual_range_contains = "allow"
-while_let_on_iterator = "allow"
 
 [workspace.dependencies]
 axum = "0.8"

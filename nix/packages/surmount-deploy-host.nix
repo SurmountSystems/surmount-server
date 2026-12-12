@@ -33,6 +33,9 @@ let
       # deploy_rs_stages_path_flake_with_host_local include_str and runs the
       # deploy-rs path: flake staging script.
       || (type == "regular" && builtins.baseNameOf path == "deploy-rs-stage-path-flake.sh")
+      # nix_path_info_uses_json_format_2 include_str of the
+      # deploy-copy-rehearsal app body.
+      || (type == "regular" && builtins.baseNameOf path == "deploy-copy-rehearsal.sh")
       # dest-contract unsigned_vendor_cargo_not_imported include_str of
       # repo justfile. filterCargoSources drops files with no suffix.
       || (type == "regular" && builtins.baseNameOf path == "justfile");

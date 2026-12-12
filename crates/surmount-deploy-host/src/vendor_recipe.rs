@@ -183,15 +183,21 @@ def rows:
 [ rows | .drvPath // .drv // empty ] | .[]
 "#;
 
+/// Empty `nix path-info --json --json-format 2` document. Written when
+/// path-info is skipped or fails, so NAR_LOOKUP still sees format 2.
+const PATH_INFO_EMPTY: &str = "{\"info\":{},\"storeDir\":\"/nix/store\",\"version\":2}\n";
+
+/// `nix path-info --json --json-format 2`: `.info` keys are store path
+/// base names and `.storeDir` is the prefix. Any other shape is an error.
 const NAR_LOOKUP: &str = r#"
-def rows:
-  if type == "array" then .[]
-  elif type == "object" then
-    to_entries[]
-    | { path: .key }
-      + (if (.value | type) == "object" then .value else {} end)
-  else empty end;
-[ rows | select(.narHash == $nar) | .path ] | map(select(. != null and . != "")) | first // empty
+if type == "object" and .version == 2 and (.info | type) == "object" and (.storeDir | type) == "string"
+then .storeDir as $dir
+  | [ .info | to_entries[]
+      | select((.value | type) == "object" and .value.narHash == $nar)
+      | "\($dir)/\(.key)" ]
+  | first // empty
+else error("path-info.json is not nix path-info --json-format 2 output")
+end
 "#;
 
 struct Ctx {
@@ -226,7 +232,7 @@ pub fn run() -> Result<(), ToolError> {
         fetch_archive(&ctx)?;
     } else {
         write_text(&ctx.work.join("archive-by-rel.json"), "{}\n")?;
-        write_text(&ctx.work.join("path-info.json"), "[]\n")?;
+        write_text(&ctx.work.join("path-info.json"), PATH_INFO_EMPTY)?;
     }
     let input_count = export_inputs(&ctx, &prev, &plan)?;
     eprintln!("just vendor: {input_count} flake inputs are real directories under vendor/inputs.");
@@ -504,10 +510,8 @@ fn plan_needs(ctx: &Ctx, prev: &Prev, rels: &[String]) -> Result<Plan, ToolError
         let real = is_real_dir(&dest);
         let fetch = if real && prev.stub_no_hash {
             false
-        } else if real && have == nar && !nar.is_empty() {
-            false
         } else {
-            true
+            !(real && have == nar && !nar.is_empty())
         };
         need.insert(rel.clone(), fetch);
     }
@@ -564,12 +568,12 @@ fn fetch_archive(ctx: &Ctx) -> Result<(), ToolError> {
     let info = ctx.work.join("path-info.json");
     let info_err = ctx.work.join("path-info.err");
     let mut info_cmd = ctx.nix();
-    info_cmd.args(["path-info", "--json", "--all"]);
+    info_cmd.args(["path-info", "--json", "--json-format", "2", "--all"]);
     info_cmd.stdout(Stdio::from(File::create(&info)?));
     info_cmd.stderr(Stdio::from(File::create(&info_err)?));
     let info_status = info_cmd.status()?;
     if !info_status.success() {
-        write_text(&info, "[]\n")?;
+        write_text(&info, PATH_INFO_EMPTY)?;
     }
     Ok(())
 }
@@ -641,10 +645,7 @@ fn export_one_input(ctx: &Ctx, rel: &str, nar: &str, dest: &Path) -> Result<bool
         eprintln!("just vendor: no store directory for input {rel}");
         return Ok(false);
     };
-    if export_tree(&phys, dest, &ctx.inputs, &ctx.sources).is_err() {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(!export_tree(&phys, dest, &ctx.inputs, &ctx.sources).is_err())
 }
 
 fn resolve_store_dir(ctx: &Ctx, logical: &str) -> Option<PathBuf> {
@@ -735,10 +736,10 @@ fn realise_fixed_outputs(
     let index = ctx.work.join("drv-index.json");
     if let Ok(rows) = jq_lines(&index, r#".[] | select(.isFod)"#, &[]) {
         for row in rows {
-            if let Ok(drv) = jq_stdin_r(".drv", &row) {
-                if !drv.is_empty() {
-                    allowed.insert(drv);
-                }
+            if let Ok(drv) = jq_stdin_r(".drv", &row)
+                && !drv.is_empty()
+            {
+                allowed.insert(drv);
             }
         }
     }
@@ -1310,10 +1311,10 @@ fn export_tree(src: &Path, dest: &Path, inputs: &Path, sources: &Path) -> Result
         ));
     }
     let mut src_real = src.to_path_buf();
-    if is_symlink(&src_real) {
-        if let Ok(target) = readlink_f(&src_real) {
-            src_real = target;
-        }
+    if is_symlink(&src_real)
+        && let Ok(target) = readlink_f(&src_real)
+    {
+        src_real = target;
     }
     if !src_real.is_dir() {
         eprintln!(
@@ -1359,10 +1360,10 @@ fn export_output(
     let Some(mut phys) = phys else {
         return Err(fail(1, "just vendor: fixed-output output is missing"));
     };
-    if is_symlink(&phys) {
-        if let Ok(target) = readlink_f(&phys) {
-            phys = target;
-        }
+    if is_symlink(&phys)
+        && let Ok(target) = readlink_f(&phys)
+    {
+        phys = target;
     }
     let _ = rm_rf(dest);
     let _ = fs::create_dir_all(dest);

@@ -217,17 +217,17 @@ fn run_deploy(opts: DeployOpts) -> Result<(), ToolError> {
         hostname: &hostname,
         euid: local_on_target::current_euid(),
     };
-    if !opts.skip_sync {
-        if let Some(argv) = tree_rsync_argv(&repo_root, &opts.target, &opts.remote_dir, here) {
-            ssh_run(
-                &opts.target,
-                &format!("mkdir -p {}", shell_quote(&opts.remote_dir)),
-            )?;
-            run_tree_rsync(
-                &argv,
-                local_on_target::rsync_invokes_ssh(&opts.target, here),
-            )?;
-        }
+    if !opts.skip_sync
+        && let Some(argv) = tree_rsync_argv(&repo_root, &opts.target, &opts.remote_dir, here)
+    {
+        ssh_run(
+            &opts.target,
+            &format!("mkdir -p {}", shell_quote(&opts.remote_dir)),
+        )?;
+        run_tree_rsync(
+            &argv,
+            local_on_target::rsync_invokes_ssh(&opts.target, here),
+        )?;
     }
 
     if opts.host_local.is_some() && !opts.skip_host_local_check {
@@ -343,14 +343,13 @@ fn run_deploy(opts: DeployOpts) -> Result<(), ToolError> {
         // process even if the booted generation matches and smoke exits 0.
         let mut detail =
             format!("nix build failed (exit {rebuild_rc}); post-switch smoke exit={smoke_rc}");
-        if smoke_rc == 0 {
-            if let Some(built_n) = built_generation {
-                if read_profile_generation(&opts.target) == Some(built_n) {
-                    detail.push_str(&format!(
-                        "; generation {built_n} is the generation the switch built"
-                    ));
-                }
-            }
+        if smoke_rc == 0
+            && let Some(built_n) = built_generation
+            && read_profile_generation(&opts.target) == Some(built_n)
+        {
+            detail.push_str(&format!(
+                "; generation {built_n} is the generation the switch built"
+            ));
         }
         detail.push_str(" (activation may still have applied; inspect host)");
         return Err(ToolError::fail(detail));
@@ -381,16 +380,16 @@ fn smoke_remote_command(smoke: &str) -> String {
 }
 
 fn resolve_secrets_install() -> Result<PathBuf, ToolError> {
-    if let Ok(p) = env::var("SURMOUNT_DEPLOY_SECRETS_INSTALL") {
-        if !p.is_empty() {
-            let pb = PathBuf::from(&p);
-            if pb.is_file() {
-                return Ok(pb);
-            }
-            return Err(ToolError::fail(format!(
-                "secrets-install bridge missing: {p}"
-            )));
+    if let Ok(p) = env::var("SURMOUNT_DEPLOY_SECRETS_INSTALL")
+        && !p.is_empty()
+    {
+        let pb = PathBuf::from(&p);
+        if pb.is_file() {
+            return Ok(pb);
         }
+        return Err(ToolError::fail(format!(
+            "secrets-install bridge missing: {p}"
+        )));
     }
     if let Ok(p) = which("secrets-install-host") {
         return Ok(p);
@@ -432,10 +431,10 @@ fn target_user_is_root(target: &str) -> bool {
 }
 
 fn operator_ssh_identity(target: &str) -> Option<PathBuf> {
-    if let Ok(p) = env::var("SURMOUNT_DEPLOY_SSH_IDENTITY") {
-        if !p.is_empty() {
-            return Some(PathBuf::from(p));
-        }
+    if let Ok(p) = env::var("SURMOUNT_DEPLOY_SSH_IDENTITY")
+        && !p.is_empty()
+    {
+        return Some(PathBuf::from(p));
     }
     if !target_user_is_root(target) {
         return None;

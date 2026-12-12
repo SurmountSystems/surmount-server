@@ -862,13 +862,10 @@ pub struct IssuedCert {
 pub struct IssueRequest {
     pub domains: Vec<String>,
     /// Contact for live account create (`instant-acme`). Unused by mock issuer.
-    #[allow(dead_code)]
     pub email: String,
     /// ACME directory URL for live issuer. Unused by mock issuer.
-    #[allow(dead_code)]
     pub directory_url: String,
     /// Host path for account credentials JSON. Unused by mock issuer.
-    #[allow(dead_code)]
     pub account_credentials_path: PathBuf,
 }
 
@@ -1914,9 +1911,10 @@ pub fn issuer_from_config(acme: &AcmeConfig) -> Result<Option<Box<dyn AcmeIssuer
 }
 
 /// Let's Encrypt directory URL helpers (ops docs + tests). Not auto-selected.
-#[allow(dead_code)]
 pub mod directories {
-    /// Staging (rate-limit friendly). Prefer first on a new host.
+    /// Staging (rate-limit friendly). Prefer first on a new host. Only the
+    /// tests name it; operators pass it via SURMOUNT_ACME_DIRECTORY.
+    #[cfg(test)]
     pub const LETS_ENCRYPT_STAGING: &str = "https://acme-staging-v02.api.letsencrypt.org/directory";
     /// Production (ops residual; use staging first).
     pub const LETS_ENCRYPT_PRODUCTION: &str = "https://acme-v02.api.letsencrypt.org/directory";

@@ -53,11 +53,11 @@ pub fn classify_invocation(args: &[String]) -> (Dispatch, Vec<String>) {
     if is_dispatch_name(&argv0) && argv0 != "surmount-deploy-host" {
         return (dispatch_for(&argv0), strip_leading_ddash(rest));
     }
-    if let Some(first) = rest.first() {
-        if is_dispatch_name(first) {
-            let name = first.clone();
-            return (dispatch_for(&name), strip_leading_ddash(rest[1..].to_vec()));
-        }
+    if let Some(first) = rest.first()
+        && is_dispatch_name(first)
+    {
+        let name = first.clone();
+        return (dispatch_for(&name), strip_leading_ddash(rest[1..].to_vec()));
     }
     (Dispatch::NotOurs, rest)
 }
@@ -1322,10 +1322,10 @@ fn run_btop(args: &[String]) -> Result<(), ToolError> {
 
 fn run_host_status(args: &[String]) -> Result<(), ToolError> {
     let mut target = env::var("SURMOUNT_DEPLOY_TARGET").unwrap_or_default();
-    if target.is_empty() {
-        if let Some(from_file) = target_from_agent_env() {
-            target = from_file;
-        }
+    if target.is_empty()
+        && let Some(from_file) = target_from_agent_env()
+    {
+        target = from_file;
     }
     let mut rest = args.to_vec();
     if rest.first().map(String::as_str) == Some("--target") {
@@ -1354,10 +1354,10 @@ fn run_host_status(args: &[String]) -> Result<(), ToolError> {
 
 fn run_scram(args: &[String]) -> Result<(), ToolError> {
     let mut target = env::var("SURMOUNT_DEPLOY_TARGET").unwrap_or_default();
-    if target.is_empty() {
-        if let Some(from_file) = target_from_agent_env() {
-            target = from_file;
-        }
+    if target.is_empty()
+        && let Some(from_file) = target_from_agent_env()
+    {
+        target = from_file;
     }
     let mut rest = args.to_vec();
     if rest.first().map(String::as_str) == Some("--target") {

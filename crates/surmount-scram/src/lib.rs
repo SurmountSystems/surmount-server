@@ -111,7 +111,7 @@ pub fn parse_status(text: &str, pid: i32) -> Option<Proc> {
 
 pub fn is_protected(p: &Proc) -> bool {
     let c = p.comm.as_str();
-    PROTECTED_COMMS.iter().any(|n| c == *n)
+    PROTECTED_COMMS.contains(&c)
 }
 
 pub fn is_hog(p: &Proc, cfg: &Cfg) -> bool {

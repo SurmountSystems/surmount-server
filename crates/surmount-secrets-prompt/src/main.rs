@@ -334,7 +334,16 @@ fn run() -> Result<()> {
             tld,
             user_name,
         } => collect_namecheap(
-            &cli, &host, api_user, client_ip, domain, sld, tld, user_name,
+            &cli,
+            &host,
+            NamecheapFlags {
+                api_user,
+                client_ip,
+                domain,
+                sld,
+                tld,
+                user_name,
+            },
         )?,
         KindCmd::ShcApi {
             api_base,
@@ -462,7 +471,6 @@ fn resolve_host(cli: &Cli) -> Result<String> {
     Ok(host.trim().to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_shc(
     cli: &Cli,
     host: &str,
@@ -530,17 +538,26 @@ fn collect_shc(
     build_shc_body(&fields)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn collect_namecheap(
-    cli: &Cli,
-    host: &str,
-    api_user: &Option<String>,
-    client_ip: &Option<String>,
-    domain: &Option<String>,
-    sld: &Option<String>,
-    tld: &Option<String>,
-    user_name: &Option<String>,
-) -> Result<String> {
+/// `namecheap-api` subcommand flags (each may still be prompted for).
+#[derive(Clone, Copy)]
+struct NamecheapFlags<'a> {
+    api_user: &'a Option<String>,
+    client_ip: &'a Option<String>,
+    domain: &'a Option<String>,
+    sld: &'a Option<String>,
+    tld: &'a Option<String>,
+    user_name: &'a Option<String>,
+}
+
+fn collect_namecheap(cli: &Cli, host: &str, flags: NamecheapFlags<'_>) -> Result<String> {
+    let NamecheapFlags {
+        api_user,
+        client_ip,
+        domain,
+        sld,
+        tld,
+        user_name,
+    } = flags;
     if cli.generate {
         bail!("--generate is not valid for namecheap-api (paste ApiKey only)");
     }

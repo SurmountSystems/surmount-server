@@ -951,6 +951,11 @@ The standing four-step law is this:
 `just deploy-copy-rehearsal` runs before `--to daemon`. Dry-run writes
 live `/nix/store` and does not switch `/nix/var/nix/profiles/system`,
 `/run/current-system`, or services.
+`just deploy-copy-rehearsal` is one line onto
+`nix run .#deploy-copy-rehearsal -- --host HOST TOPLEVEL`
+(`nix/deploy-copy-rehearsal.nix`, mkPkgsBare writeShellApplication). The
+pipeline passes `--host` from its target. jq parses live
+`nix path-info --json --json-format 2` on horizon.
 
 Horizon exact-syncs `~/.local/share/surmount/host-local` onto
 `/root/surmount-server/host-local`. That copy must not leave stray
