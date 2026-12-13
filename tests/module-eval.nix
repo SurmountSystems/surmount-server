@@ -2264,10 +2264,11 @@ let
     assert sc.ProtectSystem == "strict";
     "t34b-stalwart-state-and-log-dirs-ok";
 
-  # Stage 3 of the 0.16 to 1.x store migration on the mail sample host:
-  # 1.x engine on db-v1, the skipped-object accept, the one-restart role
-  # permission update, and db-v1 modes matching the 0.16 store (0750 dir,
-  # 0600 files). The old store keeps no tmpfiles line, so nothing touches it.
+  # Stage 4 of the 0.16 to 1.x store migration on the mail sample host:
+  # 1.x engine on db-v1, the skipped-object accept, and db-v1 modes matching
+  # the 0.16 store (0750 dir, 0600 files). Role-permission update is off
+  # after the first 1.x start. The old store keeps no tmpfiles line, so
+  # nothing touches it.
   t34g-mail-vps-stalwart-v1-cutover =
     let
       e = evalSurmount {
@@ -2279,21 +2280,26 @@ let
       env = e.config.systemd.services.stalwart-mail.environment;
       dataDir = toString st.dataDir;
       v1 = "${dataDir}/db-v1";
+      etc = e.config.environment.etc;
+      webuiPlanEntry = etc."surmount/stalwart/webui-resource.ndjson" or null;
+      webuiPlanText = etcEntryText webuiPlanEntry;
     in
     assert failedAssertions e == [ ];
     assert m.cutover;
     assert m.acceptSkippedObjects;
-    assert m.updateRolePermissions;
+    assert !m.updateRolePermissions;
     assert dataDir == "/var/lib/stalwart-mail";
     assert toString st.storePath == v1;
     assert toString m.v1StorePath == v1;
     assert st.package.pname == "stalwart-mail-v1-fake";
     assert st.package.version == "1.2.4";
-    assert env.STALWART_UPDATE_ROLE_PERMISSIONS == "true";
+    assert !(env ? STALWART_UPDATE_ROLE_PERMISSIONS);
     assert builtins.elem "d '${v1}' 0750 stalwart-mail stalwart-mail - -" rules;
     assert builtins.elem "Z '${v1}/*' ~0700 stalwart-mail stalwart-mail - -" rules;
     assert
       !(builtins.any (r: lib.hasInfix "'${dataDir}/db'" r || lib.hasInfix "'${dataDir}/db/*'" r) rules);
+    assert webuiPlanEntry != null;
+    assert lib.hasInfix "file:///etc/surmount/stalwart/webui.zip" webuiPlanText;
     "t34g-mail-vps-stalwart-v1-cutover-ok";
 
   # H3: explicit empty recoveryAdminEnvFile opts out of unit EnvironmentFile.

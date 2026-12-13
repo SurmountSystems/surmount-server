@@ -196,12 +196,10 @@
     # stalwart-mail stopped; the switch starts the 1.x engine on that store.
     # acceptSkippedObjects: the final report was read (2 x:SpamTrainingSample
     # objects whose blobs are missing in the 0.16 store, 21 unreadable 0.16
-    # settings objects). updateRolePermissions is for the first 1.x start
-    # only; remove it in the next deploy.
+    # settings objects).
     stalwartStoreMigrate = {
       cutover = true;
       acceptSkippedObjects = true;
-      updateRolePermissions = true;
     };
 
     # Legacy / extra domains (SPF/DKIM/DMARC each).

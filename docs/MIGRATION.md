@@ -327,24 +327,48 @@ after migration and a working Log tracer.
 
 ### Cutover runbook (each step needs the operator's go)
 
-1. Fresh cold backup of `/var/lib/stalwart-mail` (stop, `cp -a`, start,
+Steps 1 through 4 are done. Stalwart 1.2.4 is live on surmount-1
+(`system-84-link`). Cut over 2026-12-12 19:08:34 MST. Steps 5 and 6 are
+Stage 4 post-cutover procedure. They are not claimed done. Live apply is a
+parallel contract.
+
+1. Done. Fresh cold backup of `/var/lib/stalwart-mail` (stop, `cp -a`, start,
    `SHA256SUMS`), as on 2026-12-12.
-2. On surmount-1, `stalwart-migrate prepare` then `run` into
+2. Done. On surmount-1, `stalwart-migrate prepare` then `run` into
    `/var/lib/stalwart-mail/db-v1` with `--owner <stalwart-mail uid:gid>`. Live
    mail keeps running; `--max-ops-per-sec` limits the read load. Repeat `run`
    as often as wanted. It is incremental.
-3. `systemctl stop stalwart-mail`, then `stalwart-migrate run --final --yes
-   --allow-errors` and `verify`. Only the unexplained-mismatch count must be 0.
-4. Set `cutover = true`, `acceptSkippedObjects = true`,
+3. Done. `systemctl stop stalwart-mail`, then `stalwart-migrate run --final
+   --yes --allow-errors` and `verify`. Only the unexplained-mismatch count must
+   be 0.
+4. Done. Set `cutover = true`, `acceptSkippedObjects = true`,
    `updateRolePermissions = true` in the host profile, `just deploy-dry-run`,
    `just deploy`. The switch starts 1.2.4 on `db-v1`. Check `journalctl -u
    stalwart-mail`, the listeners, and that the search index rebuild progresses.
-5. `stalwart-cli apply --file /etc/surmount/stalwart/report-delivery-schedule.ndjson`.
-6. Remove `updateRolePermissions`, deploy again.
-7. Keep `/var/lib/stalwart-mail/db` (0.16) and the cold backup until 1.x is
-   confirmed. Rollback before users depend on 1.x: previous NixOS generation
-   (it still runs 0.16.27 on the untouched `db`). After that, `stalwart-migrate
-   rollback` copies a v1 store into a new 0.16 store.
+   1.2.4 is live on surmount-1 (`system-84-link`). Cut over 2026-12-12
+   19:08:34 MST.
+5. Stage 4 post-cutover procedure (not claimed done; live apply is a parallel
+   contract). Apply `/etc/surmount/stalwart/report-delivery-schedule.ndjson`
+   and `/etc/surmount/stalwart/allowed-ip-google-mail.ndjson` with
+   `stalwart-cli apply` after `--dry-run`. Then `stalwart-cli create
+   Action/ReloadSettings`. Clear quoted Gmail `209.85.*` `BlockedIp` auto-bans.
+   Pin Application `resourceUrl` to `file:///etc/surmount/stalwart/webui.zip`.
+   Then `stalwart-cli create Action/UpdateApps`. Do not run an extra
+   `systemctl restart` of `stalwart-mail`.
+6. Stage 4 post-cutover procedure (not claimed done; live apply is a parallel
+   contract). Remove `updateRolePermissions` from
+   `hosts/mail-vps/configuration.nix`. The Operator GPG-signs on HB-1. The
+   Agent runs `just deploy-dry-run`. The Operator runs `just deploy` (that
+   deploy is the single `stalwart-mail` restart). After that restart, check
+   `journalctl -u stalwart-mail --since <post-deploy-restart-ts>` and
+   `/var/log/stalwart/stalwart.log.<UTC-date>` for zero `smtp.id-not-found` /
+   report strategy warnings, zero `209.85.*` `security.ip-blocked`, and zero
+   GitHub `webui.zip` fetches.
+7. Keep `/var/lib/stalwart-mail/db` (0.16) and the 2026-12-12 cold backup
+   until the operator confirms 1.x. Rollback before users depend on 1.x:
+   previous NixOS generation (it still runs 0.16.27 on the untouched `db`).
+   After that, `stalwart-migrate rollback` copies a v1 store into a new 0.16
+   store.
 
 Users sign in again for OAuth clients, and CalDAV, CardDAV and WebDAV clients
 fetch their data once more.

@@ -198,6 +198,9 @@ in
           # every DMARC/TLS report logs "Strategy not found" and is never sent.
           "surmount/stalwart/report-delivery-schedule.ndjson".source =
             ../nix/stalwart/report-delivery-schedule.ndjson;
+          # 1.x Application resourceUrl must stay on the Nix-managed zip.
+          "surmount/stalwart/webui-resource.ndjson".source =
+            ../nix/stalwart/webui-resource.ndjson;
           "surmount/stalwart/README-free-public-443.txt".source = ../nix/stalwart/README-free-public-443.txt;
           # DKIM Day-1: Ed25519 example apply plan + host runbook (operator
           # applies after valid stalwart-token). Private key is Domain B path,
