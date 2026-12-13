@@ -182,7 +182,9 @@ let
   # Complete management-publish config. No private keys or .onion addresses.
   # state_dir points at onionServiceStateDir so HS identity + HS instance state
   # live under the deploy-secrets host path. cache_dir stays under stateDir.
-  artiConfig = pkgs.writeText "surmount-arti.toml" ''
+  # Plain text (not a derivation) so evaluation can read it with no build;
+  # environment.etc derives the store path from .text.
+  artiConfigText = ''
     # Surmount Arti HS management-publish config (generated).
     # No private keys in this file. Onion service identity lives under
     # onionServiceStateDir on the host (deploy secrets; never in git).
@@ -371,7 +373,7 @@ in
       description = "Surmount Arti hidden service";
     };
 
-    environment.etc."surmount/arti.toml".source = artiConfig;
+    environment.etc."surmount/arti.toml".text = artiConfigText;
     environment.etc."surmount/onion-site-nicknames.json".text = publicOnionNicknamesJson;
 
     # Process cache under stateDir. HS state dir is operator deploy secrets:
@@ -437,7 +439,7 @@ in
       # watch_configuration is false and enable_pow cannot change at runtime,
       # so a new arti.toml must restart the unit (a changed log level did not
       # apply on the 2026-12-12 deploy without this).
-      restartTriggers = [ artiConfig ];
+      restartTriggers = [ config.environment.etc."surmount/arti.toml".source ];
       # Fail closed if HS identity dir is missing (deploy secrets on host).
       # Condition failure => inactive (dead), not restart loop.
       # NOTE: existence only; ownership must allow User=surmount-arti to write

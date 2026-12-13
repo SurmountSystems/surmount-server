@@ -69,11 +69,10 @@ let
     && lib.hasInfix "." h;
   staticVhostsJsonMap = lib.mapAttrs (_n: v: v.root) ui.staticVhosts;
   staticVhostReadPaths = lib.unique (map (v: v.root) (lib.attrValues ui.staticVhosts));
-  staticVhostsFile =
-    if ui.staticVhosts == { } then
-      ""
-    else
-      "${pkgs.writeText "surmount-static-vhosts.json" (builtins.toJSON staticVhostsJsonMap)}";
+  # JSON hostname -> root map as an /etc file (like onion-site-nicknames.json),
+  # so evaluation reads the text with no build and the unit restarts on change.
+  staticVhostsEtcName = "surmount/static-vhosts.json";
+  staticVhostsFile = if ui.staticVhosts == { } then "" else "/etc/${staticVhostsEtcName}";
   extraMailHostnamesCsv = lib.concatStringsSep "," (lib.filter (h: h != "") ui.extraMailHostnames);
   # HTTP-01 webroot. Empty option uses stateDir/acme-http01. The renew
   # timer and the :80 listener share this directory. Not a Namecheap path.
@@ -974,6 +973,10 @@ in
       ui.listenMode == "https" && !ui.allowCleartextHttpsEscape
     ) [ 443 ];
 
+    environment.etc.${staticVhostsEtcName} = mkIf (staticVhostsFile != "") {
+      text = builtins.toJSON staticVhostsJsonMap;
+    };
+
     users.groups.surmount-ui = { };
     users.groups.surmount-tls = { };
     users.users.surmount-ui = {
@@ -995,6 +998,10 @@ in
         wants = lib.optionals ac.nftHelper [ "surmount-nft-ban-helper.socket" ];
         unitConfig = unitConfig;
         serviceConfig = serviceConfig;
+        # Both files are read at process start through env paths under /etc.
+        restartTriggers =
+          lib.optional (staticVhostsFile != "") config.environment.etc.${staticVhostsEtcName}.source
+          ++ lib.optional hs.enable config.environment.etc."surmount/onion-site-nicknames.json".source;
       };
     }
     // lib.optionalAttrs http01Renew {

@@ -124,8 +124,8 @@ let
 
   # extra is surmount attrs. Optional __extraModules: list of extra NixOS modules
   # (for host-level services.* mkForce, etc.) stripped before surmount merge.
-  evalSurmount =
-    extra:
+  evalSurmountWith =
+    overlays: extra:
     let
       extraModules = extra.__extraModules or [ ];
       surmountExtra = builtins.removeAttrs extra [ "__extraModules" ];
@@ -150,14 +150,7 @@ let
             # so it is not an input of that derivation. Those overlays
             # have to be on this list. pins stays after noHaskell so
             # the scrubbed systemdLibs is what the hook wraps.
-            nixpkgs.overlays = [
-              fakeOverlay
-              noHaskellOverlay
-              glibcHeaderGenOverlay
-              tzdataOverlay
-              pinsOverlay
-            ]
-            ++ lib.optional (glibc244Overlay != null) glibc244Overlay;
+            nixpkgs.overlays = overlays;
             nixpkgs.config.allowUnfree = false;
             system.stateVersion = "26.05";
             networking.hostName = "surmount-eval";
@@ -187,7 +180,40 @@ let
       ++ extraModules;
     };
 
+  # The mail-host package set: noHaskell and pins refuse python3 (the mail
+  # host has no Python), so a module that pulls python3 into its module
+  # arguments cannot be evaluated with it. Every contract uses this set.
+  evalSurmount = evalSurmountWith (
+    [
+      fakeOverlay
+      noHaskellOverlay
+      glibcHeaderGenOverlay
+      tzdataOverlay
+      pinsOverlay
+    ]
+    ++ lib.optional (glibc244Overlay != null) glibc244Overlay
+  );
+
+  # Stock package set (fake leaf packages only). The transitional nginx edge
+  # (surmount.web.enable) evaluates services.nginx, which needs python3, so
+  # its contracts cannot use the mail-host set. The mail host never enables it.
+  evalSurmountStock = evalSurmountWith [ fakeOverlay ];
+
   failedAssertions = eval: builtins.filter (a: !a.assertion) eval.config.assertions;
+
+  # Text of an environment.etc entry, or "" for a missing entry. An entry set
+  # through .text yields its string with no build (its .source is a derivation,
+  # so reading that would be import-from-derivation and drags in the whole
+  # stdenv). Only an entry with no .text is read from .source, which is a
+  # store copy of a repo file (a path literal in the module), not a build.
+  etcEntryText =
+    entry:
+    if entry == null then
+      ""
+    else if entry.text != null then
+      entry.text
+    else
+      builtins.readFile entry.source;
 
   # --- contracts -------------------------------------------------------------
 
@@ -274,15 +300,7 @@ let
       etc = e.config.environment.etc;
       planEntry = etc."surmount/stalwart/free-public-443-for-axum-edge.ndjson" or null;
       readmeEntry = etc."surmount/stalwart/README-free-public-443.txt" or null;
-      planText =
-        if planEntry == null then
-          ""
-        else if planEntry ? source then
-          builtins.readFile planEntry.source
-        else if planEntry ? text then
-          planEntry.text
-        else
-          "";
+      planText = etcEntryText planEntry;
       fw = e.config.networking.firewall.allowedTCPPorts;
     in
     assert planEntry != null;
@@ -304,15 +322,7 @@ let
       e = evalSurmount { };
       etc = e.config.environment.etc;
       readmeEntry = etc."surmount/stalwart/README-mailbox-password-argon2id.txt" or null;
-      readmeText =
-        if readmeEntry == null then
-          ""
-        else if readmeEntry ? source then
-          builtins.readFile readmeEntry.source
-        else if readmeEntry ? text then
-          readmeEntry.text
-        else
-          "";
+      readmeText = etcEntryText readmeEntry;
     in
     assert readmeEntry != null;
     assert lib.hasInfix "argon2id" readmeText;
@@ -385,7 +395,7 @@ let
         artiHiddenService.enable = true;
         artiHiddenService.startDaemon = false;
       };
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       backend = e.config.environment.etc."surmount/arti-backend-target".text;
     in
     assert failedAssertions e == [ ];
@@ -476,7 +486,7 @@ let
         };
         managementUi.extraMailHostnames = [ "mail.cryptoquick.com" ];
       };
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       nick = e.config.surmount.artiHiddenService.nickname;
       apex = e.config.surmount.primaryDomain;
       www = "www.${apex}";
@@ -487,14 +497,9 @@ let
       nickLine = lib.findFirst (s: lib.hasPrefix "SURMOUNT_ONION_SITE_NICKNAMES_FILE=" s) null envList;
       nickPath =
         if nickLine == null then "" else lib.removePrefix "SURMOUNT_ONION_SITE_NICKNAMES_FILE=" nickLine;
-      nickEtc = e.config.environment.etc."surmount/onion-site-nicknames.json" or { };
-      nickJson =
-        if nickEtc ? text && nickEtc.text != null && nickEtc.text != "" then
-          builtins.unsafeDiscardStringContext nickEtc.text
-        else if nickEtc ? source && nickEtc.source != null then
-          builtins.unsafeDiscardStringContext (builtins.readFile nickEtc.source)
-        else
-          "";
+      nickJson = builtins.unsafeDiscardStringContext (
+        etcEntryText (e.config.environment.etc."surmount/onion-site-nicknames.json" or null)
+      );
       nickMap = if nickJson == "" then { } else builtins.fromJSON nickJson;
       apexNick = nickMap.${apex} or "";
       wwwNick = nickMap.${www} or "";
@@ -543,7 +548,7 @@ let
       };
       failed = failedAssertions e;
       svc = e.config.systemd.services.surmount-arti-hidden-service;
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       hsDir = e.config.surmount.artiHiddenService.onionServiceStateDir;
     in
     assert failed == [ ];
@@ -574,7 +579,7 @@ let
         artiHiddenService.startDaemon = true;
       };
       failed = failedAssertions e;
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       backend = e.config.environment.etc."surmount/arti-backend-target".text;
       svc = e.config.systemd.services.surmount-arti-hidden-service;
       count = needle: lib.length (lib.splitString needle toml) - 1;
@@ -615,7 +620,7 @@ let
         artiHiddenService.introRateLimit.burst = 50;
         artiHiddenService.vanguards.mode = "lite";
       };
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
     in
     assert failedAssertions e == [ ];
     assert lib.hasInfix "enable_pow = false\n" toml;
@@ -752,7 +757,7 @@ let
         artiHiddenService.enable = true;
         artiHiddenService.backendUnixSocket = "/run/surmount/management-ui.sock";
       };
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       backend = e.config.environment.etc."surmount/arti-backend-target".text;
     in
     assert failedAssertions e == [ ];
@@ -781,7 +786,7 @@ let
         artiHiddenService.publishStalwartAdmin = true;
         artiHiddenService.publishStalwartJmap = true;
       };
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       backend = e.config.environment.etc."surmount/arti-backend-target".text;
       # Count onion_services table headers (management nickname only).
       nick = e.config.surmount.artiHiddenService.nickname;
@@ -807,7 +812,7 @@ let
         managementUi.port = 9099;
         managementUi.listenAddress = "127.0.0.1";
       };
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       backend = e.config.environment.etc."surmount/arti-backend-target".text;
     in
     assert failedAssertions e == [ ];
@@ -863,7 +868,7 @@ let
       failed = failedAssertions e;
       svc = e.config.systemd.services.surmount-arti-hidden-service;
       backend = e.config.environment.etc."surmount/arti-backend-target".text;
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
     in
     assert failed == [ ];
     assert e.config.systemd.services ? surmount-arti-hidden-service;
@@ -980,7 +985,7 @@ let
         managementUi.tlsKeyPath = "/run/surmount-secrets/tls/key.pem";
       };
       env = e.config.systemd.services.surmount-management-ui.serviceConfig.Environment;
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       backend = e.config.environment.etc."surmount/arti-backend-target".text;
       isMismatch = w: lib.hasInfix "cleartext" w && lib.hasInfix "artiHiddenService" w;
     in
@@ -1061,7 +1066,7 @@ let
       };
       isMismatch = w: lib.hasInfix "cleartext" w && lib.hasInfix "artiHiddenService" w;
       envAuto = eAuto.config.systemd.services.surmount-management-ui.serviceConfig.Environment;
-      tomlAuto = builtins.readFile eAuto.config.environment.etc."surmount/arti.toml".source;
+      tomlAuto = etcEntryText eAuto.config.environment.etc."surmount/arti.toml";
     in
     assert failedAssertions eEscape == [ ];
     assert failedAssertions eOffUi == [ ];
@@ -1076,7 +1081,7 @@ let
     assert lib.hasInfix "127.0.0.1:8091" tomlAuto;
     # UDS backend marker present; no auto cleartext bind when UDS explicit.
     assert lib.hasInfix "unix:/run/surmount/management-ui.sock" (
-      builtins.readFile eUds.config.environment.etc."surmount/arti.toml".source
+      etcEntryText eUds.config.environment.etc."surmount/arti.toml"
     );
     assert
       !(builtins.any (
@@ -1139,7 +1144,7 @@ let
         managementUi.tlsKeyPath = "/run/surmount-secrets/tls/key.pem";
       };
       env = e.config.systemd.services.surmount-management-ui.serviceConfig.Environment;
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       backend = e.config.environment.etc."surmount/arti-backend-target".text;
     in
     assert failedAssertions e == [ ];
@@ -1434,7 +1439,7 @@ let
   # Documented shape: UI loopback http behind nginx (not public https).
   t11-web-dual-run-escape-nginx-on =
     let
-      e = evalSurmount {
+      e = evalSurmountStock {
         web.enable = true;
         managementUi.enable = true;
         managementUi.listenMode = "http";
@@ -1457,7 +1462,7 @@ let
   # Dual-run + public Axum HTTPS must fail closed (two owners of :443).
   t12-dual-run-public-https-asserts =
     let
-      ePort = evalSurmount {
+      ePort = evalSurmountStock {
         web.enable = true;
         managementUi.enable = true;
         managementUi.listenMode = "https";
@@ -1466,7 +1471,7 @@ let
         managementUi.tlsCertPath = "/run/surmount-secrets/tls/cert.pem";
         managementUi.tlsKeyPath = "/run/surmount-secrets/tls/key.pem";
       };
-      ePublic = evalSurmount {
+      ePublic = evalSurmountStock {
         web.enable = true;
         managementUi.enable = true;
         managementUi.listenMode = "https";
@@ -1476,7 +1481,7 @@ let
         managementUi.tlsKeyPath = "/run/surmount-secrets/tls/key.pem";
       };
       # Loopback https on non-443 is allowed (nginx still public edge).
-      eOk = evalSurmount {
+      eOk = evalSurmountStock {
         web.enable = true;
         managementUi.enable = true;
         managementUi.listenMode = "https";
@@ -1579,7 +1584,7 @@ let
   # public https is a separate mutex, so use loopback https non-443.
   t14-dual-run-redirect-mutex-asserts =
     let
-      e = evalSurmount {
+      e = evalSurmountStock {
         web.enable = true;
         managementUi.enable = true;
         managementUi.listenMode = "https";
@@ -2322,15 +2327,7 @@ let
       etc = e.config.environment.etc;
       planEntry = etc."surmount/stalwart/mail-plane-tls-le-pems.example.ndjson" or null;
       readmeEntry = etc."surmount/stalwart/README-mail-plane-tls.txt" or null;
-      planText =
-        if planEntry == null then
-          ""
-        else if planEntry ? source then
-          builtins.readFile planEntry.source
-        else if planEntry ? text then
-          planEntry.text
-        else
-          "";
+      planText = etcEntryText planEntry;
     in
     assert failedAssertions e == [ ];
     assert e.config.users.groups ? surmount-tls;
@@ -2401,15 +2398,7 @@ let
       e = evalSurmount { };
       etc = e.config.environment.etc;
       entry = etc."xdg/btop/btop.conf" or null;
-      text =
-        if entry == null then
-          ""
-        else if entry ? source then
-          builtins.readFile entry.source
-        else if entry ? text then
-          entry.text
-        else
-          "";
+      text = etcEntryText entry;
       rules = e.config.systemd.tmpfiles.rules;
     in
     assert entry != null;
@@ -2428,15 +2417,7 @@ let
       e = evalSurmount { };
       etc = e.config.environment.etc;
       entry = etc."xdg/btop/btop.conf" or null;
-      text =
-        if entry == null then
-          ""
-        else if entry ? source then
-          builtins.readFile entry.source
-        else if entry ? text then
-          entry.text
-        else
-          "";
+      text = etcEntryText entry;
     in
     assert entry != null;
     assert lib.hasInfix "use_fstab = true" text;
@@ -2453,15 +2434,7 @@ let
     let
       e = evalSurmount { };
       entry = e.config.environment.etc."surmount/root-justfile" or null;
-      text =
-        if entry == null then
-          ""
-        else if entry ? source then
-          builtins.readFile entry.source
-        else if entry ? text then
-          entry.text
-        else
-          "";
+      text = etcEntryText entry;
       rules = e.config.systemd.tmpfiles.rules;
       pkgsList = map (p: p.pname or p.name or "") e.config.environment.systemPackages;
     in
@@ -2747,14 +2720,7 @@ let
     let
       entry = e.config.environment.etc.${name} or null;
     in
-    if entry == null then
-      ""
-    else if entry ? source then
-      builtins.readFile entry.source
-    else if entry ? text then
-      entry.text
-    else
-      "";
+    etcEntryText entry;
 
   # SHC ticket 261: ssh-ng builder path gets MemoryMax + about-95-percent
   # CPU/RAM/storage guards. Mail/critical units stay unstarved.
@@ -3091,19 +3057,23 @@ let
       roList = map (p: builtins.unsafeDiscardStringContext (toString p)) (
         if builtins.isList ro then ro else [ ro ]
       );
-      # Keep store context on the writeText path so eval can realize the JSON.
+      # The env value is the /etc path; the JSON text is the etc entry's text.
       fileLine = lib.findFirst (s: lib.hasPrefix "SURMOUNT_STATIC_VHOSTS_FILE=" s) null envList;
       jsonPath =
         if fileLine == null then "" else lib.removePrefix "SURMOUNT_STATIC_VHOSTS_FILE=" fileLine;
-      jsonBody =
-        if jsonPath == "" then "" else builtins.unsafeDiscardStringContext (builtins.readFile jsonPath);
+      jsonBody = builtins.unsafeDiscardStringContext (
+        etcEntryText (e.config.environment.etc."surmount/static-vhosts.json" or null)
+      );
     in
     assert failedAssertions e == [ ];
     assert lib.hasInfix "SURMOUNT_STATIC_VHOSTS_FILE=" envBlob;
-    assert jsonPath != "";
+    assert jsonPath == "/etc/surmount/static-vhosts.json";
     assert lib.hasInfix "extra.example.test" jsonBody;
     assert lib.hasInfix extraRoot jsonBody;
     assert lib.hasInfix "www.extra.example.test" jsonBody;
+    # The env value is an /etc path, so a changed map must restart the unit.
+    assert builtins.elem e.config.environment.etc."surmount/static-vhosts.json".source
+      e.config.systemd.services.surmount-management-ui.restartTriggers;
     assert builtins.any (p: p == extraRoot) roList;
     "t41-static-vhosts-env-and-readonly-paths-ok";
 
@@ -3120,8 +3090,9 @@ let
       fileLine = lib.findFirst (s: lib.hasPrefix "SURMOUNT_STATIC_VHOSTS_FILE=" s) null envList;
       jsonPath =
         if fileLine == null then "" else lib.removePrefix "SURMOUNT_STATIC_VHOSTS_FILE=" fileLine;
-      jsonBody =
-        if jsonPath == "" then "" else builtins.unsafeDiscardStringContext (builtins.readFile jsonPath);
+      jsonBody = builtins.unsafeDiscardStringContext (
+        etcEntryText (e.config.environment.etc."surmount/static-vhosts.json" or null)
+      );
       keepRoots = [
         "/var/lib/surmount/static-sites/cryptoquick"
         "/var/lib/surmount/static-sites/baxterartworks"
@@ -3155,7 +3126,7 @@ let
     in
     assert failedAssertions e == [ ];
     assert lib.hasInfix "SURMOUNT_STATIC_VHOSTS_FILE=" envBlob;
-    assert jsonPath != "";
+    assert jsonPath == "/etc/surmount/static-vhosts.json";
     assert lib.all (p: builtins.any (r: r == p) roList) keepRoots;
     assert lib.all (p: !(builtins.any (r: r == p) roList)) dropRoots;
     assert lib.all (h: lib.hasInfix h jsonBody) keepHosts;
@@ -3612,16 +3583,11 @@ let
       };
       env = e.config.systemd.services.surmount-management-ui.serviceConfig.Environment;
       envList = if builtins.isList env then env else [ env ];
-      nickEtc = e.config.environment.etc."surmount/onion-site-nicknames.json" or { };
-      nickJson =
-        if nickEtc ? text && nickEtc.text != null && nickEtc.text != "" then
-          builtins.unsafeDiscardStringContext nickEtc.text
-        else if nickEtc ? source && nickEtc.source != null then
-          builtins.unsafeDiscardStringContext (builtins.readFile nickEtc.source)
-        else
-          "";
+      nickJson = builtins.unsafeDiscardStringContext (
+        etcEntryText (e.config.environment.etc."surmount/onion-site-nicknames.json" or null)
+      );
       nickMap = if nickJson == "" then { } else builtins.fromJSON nickJson;
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       portalNick = nickMap."splora.surmount.systems" or "";
     in
     assert failedAssertions e == [ ];
@@ -3801,6 +3767,9 @@ let
           gitTextMarkedPython dep
         else if builtins.isAttrs dep then
           gitTextMarkedPython (dep.name or "") || gitTextMarkedPython (dep.pname or "")
+        else if builtins.isPath dep then
+          # A setup hook script, such as separate-debug-info.sh, is a path.
+          gitTextMarkedPython (toString dep)
         else
           true;
       gitEdgeList =
@@ -3996,7 +3965,7 @@ let
   # Dual-run escape only. The mail sample keeps web.enable false (t63).
   t64-nginx-no-public-stalwart-admin =
     let
-      e = evalSurmount {
+      e = evalSurmountStock {
         web.enable = true;
         managementUi.enable = true;
         managementUi.listenMode = "http";
@@ -4082,7 +4051,7 @@ let
         artiHiddenService.startDaemon = false;
       };
       scOf = name: e.config.systemd.services.${name}.serviceConfig;
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
       speedtestTimer = e.config.systemd.timers.surmount-speedtest.timerConfig;
       artiDaemon = e.config.systemd.services.surmount-arti-hidden-service or null;
       # `or` must end the binding. Nix parses `attr or default == value` as `attr or (default == value)` even inside parentheses.
@@ -4209,7 +4178,7 @@ let
         artiHiddenService.packageIsOnionServiceCapable = true;
       };
       sc = e.config.systemd.services.surmount-arti-hidden-service.serviceConfig;
-      toml = builtins.readFile e.config.environment.etc."surmount/arti.toml".source;
+      toml = etcEntryText e.config.environment.etc."surmount/arti.toml";
     in
     assert failedAssertions e == [ ];
     assert
@@ -4965,6 +4934,10 @@ let
     "t73b-mail-vps-qemu-ga-no-python3-ok";
 
   results = [
+    # t74 is first so a libkmod.so.2 miss fails before the closure walk.
+    t74-mail-vps-classic-initrd
+    t73-no-haskell-mail-host-closure
+    t73b-mail-vps-qemu-ga-no-python3
     t1-defaults
     t1b-p1-free-443-plan-and-firewall
     t1c-mailbox-password-argon2id-readme
@@ -5103,19 +5076,12 @@ let
     t70-laptop-renew-example-journal
     t71-splora-popular-scripts-journal-burst
     t72-nix-daemon-journal-when-builder-on
-    t73-no-haskell-mail-host-closure
-    t73b-mail-vps-qemu-ga-no-python3
-    t74-mail-vps-classic-initrd
   ];
 in
 {
   inherit results;
-  # t74 is first so a libkmod.so.2 miss fails before the closure walk.
-  ok = [
-    t74-mail-vps-classic-initrd
-    t73-no-haskell-mail-host-closure
-    t73b-mail-vps-qemu-ga-no-python3
-  ];
+  # Every test: the flake check forces this whole list.
+  ok = results;
   inherit t41b-static-vhosts-default-proven-roots;
   inherit
     t53-splora-ui-extra-groups-when-both-on
