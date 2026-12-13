@@ -63,6 +63,13 @@ let
     };
     stalwart-cli = prev.writeShellScriptBin "stalwart-cli" "exit 0";
     stalwart-migrate = prev.writeShellScriptBin "stalwart-migrate" "exit 0";
+    # Cutover target (hosts/mail-vps sets stalwartStoreMigrate.cutover).
+    # version is what the module's minimum-version assertion reads; exit 3
+    # keeps its store path distinct from the 0.16 fake.
+    stalwart-mail-v1 = (prev.writeShellScriptBin "stalwart" "exit 3") // {
+      pname = "stalwart-mail-v1-fake";
+      version = "1.2.4";
+    };
     # mail.nix puts pkgs.vandelay on systemPackages. t36 (and any
     # systemPackages walk) forces that attr; keep it a cheap fake.
     vandelay = prev.writeShellScriptBin "vandelay" "exit 0";
@@ -2249,11 +2256,45 @@ let
     assert sc.StateDirectory == "stalwart-mail";
     assert sc.StateDirectoryMode == "0750";
     assert builtins.elem "d '${dataDir}' 0750 stalwart-mail stalwart-mail - -" rules;
+    assert builtins.elem "d '${dataDir}/db' 0750 stalwart-mail stalwart-mail - -" rules;
+    assert builtins.elem "Z '${dataDir}/db/*' ~0700 stalwart-mail stalwart-mail - -" rules;
     assert sc.LogsDirectory == "stalwart";
     assert sc.LogsDirectoryMode == "0750";
     assert builtins.elem "e /var/log/stalwart - - - 30d -" rules;
     assert sc.ProtectSystem == "strict";
     "t34b-stalwart-state-and-log-dirs-ok";
+
+  # Stage 3 of the 0.16 to 1.x store migration on the mail sample host:
+  # 1.x engine on db-v1, the skipped-object accept, the one-restart role
+  # permission update, and db-v1 modes matching the 0.16 store (0750 dir,
+  # 0600 files). The old store keeps no tmpfiles line, so nothing touches it.
+  t34g-mail-vps-stalwart-v1-cutover =
+    let
+      e = evalSurmount {
+        __extraModules = [ ../hosts/mail-vps/configuration.nix ];
+      };
+      m = e.config.surmount.stalwartStoreMigrate;
+      st = e.config.services.stalwart;
+      rules = e.config.systemd.tmpfiles.rules;
+      env = e.config.systemd.services.stalwart-mail.environment;
+      dataDir = toString st.dataDir;
+      v1 = "${dataDir}/db-v1";
+    in
+    assert failedAssertions e == [ ];
+    assert m.cutover;
+    assert m.acceptSkippedObjects;
+    assert m.updateRolePermissions;
+    assert dataDir == "/var/lib/stalwart-mail";
+    assert toString st.storePath == v1;
+    assert toString m.v1StorePath == v1;
+    assert st.package.pname == "stalwart-mail-v1-fake";
+    assert st.package.version == "1.2.4";
+    assert env.STALWART_UPDATE_ROLE_PERMISSIONS == "true";
+    assert builtins.elem "d '${v1}' 0750 stalwart-mail stalwart-mail - -" rules;
+    assert builtins.elem "Z '${v1}/*' ~0700 stalwart-mail stalwart-mail - -" rules;
+    assert
+      !(builtins.any (r: lib.hasInfix "'${dataDir}/db'" r || lib.hasInfix "'${dataDir}/db/*'" r) rules);
+    "t34g-mail-vps-stalwart-v1-cutover-ok";
 
   # H3: explicit empty recoveryAdminEnvFile opts out of unit EnvironmentFile.
   t34b-stalwart-recovery-envfile-default-empty =
@@ -5014,6 +5055,7 @@ let
     t33b-acme-off-no-acme-tmpfiles
     t34-stalwart-recovery-envfile-path-only
     t34b-stalwart-state-and-log-dirs
+    t34g-mail-vps-stalwart-v1-cutover
     t34b-stalwart-recovery-envfile-default-empty
     t34c-stalwart-recovery-envfile-bad-path-asserts
     t34d-stalwart-recovery-extra-env-password-asserts

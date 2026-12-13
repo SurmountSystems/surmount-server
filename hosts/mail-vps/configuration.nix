@@ -190,6 +190,20 @@
     servicesHostname = "services.surmount.systems";
     acmeEmail = "admin@surmount.systems";
 
+    # Stalwart 0.16 to 1.x store cutover (modules/stalwart-store-migrate.nix,
+    # runbook in docs/MIGRATION.md). Deploy this only after the final
+    # stalwart-migrate run --final into /var/lib/stalwart-mail/db-v1 with
+    # stalwart-mail stopped; the switch starts the 1.x engine on that store.
+    # acceptSkippedObjects: the final report was read (2 x:SpamTrainingSample
+    # objects whose blobs are missing in the 0.16 store, 21 unreadable 0.16
+    # settings objects). updateRolePermissions is for the first 1.x start
+    # only; remove it in the next deploy.
+    stalwartStoreMigrate = {
+      cutover = true;
+      acceptSkippedObjects = true;
+      updateRolePermissions = true;
+    };
+
     # Legacy / extra domains (SPF/DKIM/DMARC each).
     additionalDomains = [
       # "old-brand.example"

@@ -304,6 +304,14 @@ in
     systemd.tmpfiles.rules = [
       "d '${cfg.dataDir}' 0750 ${cfg.user} ${cfg.group} - -"
       "d '${cfg.storePath}' 0750 ${cfg.user} ${cfg.group} - -"
+      # Store files match the 0.16 store on surmount-1: 0600 files, owner
+      # stalwart-mail. The unit's UMask 0077 gives that to files the engine
+      # writes. stalwart-migrate --owner sets owner only and left 0644 files
+      # in db-v1 (2026-12-12). Z on the glob is a separate path from the d
+      # line above, so the two lines do not conflict. "~" keeps the execute
+      # bits a file already has: files (no x bits) become 0600, and any
+      # subdirectory would become 0700, never a non-searchable 0600.
+      "Z '${cfg.storePath}/*' ~0700 ${cfg.user} ${cfg.group} - -"
       # Age-based cleanup only (type e: adjust an existing directory, never
       # create it). LogsDirectory below creates it and owns its mode.
       "e /var/log/stalwart - - - ${cfg.logRetention} -"
