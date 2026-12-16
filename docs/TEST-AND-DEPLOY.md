@@ -9,15 +9,22 @@ Those failures belong on the agent. The operator runs the real switch
 in section 5 after the agent has already reported those gates green,
 and keeps Eternal Terminal open so activation cannot strand the box.
 
-**Last updated:** 2026-10-23 (this flake does not take grok-oss or tau
-inputs). Prior 2026-10-12. Update, audit, test, and switch is the
-command block below. `just publish` publishes static sites.
-`just deploy` is `nix run .#deploy` and that app execs deploy-rs for
-node mail-vps. `just deploy-dry-run` stays the nixos-rebuild dry-run
-and is not deploy-rs. `just deploy-host` stays surmount-deploy-host.
+**Last updated:** 2026-12-15 (bus-relay rotate-key is `nix run
+.#surmount-bus-relay -- rotate-key`; [bus-relay.md](bus-relay.md)).
+Prior 2026-12-13 (host channel nixos-unstable a349d4b3;
+`just deploy` and `just deploy-dry-run` share the four-step pipeline;
+laptop `nix run .#deploy` is the old miss). Prior 2026-10-23 (this flake
+does not take grok-oss or tau inputs). Prior 2026-10-12. Update, audit,
+test, and switch is the command block below. `just publish` publishes
+static sites. `just deploy` and `just deploy-dry-run` are `nix run
+--builders '' .#<recipe>` onto `surmount-deploy-host`. They share one
+pipeline. The last-step difference is deploy-rs `--dry-activate` versus
+a real switch. `just deploy-host` stays surmount-deploy-host. A green
+dry-run is not a successful deploy.
 
 Companions: [OPS.md](OPS.md), [deploy-host-local.md](deploy-host-local.md),
-[SECRETS.md](SECRETS.md), [hygiene.md](hygiene.md), [../AGENTS.md](../AGENTS.md).
+[SECRETS.md](SECRETS.md), [hygiene.md](hygiene.md), [../AGENTS.md](../AGENTS.md),
+[bus-relay.md](bus-relay.md).
 
 ---
 
@@ -54,7 +61,7 @@ and tests run on surmount-1.
 `just check-remote` and `nix build` on horizon are the laptop Nix client. That client copies the closure back and uses horizon's network. Do not run them for this mail-host check. SSH to surmount-1 and run the build there. The SSH channel carries the log, not the store. Dependencies are fetched by surmount-1 onto `/mnt/hdd`.
 
 `nix run .#update-flakes` walks every `flake.nix`. A branch input
-keeps its URL. `nixpkgs` stays `release-26.11`. `advisory-db` and
+keeps its URL. `nixpkgs` stays `nixos-unstable`. `advisory-db` and
 `surmount-site` stay branch URLs. Their locks move when the command
 runs `nix flake lock --update-input`. A commit pin is a `github:` URL
 whose last path segment is a 40-hex commit. The command leaves that
@@ -131,7 +138,7 @@ reason. Eval, remote CI, and dry-run are not secrets custody.
 
 | Who | Does | Does not |
 |-----|------|----------|
-| Agent | **All of sections 2, 3, and 4**, including every named `nix eval` and `just check-remote` and `just deploy-dry-run`. Report pass or fail with the store path or the named error. GitHub issues on plan Approve and on bug reports (screenshots attached). GitHub pull request after the operator has signed and pushed a git-flow feature branch. Laptop Let's Encrypt `--issue` when this laptop already has the Namecheap env files (do not print the env). | Laptop `cargo`, `rustc`, `BUILD_LOCAL=true`. Real `just deploy`, and real `just deploy-host` without `--dry-run`, unless the operator overrides. `just deploy` execs deploy-rs (`nix run .#deploy`, `--skip-checks`, node mail-vps). `just deploy-host` without `--dry-run` runs surmount-deploy-host and activates the host. Those are different programs. Both are real switches. Agents must not run either. `just deploy-dry-run` and `just deploy-host -- --dry-run` stay the dry-run. `git commit`, GPG sign, `git push`. Reboot. Invent secrets, cookie bytes, or JSON-RPC addresses. Asking the operator to run eval or `check-remote` so the operator can see the error. |
+| Agent | **All of sections 2, 3, and 4**, including every named `nix eval` and `just check-remote` and `just deploy-dry-run`. Report pass or fail with the store path or the named error. GitHub issues on plan Approve and on bug reports (screenshots attached). GitHub pull request after the operator has signed and pushed a git-flow feature branch. Laptop Let's Encrypt `--issue` when this laptop already has the Namecheap env files (do not print the env). | Laptop `cargo`, `rustc`, `BUILD_LOCAL=true`. Real `just deploy`, and real `just deploy-host` without `--dry-run`, unless the operator overrides. `just deploy` is `nix run --builders '' .#deploy` onto surmount-deploy-host (four-step pipeline). Laptop `nix run .#deploy` is the old miss. `just deploy-host` without `--dry-run` runs surmount-deploy-host and activates the host. Those are different programs. Both are real switches. Agents must not run either. `just deploy-dry-run` and `just deploy-host -- --dry-run` stay the dry-run. `git commit`, GPG sign, `git push`. Reboot. Invent secrets, cookie bytes, or JSON-RPC addresses. Asking the operator to run eval or `check-remote` so the operator can see the error. |
 | Operator | Eternal Terminal window before a switch. Real `just deploy` (no `--dry-run`) after the agent reports dry-run green. GPG-signed commit and `git push` on a git-flow `feature/` or `bugfix/` branch. Place cookie files and other Domain B secrets the agent cannot create. | Run section 2, 3, or 4 in order to discover CI or eval failures. Leave the only SSH session as the one that started `nixos-rebuild switch`. |
 
 Laptop = this session host. It is not the remote builder.
@@ -282,8 +289,14 @@ The aggregate `checks.<system>.ci` constituents are:
 - `packages.management-ui` (the UI binary)
 - `management-ui-test`
 - `e2e-pure-test`
+- `rustcFloor.destTests` (A1 1.99.1 listings fail store-path identity)
+- `rustc-floor-identity` and `rustc-floor-identity-a1` (horizon dest-eval of store-path identity; a1 must throw)
+- `rustc-floor-mail-vps` (the mail-vps nixosConfiguration toplevel, deployed to host surmount-1, via `pkgs.closureInfo` store-paths against pinned rustc/cargo/rustc-wrapper 1.100.1; the ELF is the builder)
 - `module-eval-contract`
+- `mail-host-ripgrep`
+- `crane-cargo-cli-execute`
 - `deploy-secrets-contract`
+- `just-recipe-bodies-contract`
 - `arti-module-contract`
 - `arti-onion-package-contract`
 - `public-site-package-contract`
@@ -295,7 +308,7 @@ The aggregate `checks.<system>.ci` constituents are:
 Not in `ci` (do not treat these as the quality bar):
 
 - `just e2e-host` (needs `SURMOUNT_E2E_HOST=1` and `SURMOUNT_E2E_BASE_URL`)
-- mail-vm / Stalwart FOD / `#mail-vps` toplevel
+- mail-vm / Stalwart FOD
 - starting Splora indexers
 - the real `nixos-rebuild switch`
 
@@ -415,7 +428,7 @@ green, including the exact dry-run command and exit 0.
 just deploy
 ```
 
-`just deploy` execs deploy-rs (`nix run .#deploy`, `--skip-checks`, node mail-vps). The next command is a different program. `just deploy-host` without `--dry-run` runs surmount-deploy-host and activates the host. Both are real switches. Agents must not run either. `just deploy-dry-run` and `just deploy-host -- --dry-run` stay the dry-run. `just deploy-host` has no default target:
+`just deploy` is `nix run --builders '' .#deploy` onto surmount-deploy-host (four-step pipeline). Laptop `nix run .#deploy` is the old miss. The next command is a different program. `just deploy-host` without `--dry-run` runs surmount-deploy-host and activates the host. Both are real switches. Agents must not run either. `just deploy-dry-run` and `just deploy-host -- --dry-run` stay the dry-run. `just deploy-host` has no default target:
 
 ```bash
 just deploy-host -- --target root@surmount-1 --host-local /home/hunter/.local/share/surmount/host-local
@@ -554,6 +567,19 @@ Pass `--hook` so extra-zone TXT uses `acme-dns-hook-namecheap-dispatch`.
 `--live` does not add missing names. Namecheap ClientIp is laptop
 egress. Do not mint a second certificate.
 
+### 6.7 Bus relay webhook key (rotate-key)
+
+Living doc: [bus-relay.md](bus-relay.md). There is no just recipe. Run
+as root on **surmount-1**. Horizon holds no webhook key. New key on
+stdin:
+
+```bash
+nix run .#surmount-bus-relay -- rotate-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
+```
+
+Then restart `surmount-bus-relay.service` so LoadCredential picks up
+the new file.
+
 ---
 
 ## 7. Git with a collaborating peer
@@ -580,7 +606,7 @@ egress. Do not mint a second certificate.
 - Laptop `cargo test`, `cargo clippy`, `cargo build` for this repo's
   quality bar.
 - Two live `just check-remote` processes.
-- Agents must not run real `just deploy` unless the operator overrides. `just deploy` execs deploy-rs (`nix run .#deploy`, `--skip-checks`, node mail-vps). `just deploy-host` without `--dry-run` runs surmount-deploy-host and activates the host. Those are different programs. Both are real switches. Agents must not run either. `just deploy-dry-run` and `just deploy-host -- --dry-run` stay the dry-run.
+- Agents must not run real `just deploy` unless the operator overrides. `just deploy` is `nix run --builders '' .#deploy` onto surmount-deploy-host (four-step pipeline). Laptop `nix run .#deploy` is the old miss. `just deploy-host` without `--dry-run` runs surmount-deploy-host and activates the host. Those are different programs. Both are real switches. Agents must not run either. `just deploy-dry-run` and `just deploy-host -- --dry-run` stay the dry-run.
 - Secrets, PEMs, cookie bytes, tokens, provisioned IPs in git, issues,
   or chat.
 - Reboot.

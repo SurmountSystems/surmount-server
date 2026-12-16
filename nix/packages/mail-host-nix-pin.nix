@@ -8,7 +8,7 @@
 # Store path is a string, not a Nix path, so flake eval on horizon
 # does not require that path. Runtime on surmount-1 execs it.
 #
-# Do not import glibc244Overlay here. That overlay rebuilds stdenv.
+# Do not import glibc-2.44-overlay.nix here. Host nixpkgs glibc is already 2.44.
 {
   storeDir = "/nix/store/4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0";
   nix = "/nix/store/4pzvkzvvx1v1kx1vjxscaza7nqkk8ls6-nix-2.36.0/bin/nix";

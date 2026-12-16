@@ -12,15 +12,16 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+
+use surmount_deploy_host::deploy_pipeline::stage_path_flake;
 
 const APP: &str = include_str!("../../../nix/deploy-app.nix");
 const FLAKE: &str = include_str!("../../../flake.nix");
-const STAGE: &str = include_str!("../../../nix/deploy-rs-stage-path-flake.sh");
+const PIPELINE: &str = include_str!("../src/deploy_pipeline.rs");
 const STAGING_DIR: &str = "/root/surmount-path-flake";
 const HOST_LOCAL_DEFAULT: &str = "/root/surmount-server/host-local";
 const FAKE_KEY: &str =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDESTCONTRACTFAKEKEYNOTREAL0000000000 test\n";
+    "ssh-ed25519 testonlynotalivekeyxxxxxxxxxxxxxxxxxxxxxxxx dest-contract@test\n";
 
 fn repo_file(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -46,15 +47,27 @@ fn write(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
 }
 
-fn run_stage(checkout: &Path, staging: &Path, host_local: &Path) -> Output {
-    Command::new("bash")
-        .arg(repo_file("nix/deploy-rs-stage-path-flake.sh"))
-        .arg(checkout)
-        .arg(staging)
-        .arg(host_local)
-        .arg(repo_file("nix/path-flake-rsync-excludes.txt"))
-        .output()
-        .expect("bash from PATH must run the staging script")
+struct StageOut {
+    success: bool,
+    stderr: String,
+}
+
+fn run_stage(checkout: &Path, staging: &Path, host_local: &Path) -> StageOut {
+    match stage_path_flake(
+        checkout,
+        staging,
+        host_local,
+        &repo_file("nix/path-flake-rsync-excludes.txt"),
+    ) {
+        Ok(()) => StageOut {
+            success: true,
+            stderr: String::new(),
+        },
+        Err(e) => StageOut {
+            success: false,
+            stderr: e.to_string(),
+        },
+    }
 }
 
 fn fixture_checkout(root: &Path) -> PathBuf {
@@ -173,12 +186,13 @@ fn deploy_app_evaluates_path_flake_of_staging_not_vendor_checkout() {
         "host-local source must default to {HOST_LOCAL_DEFAULT} and be overridable"
     );
     assert!(
-        APP.contains("${./deploy-rs-stage-path-flake.sh}")
+        APP.contains("rsync -a --no-owner --no-group")
             && APP.contains("${./path-flake-rsync-excludes.txt}"),
-        "deploy-app.nix must run the shared staging script with the shared exclude list"
+        "deploy-app.nix must stage with rsync --no-owner --no-group and the shared exclude list"
     );
     assert!(
-        STAGE.contains("--exclude-from=\"$excludes\"") && STAGE.contains("--exclude /host-local/"),
+        PIPELINE.contains("--exclude-from=\"$excludes\"")
+            && PIPELINE.contains("--exclude /host-local/"),
         "staging must use the shared exclude list and never copy the vendor checkout's host-local/"
     );
     assert!(
@@ -199,11 +213,7 @@ fn staging_holds_canonical_host_local_and_no_vendor_git_target_result() {
     write(&staging.join("host-local/STALE"), "stale\n");
 
     let out = run_stage(&checkout, &staging, &host_local);
-    assert!(
-        out.status.success(),
-        "staging must succeed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.success, "staging must succeed: {}", out.stderr);
     let mode = fs::metadata(&staging).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700, "staging directory must be 0700");
     assert!(staging.join("flake.nix").is_file());
@@ -259,12 +269,13 @@ fn staging_fails_loud_without_host_local_or_usable_key() {
         &root.join("staging-a"),
         &root.join("no-such-host-local"),
     );
-    assert!(!missing.status.success(), "missing host-local must fail");
+    assert!(!missing.success, "missing host-local must fail");
     assert!(
-        String::from_utf8_lossy(&missing.stderr)
+        missing
+            .stderr
             .contains("host-local dir missing or not a directory"),
         "{}",
-        String::from_utf8_lossy(&missing.stderr)
+        missing.stderr
     );
     assert!(
         !root.join("staging-a").exists(),
@@ -273,11 +284,12 @@ fn staging_fails_loud_without_host_local_or_usable_key() {
 
     let empty = fixture_host_local(&root, "");
     let out = run_stage(&checkout, &root.join("staging-b"), &empty);
-    assert!(!out.status.success(), "empty authorized_keys must fail");
+    assert!(!out.success, "empty authorized_keys must fail");
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("lockout risk: no usable SSH authorized key"),
+        out.stderr
+            .contains("lockout risk: no usable SSH authorized key"),
         "{}",
-        String::from_utf8_lossy(&out.stderr)
+        out.stderr
     );
     let _ = fs::remove_dir_all(&root);
 }

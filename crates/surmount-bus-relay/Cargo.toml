@@ -1,0 +1,33 @@
+[package]
+name = "surmount-bus-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Grok OSS session bus: surmount-bus-ingest (ssh stdin) and surmount-bus-relay (durable queue, HMAC-signed elephant webhook delivery)"
+publish = false
+
+[[bin]]
+name = "surmount-bus-relay"
+path = "src/bin/surmount-bus-relay.rs"
+
+[[bin]]
+name = "surmount-bus-ingest"
+path = "src/bin/surmount-bus-ingest.rs"
+
+[lib]
+name = "surmount_bus_relay"
+path = "src/lib.rs"
+
+[dependencies]
+# sync: delivery Semaphore. io-util: line framing on the ingest socket.
+# Both are tokio features only. Their one extra dependency (bytes) is
+# already a locked tokio dependency, so Cargo.lock gains no crate.
+tokio = { workspace = true, features = ["sync", "io-util"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

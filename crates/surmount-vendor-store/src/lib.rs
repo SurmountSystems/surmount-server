@@ -7,6 +7,7 @@
 //! as `local://`.
 
 mod occupancy;
+pub mod scan;
 
 pub use occupancy::{argv_is_vendor_store_client, vendor_store_occupancy_count};
 

@@ -42,7 +42,7 @@ pub fn vendor_rsync_chown_args() -> Vec<String> {
 }
 
 /// rsync exclude patterns for path: flake staging, one per line. The same
-/// file is the `--exclude-from` list of `nix/deploy-rs-stage-path-flake.sh`
+/// file is the `--exclude-from` list of Rust `stage_path_flake_script`
 /// (deploy-rs path), so both staging paths drop the same files.
 const PATH_FLAKE_RSYNC_EXCLUDES: &str = include_str!("../../../nix/path-flake-rsync-excludes.txt");
 

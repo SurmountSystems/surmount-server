@@ -200,9 +200,8 @@ Living maps: [docs/DNS.md](docs/DNS.md), [docs/SECURITY.md](docs/SECURITY.md),
   overrides, or vendored FODs are fine when upstream is ahead of the channel.
 - Stalwart is pinned in `nix/packages/stalwart-mail.nix` (not channel 0.11.8).
   Compatibility with old Stalwart is **not** a goal. The living server pin is
-  **0.16.27**. This leftover step 0 switch is 0.16.26 to 0.16.27, an in-place
-  binary swap. No store migrate this switch. Stalwart 1.x is a separate
-  future plan.
+  **1.2.4**. `surmount.stalwartStoreMigrate.cutover` stays true. Do not
+  delete, replace, or reimport the live Stalwart data directory.
 - On source builds, prefer system libs with fixed ABI (for example
   `pkgs.rocksdb`) over crate-bundled native trees when practical. Binary FOD
   embeds RocksDB today; that gap is documented in packages-and-forks.
@@ -224,14 +223,21 @@ Living maps: [docs/DNS.md](docs/DNS.md), [docs/SECURITY.md](docs/SECURITY.md),
 - Detail: [docs/hygiene.md](docs/hygiene.md) (top rule),
   [docs/SECRETS.md](docs/SECRETS.md),
   [docs/research/luks2-and-deploy-secrets.md](docs/research/luks2-and-deploy-secrets.md).
-- **Private-data pre-commit:** `script/git-hooks/pre-commit` runs
-  `surmount-private-data --staged` (patterns only) from PATH or
-  `crates/target/{release,debug}`. A Nix-linked PATH copy whose ELF
-  interpreter was garbage-collected is still scanned via the live
-  system loader (`/lib64/ld-linux-x86-64.so.2`). Do not skip the scan.
-  The hook does not start a Nix build and does not cargo-install on
-  horizon. Package install is `nix run .#surmount-private-data` /
-  `just check-private-data` (not the hook). Never paste
+- **Private-data pre-commit:** Contributor setup is
+  `just setup-git-hook` (PATH via `nix profile add`, Git 2.54
+  config-based hooks, never `--global`, never `core.hooksPath`). Dual-pin:
+  [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) *just setup-git-hook
+  (contributor scanner and hooks)* and [docs/hygiene.md](docs/hygiene.md).
+  Agents never edit `~/.git-hooks`. `script/git-hooks/pre-commit` execs PATH
+  `surmount-private-data --git-hook` (patterns only). Git needs that
+  shebang. Stamp matching and hook mode live in the crate. Install the
+  Nix package onto PATH (`docs/hygiene.md`: `just setup-git-hook` from the
+  repo; flake app `.#setup-git-hook`). The hook does not search `crates/target`,
+  does not retry a missing ELF interpreter, does not start a Nix build,
+  and does not cargo-install on horizon. Missing PATH binary fails
+  closed. Stamp mismatch is `stale-scanner-binary` in the crate. Package
+  app is `nix run .#surmount-private-data` / `just check-private-data`
+  (not the hook; `just check-private-data` remains the scan). Never paste
   provisioned-host IPs, keys, tokens, or screenshot contents into the tree,
   residual, reports, or fixtures. Synthetic detector samples only under
   `script/testdata/private-data/` (crate copy under
@@ -422,11 +428,9 @@ fix. Stopping `stalwart-mail` is allowed so a failing process stops
 retrying a write. A `cargo update` of this repo rewrites this repo's
 lock. It does not upgrade the Stalwart binary and it does not open that
 data directory. The binary in `nix/packages/stalwart-mail.nix` is the
-upstream tarball. The living pin is 0.16.27. This leftover step 0 switch
-is 0.16.26 to 0.16.27, an in-place binary swap. No store migrate this
-switch. Stalwart 1.x is a separate future plan. See also:
-[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) section 3, section 5, and
-*Stalwart 0.16.27 is an in-place binary swap (operator 2026-12-09)*.
+upstream tarball. The living pin is 1.2.4. cutover stays true. See also:
+[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) and
+*Stalwart 1.2.4 is live (operator 2026-12-13)*.
 
 ## Packages and forks
 
@@ -475,6 +479,19 @@ See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
   instructions, and an L3 still on turn 1 with no file save after about
   15 minutes. A healthy agent that is already doing the assigned work
   stays up.
+
+## Finish every named task (operator 2026-12-16)
+
+Operator 2026-12-16, always remember. Execute on every named remaining
+task. An L2 must not complete while a named land artifact is still
+owed (matcher, dest-test, quoted gate exits, report append). Writing
+"the implementer is reading" or "I will spawn GATES after that report"
+and then completing is an early exit with no land report. End that L2
+and start a replacement, or resume it, until `test -f` is true for each
+owed report and the named gates have quoted exits. A live L3 cargo or
+clippy process is work in flight: do not spawn a second suite, and do
+not treat the coordinator as finished. See also
+[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Agent plans and reports live on the host (2026-08-18)
 
@@ -642,6 +659,31 @@ is the deploy argument.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
+## Horizon is not a remote builder (operator 2026-12-13)
+
+Operator 2026-12-13, always remember.
+
+**horizon** is this laptop: the machine this session is running on. It
+is not a remote builder. Never call horizon remote. Never treat horizon
+as ssh-ng, as a Nix builder, or as the vendor-store host.
+
+**surmount-1** is the mail host and the only allowed remote Nix builder.
+
+Do not run `just vendor`, `just check-remote`, `just audit-remote`,
+`nix build`, or cargo/rustc on horizon. Horizon Nix is `--option
+builders ''` pure eval only. Vendor `--store` is
+`/mnt/hdd/projects/server/vendor/nix-store` on surmount-1. Horizon has
+no `vendor/` tree in this checkout and must not grow one.
+
+A horizon `just check-remote` was killed. Do not restart it on horizon.
+SSH to surmount-1 for checks, vendor, audit, and dry-run builds.
+
+This restates and does not weaken *Number parallel items, and name the
+machine (operator 2026-11-03)* and *Measure hardware before Nix job
+knobs (operator 2026-08-18)*.
+
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+
 ## Deploy dry-run is agent work (operator 2026-09-02)
 
 Full command list: [docs/TEST-AND-DEPLOY.md](docs/TEST-AND-DEPLOY.md).
@@ -730,7 +772,9 @@ exception stays only for systemd.
 
 Audit every dependency and every transitive dependency for CVEs.
 Supply-chain attacks are in scope. A test-only crate is in scope. Do
-not add an ignore to silence an advisory. `cargo update` and `cargo
+not add an ignore to silence an advisory, except the single operator
+exception RUSTSEC-2024-0436 (paste via leptos; 2026-12-15 15:10;
+https://github.com/leptos-rs/leptos/issues/3685). `cargo update` and `cargo
 audit` stay one pair. The audit command remains `just audit-remote` on
 surmount-1. Menhera was removed on 2026-12-10 (operator). Cargo reads
 the crates.io index, which is adversarial. An evidence-based vendoring
@@ -782,13 +826,13 @@ python3Minimal stays a throw. This is not a claim that the mail host
 has no Python left.
 
 Transitive crates count. `just audit-remote` is the command.
-No cargo-audit ignore was kept until 2026-12-10. Operator decision
-2026-12-10, review by 2027-03-10: ten IDs are ignored, only those (heapless
-0.8.0 RUSTSEC-2026-0574 to 0582 via nostr and faster-hex, compiled out with
-our features, no nostr release fixes it; paste RUSTSEC-2024-0436 via leptos
-0.8 and the 0.9 RC). `--deny warnings` stays, so any other advisory fails.
-Same ignores in deny.toml. deny.toml also has per-crate license exceptions:
-CDLA-Permissive-2.0 for webpki-root-certs and BSL-1.0 for xxhash-rust.
+Operator decision 2026-12-15 15:10: one cargo-audit ignore, RUSTSEC-2024-0436
+only (paste 1.0.15 via leptos; maintainer gbj keeps paste,
+https://github.com/leptos-rs/leptos/issues/3685). Heapless IDs are not
+ignored. `--deny warnings` stays, so any other advisory fails. Same ignore
+in deny.toml and in flake.nix checks.*.cargo-audit. deny.toml also has
+per-crate license exceptions: CDLA-Permissive-2.0 for webpki-root-certs
+and BSL-1.0 for xxhash-rust.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
@@ -824,13 +868,14 @@ See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## This update pass (operator direction, this session)
 
-1. Menhera was removed on 2026-12-10 (operator). Cargo reads the crates.io index, which is adversarial. An evidence-based vendoring and malware-scanning process will replace menhera later. just audit-remote follows a lock update. No cargo-audit ignore. A test-only crate counts. A warning counts.
+1. Menhera was removed on 2026-12-10 (operator). Cargo reads the crates.io index, which is adversarial. An evidence-based vendoring and malware-scanning process will replace menhera later. just audit-remote follows a lock update. The only cargo-audit ignore is RUSTSEC-2024-0436 (paste via leptos; operator 2026-12-15 15:10; https://github.com/leptos-rs/leptos/issues/3685). A test-only crate counts. A warning counts.
 
 2. Running old software is the greater risk. A pin is re-checked against current upstream. Breakage from an update is fixed. An update that would destroy the live Stalwart store is quoted and stopped. The store is not deleted, replaced, or reimported.
 
 3. No deploy dry-run until every implementation in the update pass has finished. The dry-run still shows real deploy failures. It is not stubbed. It does not pass --no-write-lock-file. A failing build still exits non-zero. A green dry-run is not a deploy.
 
-4. The Nix binary this host builds with is 2.36. The channel is current release-26.11. Rust is 1.100.1. Channel Nix 2.35 does not replace the 2.36 pin. The 1.100.0 ceiling does not stay.
+4. The Nix binary this host builds with is 2.36. The host channel is nixos-unstable-small (locked f56b7191, default rustc 1.99.1). rustc for crates stays 1.100.1 from nixpkgs-rust 90fcc98f. Do not unify those inputs. Channel Nix 2.35.6 does not replace the 2.36.0 pin. The 1.100.0 ceiling does not stay. Do not apply nix/glibc-2.44-overlay.nix. Small glibc is 2.44-79.
+5. Overlay keep/drop quoted on f56b7191: drop glibc-2.44 overlay from the mail-host list; keep header-gen, nix-boehmgc-install, sqlite doCheck=true with walsetlk excluded, llvmPackages_21, muon plus the Rust meson-setup-hook, qemu.ga 11.1.2 wrap. Stock meson 1.12.1 is still python3.pkgs.buildPythonApplication. Stock qemu.ga nativeBuildInputs still include python3.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
@@ -980,49 +1025,38 @@ Say vendor. A green dry-run is not a successful deploy.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Vendor sqlite-3.54.1 must not run serial testrunner checkPhase (operator 2026-12-09)
+## sqlite checkPhase runs; walsetlk is excluded (operator 2026-12-14)
 
-Operator 2026-12-09. Vendor sqlite-3.54.1 must not run serial
-`testrunner.tcl mdevtest` as checkPhase. Quoted SAMPLE=`2026-12-09T03:08:12Z`
-mpstat idle 99.39 percent for about 4.5 hours on
-`tclsh testrunner.tcl mdevtest ~walsetlk`. `TSTRNNR_OPTS=~walsetlk` still
-starts that runner. One core utilization is a de facto failure mode.
-Vendor sqlite overlay `nix/sqlite-walsetlk-check-overlay.nix` sets
-`doCheck = false`. Do not wait out sqlite tests. See also:
+Operator 2026-12-14 supersedes the 2026-12-09 `doCheck = false` switch
+in this worktree. sqlite 3.54.1 keeps `doCheck = true`. The rest of
+`testrunner.tcl mdevtest` runs. Only `walsetlk` is excluded.
+
+Quoted FAIL: START=`2026-12-08T22:00:03Z` END=`2026-12-08T22:16:39Z`
+EXIT=1 unique remaining `FAILED: All-O0 test/walsetlk.test`. Quoted
+hang: SAMPLE=`2026-12-09T03:08:12Z` mpstat idle 99.39 percent for about
+4.5 hours. Root cause: `test/walsetlk.test` `do_test 3.7` sets
+`db2 timeout 0x7FFFFFFF` plus `testfixture_nb` in the Nix sandbox.
+`nix/sqlite-walsetlk-check-overlay.nix` sets `doCheck = true`,
+`TSTRNNR_OPTS=~walsetlk`, `NJOB=32`, and a postPatch early
+`finish_test; return`. NIX_BUILD_CORES stays 32. Do not skip the
+whole suite. Do not wait 4.5 hours. Do not weaken substituter
+trust. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Live root on generation ida79kq8 is bash until leftover step 0 (operator 2026-12-09)
+## Remote argv stays quoted (operator 2026-12-09)
 
-Live root on generation `ida79kq8` (generation 73) is bash. Fish arrives
-with leftover step 0's switch. The dummy `just-deploy` leak was local `sh`
-stripping quotes and OpenSSH joining remote argv with spaces. That class
-hits any remote shell. Keep justfile lines 75 through 82 argv shape.
-
-Init-incompatible on dry-activate with systemd interface 2 on both sides
-is a dry-run artifact. Reboot leftover after leftover step 0 is kernel
-6.18.57 to 6.18.66 and systemd 260.5 to 262.2. See also:
+The dummy `just-deploy` leak was local `sh` stripping quotes and OpenSSH
+joining remote argv with spaces. That class hits any remote shell. Keep
+justfile lines 75 through 82 argv shape. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Stalwart 0.16.27 is an in-place binary swap (operator 2026-12-09)
+## Stalwart 1.2.4 is live (operator 2026-12-13)
 
-Stalwart 0.16.26 to 0.16.27 is an in-place binary swap
-(`nix/packages/stalwart-mail.nix` version 0.16.27). No store migrate this
-switch. Stalwart 1.x is a separate future plan. Do not delete, replace, or
-reimport the live Stalwart data directory. See also:
-[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) section 3, section 5, and
-this heading.
-
-Update 2026-12-12: the 1.x plan exists and is gated. `stalwart-mail` stays the
-live 0.16.27 pin; `stalwart-mail-v1` (1.2.4) and `stalwart-migrate` (1.1.0) are
-separate pins. `surmount.stalwartStoreMigrate.cutover` stays false until the
-operator approves the final migration. Runbook and rehearsal results:
-[docs/MIGRATION.md](docs/MIGRATION.md) section *Stalwart 0.16 to 1.x store
-migration*. Never point the 1.x engine at `/var/lib/stalwart-mail/db`.
-
-## Remaining tracker is GitHub issue 48 (operator 2026-12-09)
-
-Remaining tracker is GitHub issue 48. Do not mint a second issue. See also:
-[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+Live Stalwart is 1.2.4. `surmount.stalwartStoreMigrate.cutover` stays true.
+Do not delete, replace, reimport, or migrate the live Stalwart data
+directory. Never point a second engine at `/var/lib/stalwart-mail/db`.
+See also: [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) and
+[docs/MIGRATION.md](docs/MIGRATION.md).
 
 ## sshguard stays default single-address (operator 2026-12-09)
 
@@ -1059,40 +1093,18 @@ Secrets are host files on surmount-1 referenced by path, never git or
 This plan must not add host-local to horizon's store. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
-## Leftover step 0 is current HEAD plus the trust line (operator 2026-12-09)
+## Current HEAD is the deploy source (operator 2026-12-13)
 
-The seven-SHA `ida79kq8` proof is dropped. Leftover step 0 is current HEAD
-plus the trust line. Remaining tracker is GitHub issue 48.
-
-Leftover step 0 is Operator work on surmount-1 after wrap, `--checksigs`,
-the restart list, and recapture. Agents do not run leftover step 0.
-
-1. The Operator generates the key.
-2. The Operator copies the public line to horizon and commits it.
-3. Agents HEAD-bundle re-sync vendor.
-4. The Operator runs `git clone --no-local` of vendor into a 0700
-   `/root` tree.
-5. The Operator runs `cp -a` of host-local into that tree.
-6. The Operator quotes `df -h /nix/store` (kept out of issue 48 comments)
-   against vendor `nix path-info -S`.
-7. The Operator runs `nixos-rebuild dry-activate --flake
-   'path:<absolute tree>#mail-vps'`. That dry-activate builds the full
-   closure into live `/nix/store`, so NVMe use happens there. The switch
-   reuses that build. That flake ref is the 0700 `/root` tree. It is not
-   `path:/mnt/hdd/projects/server`.
-8. After a Stalwart backup, the Proxmox console, and an open root ssh
-   session, the Operator runs `nixos-rebuild switch`.
-
-`nixos-rebuild switch` has no magicRollback or autoRollback. If ssh
-breaks, from the console run `nixos-rebuild switch --rollback`, or pick
-generation 73 (`ida79kq8`) in the boot menu. Later `just deploy` runs keep
-deploy-rs automatic rollback.
-
-After leftover step 0, later deploys are `just deploy-dry-run` then real
-`just deploy` under the four-step pipeline in *Unified just deploy and
-just deploy-dry-run (operator 2026-12-11)*. Agents must not run
-`just deploy`. Agents may run `just deploy-dry-run` with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and `/root/keys/surmount-builder-1.sec` absent from surmount-1. A green dry-run is
-not a successful deploy. See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
+Deploys are `just deploy-dry-run` then real `just deploy` under the
+four-step pipeline in *Unified just deploy and just deploy-dry-run
+(operator 2026-12-11)*. Agents must not run `just deploy`. Agents may
+run `just deploy-dry-run` with the signing key at
+`~/.ssh/surmount-builder-1.nix-signing.sec` on horizon
+(`SURMOUNT_BUILDER_SECRET_KEY_FILE` is an optional override) and
+`/root/keys/surmount-builder-1.sec` absent from surmount-1. A green
+dry-run is not a successful deploy. Never
+`path:/mnt/hdd/projects/server`. See also
+[docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Vendor re-sync ownership gate (operator 2026-12-09)
 

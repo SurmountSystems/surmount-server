@@ -1,6 +1,7 @@
 # Hermetic crane build of crates/surmount-deploy-host.
 # Operator deploy driver + post-switch smoke. Not a writeShellApplication
-# wrapping bash. Same rust-toolchain as management-ui (nix/rust-toolchain.nix).
+# wrapping bash. Crate rustc is nixpkgs-rust 1.100.1. Horizon wrap cargo
+# is official-dist 1.100.1 (nix/horizon-substitutable-cargo.nix).
 #
 # Call as: pkgs.callPackage ./surmount-deploy-host.nix {
 #   inherit craneLib;
@@ -21,7 +22,23 @@
   deployHostNix,
 }:
 let
-  rustToolchain = import ../rust-toolchain.nix { pkgs = pkgsRust; };
+  # Horizon wrap cargo is official-dist 1.100.1. Host-channel 1.99.1
+  # leaked rustc-wrapper-1.99.1 into the mail-host runtime closure.
+  # nixpkgs-rust cargo 4w7i8bjh is unsigned (hydra 404). From-source
+  # cargo-1.100.1 rebuilds with python3. Crate rustc stays
+  # nixpkgs-rust 1.100.1 (wrapper narinfo 200). clippy/rustfmt in the
+  # join are host-channel so the join does not realize hydra-404
+  # nixpkgs-rust clippy/rustfmt. Mail-host overlay is separate.
+  horizonCargo = import ../horizon-substitutable-cargo.nix {
+    cargo = pkgs.callPackage ../official-dist-cargo-1.100.1.nix { };
+  };
+  rustToolchain = import ../rust-toolchain.nix {
+    pkgs = pkgsRust // {
+      cargo = horizonCargo;
+      clippy = pkgs.clippy;
+      rustfmt = pkgs.rustfmt;
+    };
+  };
   craneLib' = craneLib.overrideToolchain rustToolchain;
 
   src = lib.cleanSourceWith {
@@ -31,9 +48,8 @@ let
       (craneLib'.filterCargoSources path type)
       || (builtins.match ".*authorized_keys$" path != null)
       || (builtins.match ".*\\.(nix|toml|txt|md)$" path != null)
-      # deploy_rs_stages_path_flake_with_host_local include_str and runs the
-      # deploy-rs path: flake staging script.
-      || (type == "regular" && builtins.baseNameOf path == "deploy-rs-stage-path-flake.sh")
+      # Path-flake staging is Rust stage_path_flake_script. The excludes
+      # list is path-flake-rsync-excludes.txt (txt suffix above).
       # dest-contract unsigned_vendor_cargo_not_imported include_str of
       # repo justfile. filterCargoSources drops files with no suffix.
       || (type == "regular" && builtins.baseNameOf path == "justfile");
@@ -50,8 +66,8 @@ let
       # Vendor `--store` crane cargo-test PATH. Inner nix flake lock
       # execs git. Crate builder only. Not wrap makeBinPath.
       git
-      # deploy_rs_stages_path_flake_with_host_local runs
-      # nix/deploy-rs-stage-path-flake.sh, which execs rsync. Crate builder only.
+      # Path-flake staging is Rust stage_path_flake_script, which execs rsync.
+      # Crate builder only.
       pkgs.rsync
     ];
     buildInputs = [ ];
@@ -79,7 +95,7 @@ pkgs.symlinkJoin {
   nativeBuildInputs = [ pkgs.makeWrapper ];
   # SURMOUNT_NIX is deployHostNix/bin/nix. That is not a shell script around nix.
   # Do not wrap host openssh or iproute2.
-  # Those closures include git-minimal built with release-26.11 rustc
+  # Those closures include git-minimal built with nixos-unstable rustc
   # 1.99.1. ssh and ss stay on the operator or target PATH.
   # rsync, curl, jq, gnutar, and bash do not take that rustc.
   # Vendor `--store` local-exec needs pkgs.bash: `/run/current-system`
@@ -107,7 +123,7 @@ pkgs.symlinkJoin {
         lib.makeBinPath [
           deployHostNix
           pkgs.rsync
-          rustToolchain.cargo
+          horizonCargo
           pkgs.jq
           pkgs.gnutar
           pkgs.bash
@@ -134,4 +150,8 @@ pkgs.symlinkJoin {
       }
   '';
   meta = unwrapped.meta;
+  passthru = {
+    inherit horizonCargo unwrapped;
+    rustc = pkgsRust.rustc;
+  };
 }

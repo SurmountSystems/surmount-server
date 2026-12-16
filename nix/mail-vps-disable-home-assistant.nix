@@ -1,4 +1,4 @@
-# release-26.11 nixos/modules/module-list.nix always imports
+# nixos-unstable nixos/modules/module-list.nix always imports
 # services/home-automation/home-assistant.nix. That file assigns
 # hardware.bluetooth.enable inside mkIf cfg.enable (home-assistant.nix
 # config block). The option still has to exist for the definition to

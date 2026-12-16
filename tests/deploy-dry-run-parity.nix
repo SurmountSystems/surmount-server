@@ -31,6 +31,7 @@ let
   apps = builtins.readFile ../nix/just-recipe-apps.nix;
   batch02 = builtins.readFile ../crates/surmount-deploy-host/src/recipe_batch_02.rs;
   node = builtins.readFile ../nix/deploy-node.nix;
+  stagingExcludes = builtins.readFile ../nix/path-flake-rsync-excludes.txt;
   # Production half of deploy_pipeline.rs (before the unit tests).
   pipeline = builtins.head (
     builtins.split "#[[]cfg[(]test[)][]]" (
@@ -120,7 +121,7 @@ let
     "preflight(exec, t, &activatable)?"
     "remote eval"
     "vendor_rev != head"
-    "deploy-rs-stage-path-flake.sh"
+    "stage_path_flake_script("
     "horizon eval"
     "build deploy-rs"
     "deploy_rs_args(mode, t, &stage, &cfg.extra)"
@@ -166,6 +167,22 @@ let
     ++
       need pipeline "\"rsync\", &[\"-a\", \"--delete\""
         "host-local must exact-sync with rsync -a --delete"
+    ++
+      need pipeline "rsync -a --no-owner --no-group --delete --delete-excluded"
+        "path-flake staging rsync must drop owner/group and delete excluded leftovers"
+    ++
+      need pipeline "--exclude-from=\"$excludes\""
+        "path-flake staging must use the shared rsync exclude list"
+    ++
+      need pipeline "--exclude /host-local/"
+        "path-flake staging must not copy the vendor checkout's host-local"
+    ++
+      need pipeline "cp -a --no-preserve=ownership \"$host_local\" \"$staging/host-local\""
+        "path-flake staging must copy canonical host-local into the staged tree"
+    ++
+      need pipeline "path-flake-rsync-excludes.txt"
+        "path-flake staging must load nix/path-flake-rsync-excludes.txt"
+    ++ need stagingExcludes "vendor/" "shared rsync exclude list must drop vendor/"
     ++
       need pipeline "host-local exact-sync failed; stray files remain"
         "host-local exact-sync must be verified"

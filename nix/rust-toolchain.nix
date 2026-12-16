@@ -1,13 +1,16 @@
-# Compilers from the package set the caller passes.
+# Compilers from the package set the caller passes, except cargo.
 # Crane, the dev shell, and Splora pass nixpkgs-rust.
 # Do not pass the mail-host channel.
-# This file does not select a compiler version and does not wrap cargo.
+# rustc is the caller rustc. Cargo is official dist 1.100.1 from
+# ./official-dist-cargo-1.100.1.nix, not pkgs.cargo.
+# This file does not wrap cargo --version.
 # The derivation name is surmount-rust.
 { pkgs }:
 let
+  cargo = pkgs.callPackage ./official-dist-cargo-1.100.1.nix { };
   compilers = [
     pkgs.rustc
-    pkgs.cargo
+    cargo
     pkgs.clippy
     pkgs.rustfmt
   ];
@@ -18,6 +21,6 @@ pkgs.symlinkJoin {
   passthru = {
     paths = compilers;
     rustc = pkgs.rustc;
-    cargo = pkgs.cargo;
+    inherit cargo;
   };
 }

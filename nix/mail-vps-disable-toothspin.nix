@@ -1,4 +1,4 @@
-# release-26.11 nixos/modules/module-list.nix always imports
+# nixos-unstable nixos/modules/module-list.nix always imports
 # services/audio/toothspin.nix (host nixpkgs store
 # /nix/store/qirj7djbjyllw5lnpn3xl1wy15lmyrvp-source, module-list.nix
 # line 486). That file assigns hardware.bluetooth inside

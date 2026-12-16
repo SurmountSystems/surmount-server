@@ -1,0 +1,2 @@
+/nix/store/qcvz2m54clyc8ay5p072yaks19wyq9hw-cargo-1.99.1
+/nix/store/cccccccccccccccccccccccccccccccc-glibc-2.40-66

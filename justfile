@@ -140,7 +140,10 @@ test-remote-builder-eval:
     nix run .#test-remote-builder-eval -- "$@"
 
 check-private-data *args:
-    nix run .#check-private-data -- "$@"
+    nix run --builders '' .#check-private-data -- "$@"
+
+setup-git-hook *args:
+    nix run --builders '' .#setup-git-hook -- "$@"
 
 alias private-data := check-private-data
 

@@ -13,9 +13,15 @@
 # src. If it stayed, Cargo would prefer it over a vendored directory and
 # query index.crates.menhera.org during the build phase.
 # Registry crates come from rustPlatform.fetchCargoVendor. cargoHash is
-# the vendor-staging hash. After pin 3081120, vendor unique
-# remaining got is sha256-KFOoKBGDxrrdfweDhVbhTzuptzRRMKIZQhUl9wwMRHc=.
-# The build phase passes --offline and does not run cargo update.
+# the vendor-staging hash. Pin 79e0cae frontend/web/Cargo.toml requires
+# leptos = "=0.8.20" and frontend/web/Cargo.lock records leptos 0.8.20
+# checksum 705e2951f3688e0c4f66bbb7a2702282782dcee716971dbd6209c2619d272479.
+# Leftover cargoHash sha256-KFOoKBGDxrrdfweDhVbhTzuptzRRMKIZQhUl9wwMRHc=
+# from pin 3081120 reused a vendor-staging whose Cargo.lock had leptos
+# 0.8.23 (651 packages). generate-lockfile --offline then failed to
+# select leptos = "=0.8.20". Re-prefetch this hash from the 79e0cae
+# frontend/web lock. The build phase passes --offline and does not run
+# cargo update.
 {
   lib,
   pkgs,
@@ -55,13 +61,20 @@ let
       !isMenheraCargoConfig;
   };
 
-  # Pin 3081120 GitHub locks are crates.io. Overlay lock copies and
-  # cargoPatches are gone. src is the Menhera-omitted tree. Vendor
-  # prefetch must replace cargoHash after the flake lock moves. Do not
-  # invent a hash here. rustc 1.99.1 must not appear in will-be-built.
+  # Pin 79e0cae GitHub locks are crates.io. Overlay lock copies stay
+  # gone. src is the Menhera-omitted tree. Vendor prefetch must replace
+  # cargoHash after the flake lock moves. Do not invent a hash here.
+  # rustc 1.99.1 must not appear in will-be-built.
   src = filteredSrc;
 
-  cargoHash = "sha256-KFOoKBGDxrrdfweDhVbhTzuptzRRMKIZQhUl9wwMRHc=";
+  # Vendor unique remaining of leftover
+  # sha256-KFOoKBGDxrrdfweDhVbhTzuptzRRMKIZQhUl9wwMRHc= was leptos
+  # 0.8.23 in the reused vendor-staging versus toml/lock =0.8.20. The
+  # 79e0cae frontend/web vendor-staging FOD
+  # /nix/store/1jywxa1byq666nx7j35dlw9ckx7n2bh6-splora-web-0.1.0-vendor-staging.drv
+  # specified sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= and
+  # got sha256-gHq5auhUfJUR/7mt8j7Gx6cQ+hdD9SkI+Bw0otW4Qw0=.
+  cargoHash = "sha256-gHq5auhUfJUR/7mt8j7Gx6cQ+hdD9SkI+Bw0otW4Qw0=";
 
   cargoDeps = rustPlatform.fetchCargoVendor {
     pname = "splora-web";
@@ -117,10 +130,20 @@ in
         grep -vxF \
           -e 'splora = { path = "../.." }' \
           -e '# Indexer library name is `electrs`. Package name is `splora`.' \
+          -e '[dev-dependencies.splora]' \
+          -e 'path = "../.."' \
           frontend/web/Cargo.toml > frontend/web/Cargo.toml.no-indexer-dev
         mv frontend/web/Cargo.toml.no-indexer-dev frontend/web/Cargo.toml
         if grep -F 'splora = { path = "../.." }' frontend/web/Cargo.toml; then
           echo "frontend/web still depends on the indexer package splora" >&2
+          exit 1
+        fi
+        if grep -F '[dev-dependencies.splora]' frontend/web/Cargo.toml; then
+          echo "frontend/web crane dummy still depends on the indexer package splora" >&2
+          exit 1
+        fi
+        if ! grep -F 'version = "=0.8.20"' frontend/web/Cargo.toml; then
+          echo "frontend/web leptos pin is not =0.8.20" >&2
           exit 1
         fi
         if ! grep -qxF '[workspace]' frontend/web/Cargo.toml; then
@@ -161,38 +184,63 @@ in
   };
   meta.description = "Splora Trunk client bundle from frontend/web. Not wasm-pack and not cargo-leptos.";
 }).overrideAttrs
-  (old: {
-    # Trunk derivation only. buildTrunkPackage forwards its arguments
-    # to buildDepsOnly, and that deps derivation already built.
-    # Pin 3081120 frontend/web/src/browser.rs already annotates the
-    # wasm map_err JsValue sites. Overlay browser patches are gone.
-    # crane buildTrunkPackage always appends dart-sass and runs
-    # `sass --version`. The pinned web index has no sass or scss
-    # trunk link (inline style only). The release derivation must
-    # not take dart-sass, buf, or a Go compiler.
-    nativeBuildInputs = builtins.filter (
-      drv:
-      let
-        pname = if builtins.isAttrs drv then drv.pname or "" else "";
-        name =
-          if builtins.isString drv then
-            drv
-          else if builtins.isAttrs drv then
-            drv.name or ""
-          else
-            "";
-      in
-      pname != "dart-sass" && name != "dart-sass" && !(lib.hasPrefix "dart-sass-" name)
-    ) (old.nativeBuildInputs or [ ]);
-    preConfigure =
-      lib.replaceStrings
-        [
-          "TRUNK_TOOLS_SASS=$(sass --version | head -n1)\n"
-          "export TRUNK_TOOLS_SASS\n"
-        ]
-        [
-          ""
-          ""
-        ]
-        (old.preConfigure or "");
-  })
+  (
+    old:
+    let
+      # Pin 79e0cae frontend/web/src/browser.rs leaves JsFuture::await
+      # map_err closures untyped. rustc 1.100.1 E0282 at
+      # src/browser.rs:125:19. Unique remaining of
+      # /nix/store/56996fnw0dh9300mhls6pfb732fcq6j0-splora-web-trunk-0.1.0.drv.
+      # Pin 3081120 already annotated those sites. Do not edit the
+      # Splora git tree. Trunk derivation only: buildDepsOnly already
+      # built and the crane dummy has no browser.rs.
+      untypedMissingSigner = ".await\n        .map_err(|_| ClientError::MissingSigner)?;";
+      typedMissingSigner = ".await\n        .map_err(|_: wasm_bindgen::JsValue| ClientError::MissingSigner)?;";
+      untypedRejectedEvent = ".await\n        .map_err(|_| ClientError::RejectedEvent)?;";
+      typedRejectedEvent = ".await\n        .map_err(|_: wasm_bindgen::JsValue| ClientError::RejectedEvent)?;";
+      untypedRejectedEventDeep = ".await\n            .map_err(|_| ClientError::RejectedEvent)?;";
+      typedRejectedEventDeep = ".await\n            .map_err(|_: wasm_bindgen::JsValue| ClientError::RejectedEvent)?;";
+    in
+    {
+      # crane buildTrunkPackage always appends dart-sass and runs
+      # `sass --version`. The pinned web index has no sass or scss
+      # trunk link (inline style only). The release derivation must
+      # not take dart-sass, buf, or a Go compiler.
+      nativeBuildInputs = builtins.filter (
+        drv:
+        let
+          pname = if builtins.isAttrs drv then drv.pname or "" else "";
+          name =
+            if builtins.isString drv then
+              drv
+            else if builtins.isAttrs drv then
+              drv.name or ""
+            else
+              "";
+        in
+        pname != "dart-sass" && name != "dart-sass" && !(lib.hasPrefix "dart-sass-" name)
+      ) (old.nativeBuildInputs or [ ]);
+      preConfigure =
+        (lib.replaceStrings
+          [
+            "TRUNK_TOOLS_SASS=$(sass --version | head -n1)\n"
+            "export TRUNK_TOOLS_SASS\n"
+          ]
+          [
+            ""
+            ""
+          ]
+          (old.preConfigure or "")
+        )
+        + ''
+          substituteInPlace frontend/web/src/browser.rs \
+            --replace-fail ${lib.escapeShellArg untypedMissingSigner} ${lib.escapeShellArg typedMissingSigner} \
+            --replace-fail ${lib.escapeShellArg untypedRejectedEvent} ${lib.escapeShellArg typedRejectedEvent} \
+            --replace-fail ${lib.escapeShellArg untypedRejectedEventDeep} ${lib.escapeShellArg typedRejectedEventDeep}
+          if ! grep -F '|_: wasm_bindgen::JsValue| ClientError::MissingSigner' frontend/web/src/browser.rs >/dev/null; then
+            echo "splora-web browser.rs missing JsFuture map_err JsValue annotation (E0282)" >&2
+            exit 1
+          fi
+        '';
+    }
+  )

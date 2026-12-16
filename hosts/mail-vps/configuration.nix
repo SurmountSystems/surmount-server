@@ -4,7 +4,7 @@
 # hostname on the machine or via a local overlay; do not commit first-deploy
 # box names into this public tree.
 # Flake primary attr: mail-vps. Alias: surmount-mail (same config).
-# Host channel: release-26.11. stateVersion stays 26.05.
+# Host channel: nixos-unstable. stateVersion stays 26.05.
 #
 # Host-local overlay contract (hardware, SSH keys, net, real hostname, PEMs):
 #   docs/deploy-host-local.md  -- private ./host-local at flake root; gitignored;
@@ -100,6 +100,7 @@
     # services/hardware/bluetooth.nix.
     ../../nix/mail-vps-disable-toothspin.nix
     ../../nix/mail-vps-disable-home-assistant.nix
+    ../../nix/mail-vps-disable-cinnamon.nix
   ];
 
   # nixos/lib/eval-config.nix imports nixos/modules/module-list.nix, and
@@ -356,7 +357,7 @@
   # commit first-deploy box names into this public tree.
   # Product FQDNs stay in surmount.* domain options.
   networking.hostName = lib.mkDefault "mail-vps";
-  # New installs track the flake host channel (release-26.11).
+  # New installs track the flake host channel (nixos-unstable). stateVersion stays 26.05.
   # Do not change stateVersion on a live box without reading NixOS release notes.
   system.stateVersion = "26.05";
 
@@ -370,21 +371,9 @@
     configurationLimit = 3;
   };
 
-  # PID 1 dlopens libkmod.so.2. nixpkgs release-26.11 does not copy
-  # that library onto the initrd search path. Copy the kmod lib output
-  # and set LD_LIBRARY_PATH for PID 1, systemd-udevd, and
-  # systemd-modules-load. release-26.11 removed
-  # boot.initrd.systemd.enable, so this file does not set it.
-  boot.initrd.systemd =
-    let
-      kmodLib = "${lib.getLib config.boot.initrd.systemd.package.kmod}/lib";
-    in
-    {
-      storePaths = [ "${kmodLib}/libkmod.so.2" ];
-      managerEnvironment.LD_LIBRARY_PATH = kmodLib;
-      services.systemd-udevd.environment.LD_LIBRARY_PATH = kmodLib;
-      services.systemd-modules-load.environment.LD_LIBRARY_PATH = kmodLib;
-    };
+  # boot.initrd.systemd.package is unset so the initrd uses full systemd
+  # (`config.systemd.package`). That package's DT_RUNPATH records
+  # kmod-31-lib. make-initrd-ng copies it from Nix references.
 
   # kernel.nix default availableKernelModules does not name virtio_scsi.
   boot.initrd.availableKernelModules = [ "virtio_scsi" ];
@@ -499,6 +488,7 @@
     tokei
     fio
     sysstat
+    ripgrep
   ];
 
   # Wrapped Ookla CLI on PATH. Periodic JSON timer stays off.

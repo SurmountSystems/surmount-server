@@ -222,10 +222,7 @@ fn write_executable(path: &Path, body: &str) {
         (Some(rest), Some(bash)) => format!("#!{}\n{rest}", bash.display()),
         _ => body.to_string(),
     };
-    fs::write(path, body).unwrap();
-    let mut perm = fs::metadata(path).unwrap().permissions();
-    perm.set_mode(0o755);
-    fs::set_permissions(path, perm).unwrap();
+    write_exec_via_child_sh(path, body);
 }
 
 fn find_nix_bin() -> Option<PathBuf> {
@@ -830,4 +827,26 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
 
     quiet_just_deploy_omits_dummy(&work.join("quiet"), &deploy);
     let _ = fs::remove_dir_all(&work);
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
 }

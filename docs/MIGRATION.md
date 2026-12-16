@@ -172,8 +172,9 @@ This repo installs `vandelay` plus a wrapper:
 # On the mail host, after the account exists and Maildir is staged.
 # Token: STALWART_TOKEN or Domain B /var/lib/surmount/secrets/ui/stalwart-api-token
 # JMAP: loopback http://127.0.0.1:8080  (/.well-known/jmap -> /jmap/session)
+MAILDIR=/var/lib/surmount/import/maildir/1029/1029
 surmount-mail-import-maildir hunter@surmount.systems \
-  /var/lib/surmount/import/maildir/1029/1029/Maildir
+  "$MAILDIR/Maildir"
 # Other uids (after create User, not Admin):
 #   1039 -> jeff@surmount.systems  --account-id d
 #   1038 -> kyle@surmount.systems  --account-id e
@@ -198,9 +199,10 @@ Equivalent manual form (same token env as the wrapper):
 ```bash
 export STALWART_URL="http://127.0.0.1:8080"
 export VANDELAY_TOKEN="$STALWART_TOKEN"
+MAILDIR=/var/lib/surmount/import/maildir/1029/1029
 
 vandelay import maildir \
-  /var/lib/surmount/import/maildir/1029/1029/Maildir \
+  "$MAILDIR/Maildir" \
   /var/lib/surmount/import/vandelay/hunter_surmount.systems.sqlite \
   --exclude 'All Mail'
 

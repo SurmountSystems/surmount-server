@@ -1,0 +1,2 @@
+# FAKE detector fixture only. xAI API key shape (xai-). Not a live token.
+xai-FakeNotARealXaiApiKey0000000001

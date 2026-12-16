@@ -37,14 +37,14 @@ mod tests {
         let root = crate::paths::discover_repo_root();
         let text = std::fs::read_to_string(root.join("flake.nix")).expect("flake.nix");
         let rust_url = "github:NixOS/nixpkgs/90fcc98f209dfeaaa598e945beb07f767fb5a383";
-        let branch_url = "github:NixOS/nixpkgs/release-26.11";
+        let branch_url = "github:NixOS/nixpkgs/nixos-unstable-small";
         assert!(
             text.contains(&format!("nixpkgs-rust.url = \"{rust_url}\"")),
             "flake.nix missing nixpkgs-rust commit pin"
         );
         assert!(
             text.contains(&format!("nixpkgs.url = \"{branch_url}\"")),
-            "flake.nix missing nixpkgs release-26.11"
+            "flake.nix missing nixpkgs nixos-unstable-small"
         );
         assert!(leave_commit_pin(
             crate::update_maintenance::commit_pin_of(rust_url).as_deref()

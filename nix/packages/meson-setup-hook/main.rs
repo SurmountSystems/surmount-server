@@ -1,4 +1,12 @@
-# Sourced by stdenv when this package is a native build input.
+//! Emits the muon meson setup hook for stdenv. Edition 2021.
+//! stdout is sourced as nix-support/setup-hook. Not a product .sh in git.
+//! Test argv matches muon 0.7: no single-token -j, no --max-lines, no
+//! timeout-multiplier.
+
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+const HOOK: &str = r#"# Sourced by stdenv when this package is a native build input.
 # The meson command on PATH is muon.
 
 mesonConfigurePhase() {
@@ -70,13 +78,8 @@ mesonCheckPhase() {
 
     TERM=dumb ninja -j"$buildCores" $ninjaFlags "${ninjaFlagsArray[@]}" meson-test-prereq
 
-    local testCores=1
-    if [ "${enableParallelChecking-1}" ]; then
-        testCores="$NIX_BUILD_CORES"
-    fi
-
     echoCmd 'mesonCheckPhase flags' "${flagsArray[@]}"
-    meson test -j"$testCores" --no-rebuild --print-errorlogs --max-lines=1000000 "${flagsArray[@]}"
+    meson test --no-rebuild --print-errorlogs "${flagsArray[@]}"
 
     runHook postCheck
 }
@@ -101,3 +104,12 @@ if [ -z "${dontUseMesonConfigure-}" ] && [ -z "${configurePhase-}" ]; then
     setOutputFlags=
     configurePhase=mesonConfigurePhase
 fi
+"#;
+
+fn main() -> ExitCode {
+    if let Err(err) = io::stdout().write_all(HOOK.as_bytes()) {
+        eprintln!("meson-setup-hook-gen: {err}");
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
+}

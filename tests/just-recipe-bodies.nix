@@ -7,6 +7,10 @@
 # path-info --json --json-format 2 with serde_json. --builders '' keeps the
 # surmount-deploy-host build on horizon. Occupancy serialized: do not
 # overlap vendor --store clients.
+# setup-git-hook and check-private-data use the same
+# `nix run --builders '' .#<name> -- "$@"` line so horizon never
+# offloads the crane/surmount-private-data build to surmount-1
+# (the guest daemon refuses horizon's unsigned surmount-rust).
 {
   lib ? rec {
     inherit (builtins) concatStringsSep filter;
@@ -95,6 +99,7 @@ let
     "test-perf-tools-eval:"
     "test-remote-builder-eval:"
     "check-private-data *args:"
+    "setup-git-hook *args:"
     "check-leftover-agent-homes *args:"
     "check-tls-hybrid:"
     "secrets-prompt *args:"
@@ -130,6 +135,7 @@ let
   directApps = [
     "e2e"
     "e2e-host"
+    "setup-git-hook"
     "add-stalwart-token"
     "stalwart-recovery-unlock"
     "secrets-install-host"
@@ -142,6 +148,7 @@ let
   recurseIfReplaced = [
     "e2e"
     "e2e-host"
+    "setup-git-hook"
     "register-dkim"
     "free-stalwart-public-443"
     "point-stalwart-mail-tls"
@@ -153,6 +160,14 @@ let
     "deploy"
     "deploy-dry-run"
     "deploy-copy-rehearsal"
+  ];
+
+  # Horizon-local crane apps. Same exact body as deploy recipes.
+  # Without --builders '', Nix follows builders = @~/.config/nix/machines
+  # and ships the unsigned surmount-rust input to surmount-1.
+  horizonBuildersEmptyRecipes = [
+    "setup-git-hook"
+    "check-private-data"
   ];
 
   skipLine =
@@ -231,7 +246,7 @@ let
           h = headerOf line;
           body = takeBody (i + 1);
           want =
-            if builtins.elem h.name deployRecipes then
+            if builtins.elem h.name deployRecipes || builtins.elem h.name horizonBuildersEmptyRecipes then
               "nix run --builders '' .#${h.name} -- \"$@\""
             else
               "nix run .#${h.name} -- \"$@\"";
@@ -344,6 +359,12 @@ let
       else
         [ ]
     )
+    ++
+      need just "nix run --builders '' .#setup-git-hook -- \"$@\""
+        "setup-git-hook must be nix run --builders '' .#setup-git-hook -- \"$@\""
+    ++
+      need just "nix run --builders '' .#check-private-data -- \"$@\""
+        "check-private-data must be nix run --builders '' .#check-private-data -- \"$@\""
     ++
       lib.concatMap
         (

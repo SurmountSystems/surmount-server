@@ -1,0 +1,18 @@
+[package]
+name = "surmount-rustc-floor-check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fail if rustc, cargo, or rustc-wrapper store paths are not the pinned toolchain outputs"
+publish = false
+
+[[bin]]
+name = "surmount-rustc-floor-check"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_rustc_floor_check"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

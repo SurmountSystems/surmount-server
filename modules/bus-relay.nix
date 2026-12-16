@@ -1,0 +1,360 @@
+# Grok OSS session bus relay: the surmount-1 side of the elephant webhook.
+#
+# grok-oss on horizon runs `ssh surmount-1 surmount-bus-ingest` as the
+# nixbuilder user (existing key) and writes one JSON event per line.
+# surmount-bus-ingest validates each line and hands it to surmount-bus-relay
+# over /run/surmount-bus-relay/ingest.sock. The socket unit makes that
+# socket root:surmount-bus-ingest 0660, and nixbuilder is the only member
+# of surmount-bus-ingest. The relay queues each event durably under
+# /var/lib/surmount-bus-relay, dedupes on dedupe_key for 7 days, routes by
+# session_id then session_title (then the optional Chief of Staff
+# fallback, else log and drop), and POSTs the raw event to the elephant's
+# webhook with X-Grok-Oss-Signature (HMAC-SHA256). Horizon runs no daemon
+# and holds no webhook key.
+#
+# The only secret is the shared signing key: a host-local file, root:root
+# 0400, never in git or /nix/store. It reaches the relay only through
+# systemd LoadCredential. It is listed in surmount.secrets.requiredHostPaths,
+# and activation plus ExecStartPre run `surmount-bus-relay check-key-file`,
+# which fails closed on a missing key or a wrong owner, group, or mode.
+# Rotation: `surmount-bus-relay rotate-key` (docs/bus-relay.md).
+#
+# Routes hold webhook URLs, not secrets. Default off. Enable from private
+# host-local after the key file is on the host.
+
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.surmount;
+  br = cfg.busRelay;
+  inherit (lib)
+    mkIf
+    mkMerge
+    mkOption
+    types
+    literalExpression
+    ;
+
+  hostPaths = import ./lib/host-paths.nix { inherit lib; };
+
+  user = "surmount-bus-relay";
+  ingestGroup = "surmount-bus-ingest";
+  socketPath = "/run/surmount-bus-relay/ingest.sock";
+  stateDirName = "surmount-bus-relay";
+  credentialName = "webhook-key";
+  relayBin = "${br.package}/bin/surmount-bus-relay";
+
+  routeIsValid =
+    r: (r.sessionId == null) != (r.sessionTitle == null) && lib.hasPrefix "https://" r.url;
+  urlIsValid = url: lib.hasPrefix "https://" url && builtins.match ".*[[:space:]].*" url == null;
+  keyInStore =
+    lib.hasPrefix "${builtins.storeDir}/" br.keyFile || lib.hasPrefix "/nix/store/" br.keyFile;
+
+  # Plain JSON for `surmount-bus-relay serve --config`. No secret material:
+  # the key is named by its credential, never inlined.
+  generatedConfig = {
+    routes = map (r: {
+      session_id = r.sessionId;
+      session_title = r.sessionTitle;
+      inherit (r) url;
+    }) br.routes;
+    fallback_url = br.fallbackUrl;
+    state_dir = "/var/lib/${stateDirName}";
+    key_credential = credentialName;
+    max_retry_ms = br.maxRetrySeconds * 1000;
+    retry_base_ms = br.retryBaseSeconds * 1000;
+    retry_cap_ms = br.retryCapSeconds * 1000;
+    max_parallel_deliveries = br.maxParallelDeliveries;
+    request_timeout_ms = br.requestTimeoutSeconds * 1000;
+  };
+  configFile = pkgs.writeText "surmount-bus-relay.json" (builtins.toJSON generatedConfig);
+
+  # Strict charset (asserted below), so the path needs no quoting.
+  keyCheck = "${relayBin} check-key-file --path ${br.keyFile}";
+
+  routeType = types.submodule {
+    options = {
+      sessionId = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Exact grok-oss session_id. Checked before every sessionTitle route.";
+      };
+      sessionTitle = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Exact grok-oss session_title.";
+      };
+      url = mkOption {
+        type = types.str;
+        description = "Elephant webhook URL (https only). Not a secret.";
+      };
+    };
+  };
+in
+{
+  options.surmount.busRelay = {
+    enable = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Run surmount-bus-relay (socket-activated, StateDirectory queue) and
+        install surmount-bus-ingest for the ingest user. Fails closed at
+        activation until keyFile exists as root:root 0400. Default false.
+        Enable from private host-local after placing the key.
+      '';
+    };
+
+    package = mkOption {
+      type = types.package;
+      default = pkgs.surmount-bus-relay;
+      defaultText = literalExpression "pkgs.surmount-bus-relay";
+      description = "Package with bin/surmount-bus-relay and bin/surmount-bus-ingest.";
+    };
+
+    keyFile = mkOption {
+      type = types.str;
+      default = "${cfg.secrets.durableMaterialDir}/surmount-bus-relay.webhook.sec";
+      defaultText = literalExpression ''"''${config.surmount.secrets.durableMaterialDir}/surmount-bus-relay.webhook.sec"'';
+      description = ''
+        Host-local signing key file, root:root 0400. A string, never a Nix
+        path (a path literal would be copied into /nix/store). Strict
+        charset /[A-Za-z0-9._/-]+. Store paths are refused at eval time.
+        Delivered to the unit only through LoadCredential.
+      '';
+    };
+
+    ingestUser = mkOption {
+      type = types.str;
+      default = cfg.remoteBuilder.user;
+      defaultText = literalExpression "config.surmount.remoteBuilder.user";
+      description = ''
+        The ssh user grok-oss uses (nixbuilder). It becomes the only member of
+        the surmount-bus-ingest group, which alone may write the ingest socket.
+      '';
+    };
+
+    routes = mkOption {
+      type = types.listOf routeType;
+      default = [
+        {
+          sessionTitle = "Server";
+          url = "https://api2.cursor.sh/automations/webhook/e9753a0d-5379-53f3-a042-7c8c74757959";
+        }
+      ];
+      description = ''
+        Routing table. Each route sets exactly one of sessionId or
+        sessionTitle. session_id matches win over session_title matches.
+        URLs are not secrets.
+      '';
+    };
+
+    fallbackUrl = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = ''
+        Optional Chief of Staff webhook for events no route matches. Null
+        means log and drop.
+      '';
+    };
+
+    maxRetrySeconds = mkOption {
+      type = types.ints.positive;
+      default = 86400;
+      description = "Retry with exponential backoff for this long (24 h), then log the event dead.";
+    };
+
+    retryBaseSeconds = mkOption {
+      type = types.ints.positive;
+      default = 5;
+      description = "First retry delay; doubles per attempt up to retryCapSeconds.";
+    };
+
+    retryCapSeconds = mkOption {
+      type = types.ints.positive;
+      default = 3600;
+      description = "Longest delay between attempts.";
+    };
+
+    maxParallelDeliveries = mkOption {
+      type = types.ints.positive;
+      default = 8;
+      description = "Concurrent webhook POSTs (tokio tasks behind a semaphore).";
+    };
+
+    requestTimeoutSeconds = mkOption {
+      type = types.ints.positive;
+      default = 30;
+      description = "Per-attempt HTTP timeout.";
+    };
+
+    generatedConfig = mkOption {
+      type = types.attrs;
+      internal = true;
+      readOnly = true;
+      description = "The relay JSON config as a Nix value (read by tests/bus-relay-module.nix).";
+    };
+  };
+
+  config = mkMerge [
+    { surmount.busRelay.generatedConfig = generatedConfig; }
+
+    (mkIf (cfg.enable && br.enable) {
+      assertions = [
+        {
+          assertion = hostPaths.strictHostPath br.keyFile;
+          message = ''
+            surmount.busRelay.keyFile must be a strict absolute host path
+            (charset /[A-Za-z0-9._/-]+, no ".." or "//").
+          '';
+        }
+        {
+          assertion = !keyInStore;
+          message = ''
+            surmount.busRelay.keyFile must not be a /nix/store path: the
+            webhook signing key is host-local only (never in git or the store).
+          '';
+        }
+        {
+          assertion = builtins.all routeIsValid br.routes && builtins.all (r: urlIsValid r.url) br.routes;
+          message = ''
+            surmount.busRelay.routes: each route sets exactly one of sessionId
+            or sessionTitle, and its url is https:// with no whitespace.
+          '';
+        }
+        {
+          assertion = br.fallbackUrl == null || urlIsValid br.fallbackUrl;
+          message = "surmount.busRelay.fallbackUrl must be null or an https:// URL with no whitespace.";
+        }
+        {
+          assertion = config.users.users ? ${br.ingestUser};
+          message = ''
+            surmount.busRelay.ingestUser (${br.ingestUser}) must be a declared
+            user. Enable surmount.remoteBuilder (nixbuilder) or set ingestUser.
+          '';
+        }
+        {
+          assertion = br.ingestUser != "root" && br.ingestUser != user;
+          message = "surmount.busRelay.ingestUser must be neither root nor the relay user.";
+        }
+        {
+          assertion = br.retryCapSeconds >= br.retryBaseSeconds;
+          message = "surmount.busRelay.retryCapSeconds must be at least retryBaseSeconds.";
+        }
+      ];
+
+      # Existence gate shared with every other deploy secret (checked when
+      # surmount.secrets.requireDeployMaterial is true).
+      surmount.secrets.requiredHostPaths = [
+        {
+          path = br.keyFile;
+          kind = "file";
+        }
+      ];
+
+      users.groups.${user} = { };
+      users.groups.${ingestGroup}.members = [ br.ingestUser ];
+      users.users.${user} = {
+        isSystemUser = true;
+        group = user;
+        description = "Surmount bus relay (elephant webhook delivery)";
+        home = "/var/empty";
+        createHome = false;
+        shell = "/run/current-system/sw/bin/nologin";
+      };
+
+      # surmount-bus-ingest on the ingest user's ssh PATH; root runs
+      # check-key-file and rotate-key from the same package.
+      environment.systemPackages = [ br.package ];
+
+      # Fail closed on every switch: missing key or wrong owner, group, mode.
+      system.activationScripts.surmountBusRelayKey = {
+        deps = [ "specialfs" ];
+        text = keyCheck;
+      };
+
+      systemd.sockets.${user} = {
+        description = "Surmount bus relay ingest socket (surmount-bus-ingest group only)";
+        wantedBy = [ "sockets.target" ];
+        socketConfig = {
+          ListenStream = socketPath;
+          SocketUser = "root";
+          SocketGroup = ingestGroup;
+          SocketMode = "0660";
+          RuntimeDirectory = stateDirName;
+          DirectoryMode = "0755";
+          RemoveOnStop = true;
+        };
+      };
+
+      systemd.services.${user} = {
+        description = "Surmount bus relay: durable queue and signed elephant webhook delivery";
+        # Started at boot too, so queued retries resume without waiting for
+        # the next ingest connection.
+        wantedBy = [ "multi-user.target" ];
+        requires = [ "${user}.socket" ];
+        wants = [ "network-online.target" ];
+        after = [
+          "${user}.socket"
+          "network-online.target"
+        ];
+        serviceConfig = {
+          Type = "simple";
+          User = user;
+          Group = user;
+          # "+" runs the gate as root: the service user cannot read a 0400
+          # root file, and the gate must see the real owner and mode.
+          ExecStartPre = "+${keyCheck}";
+          ExecStart = "${relayBin} serve --config ${configFile}";
+          LoadCredential = [ "${credentialName}:${br.keyFile}" ];
+          StateDirectory = stateDirName;
+          StateDirectoryMode = "0700";
+          Restart = "on-failure";
+          RestartSec = "5s";
+          LimitNOFILE = 1024;
+          UMask = "0077";
+
+          NoNewPrivileges = true;
+          PrivateTmp = true;
+          PrivateDevices = true;
+          DevicePolicy = "closed";
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectKernelLogs = true;
+          ProtectControlGroups = true;
+          ProtectClock = true;
+          ProtectHostname = true;
+          ProtectProc = "invisible";
+          ProcSubset = "pid";
+          CapabilityBoundingSet = [ "" ];
+          AmbientCapabilities = [ "" ];
+          RestrictNamespaces = true;
+          RestrictRealtime = true;
+          RestrictSUIDSGID = true;
+          LockPersonality = true;
+          MemoryDenyWriteExecute = true;
+          SystemCallArchitectures = "native";
+          SystemCallFilter = [ "@system-service" ];
+          SystemCallErrorNumber = "EPERM";
+          RestrictAddressFamilies = [
+            "AF_UNIX"
+            "AF_INET"
+            "AF_INET6"
+          ];
+
+          # One line per delivery attempt; never keys, bodies, or URLs.
+          SyslogIdentifier = user;
+          StandardOutput = "journal";
+          StandardError = "journal";
+          LogRateLimitIntervalSec = "30s";
+          LogRateLimitBurst = 50000;
+        };
+      };
+    })
+  ];
+}

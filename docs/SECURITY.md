@@ -140,14 +140,15 @@ proc-macro-error3 stays because i18n-embed-fl 0.10.1 uses it. See
 [research/cargo-audit-2026-08-26.md](research/cargo-audit-2026-08-26.md).
 Bump the DB with `nix flake update advisory-db`.
 
-Operator decision 2026-12-10 (supersedes the "no ignore" statements
-above; review by 2027-03-10): ten IDs are ignored, only those. heapless
-0.8.0 RUSTSEC-2026-0574 to 0582 comes from nostr through faster-hex and
-its code is compiled out with our features, and no nostr release fixes
-it. paste RUSTSEC-2024-0436 comes from leptos 0.8 and the 0.9 RC alike.
-`--deny warnings` stays, so any other advisory fails. deny.toml has the
-same ignores plus per-crate license exceptions: CDLA-Permissive-2.0 for
-webpki-root-certs and BSL-1.0 for xxhash-rust.
+Operator decision 2026-12-15 15:10 (supersedes the 2026-12-10 ten-ID
+ignore and the "no ignore" statements above): one cargo-audit ignore,
+RUSTSEC-2024-0436 only (paste 1.0.15 via leptos; maintainer gbj keeps
+paste, [leptos issue 3685](https://github.com/leptos-rs/leptos/issues/3685),
+accessed: 2026-12-15). Heapless IDs are not ignored. `--deny warnings`
+stays, so any other advisory fails. The same ignore is in
+`.cargo/audit.toml`, deny.toml, and flake.nix `checks.*.cargo-audit`.
+deny.toml also has per-crate license exceptions: CDLA-Permissive-2.0
+for webpki-root-certs and BSL-1.0 for xxhash-rust.
 
 On 2026-10-03 `just audit-remote` ran `checks.x86_64-linux.cargo-audit` against advisory-db rev `ef6173cbc5c50ec8166f9a5b28f07834144373ee` (locked the same day). cargo-audit 0.22.1 loaded 1290 advisories and scanned 481 crate dependencies in the existing repo-root `Cargo.lock`. The command exited 0. It printed no new RustSec id and no CVE name. The advisory files for the two ignored records still have no `aliases` field and no CVE name: RUSTSEC-2024-0436 (`paste`, informational unmaintained) and RUSTSEC-2026-0173 (`proc-macro-error2`, informational unmaintained). `--deny warnings` stayed on. No third ignore was added. This scan did not refresh `Cargo.lock`. The worktree lock later had 479 package name lines. The cargo-audit constituent inside `just check-remote` scanned those 479 dependencies and that derivation completed with no new RustSec id. The CI aggregate did not finish, because the builder SSH connection failed. A later `cargo update` needs the same check again.
 See [RUSTSEC-2024-0436](https://rustsec.org/advisories/RUSTSEC-2024-0436)

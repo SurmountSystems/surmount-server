@@ -6,11 +6,18 @@
 mod args;
 mod git;
 mod scan;
+mod stamp;
 
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-pub use args::{Action, Mode, ParseError, parse_args};
-pub use scan::{Hit, scan_named};
+pub use args::{Action, HookName, Mode, ParseError, hook_from_basename, parse_args};
+pub use git::{PrePushLine, ZERO_OID, is_zero_oid, parse_pre_push_line, parse_pre_push_stdin};
+pub use scan::{Gate, Hit, scan_named};
+pub use stamp::derive_source_stamp;
+
+/// Compiled stamp derived at build time from crate sources (`build.rs`).
+pub const SOURCE_STAMP: &str = include_str!(concat!(env!("OUT_DIR"), "/source_stamp.txt"));
 
 /// Footer printed on stderr after one or more hits.
 pub const REFUSAL_FOOTER: &str = "\n\
@@ -41,13 +48,24 @@ pub fn usage() -> &'static str {
     "Usage:\n  \
      surmount-private-data [--staged]\n  \
      surmount-private-data --tree\n  \
-     surmount-private-data --paths PATH [PATH ...]\n\n\
-     Scans for private-data pattern classes (PEM, age secret, tokens, secret\n\
+     surmount-private-data --unpushed\n  \
+     surmount-private-data scan-unpushed\n  \
+     surmount-private-data --paths PATH [PATH ...]\n  \
+     surmount-private-data --source-stamp\n  \
+     surmount-private-data --require-current-stamp\n  \
+     surmount-private-data --git-hook pre-commit|pre-push\n\n\
+     Scans for private-data pattern classes (PEM, PGP private, Nix store secret\n\
+     key, age secret, tokens, AWS secret access key, high-entropy blobs, secret\n\
      basenames, path-gated public IPv4 under hosts/, long SSH public keys).\n\
      Patterns only: no real secrets are stored in this tool.\n\n  \
-     --staged   Staged files only (git diff --cached). Default.\n  \
-     --tree     All tracked files (excludes detector fixtures and this crate).\n  \
-     --paths    Explicit paths (fixtures; does not exclude testdata).\n"
+     --staged                  Staged files only (git diff --cached). Default.\n  \
+     --tree                    All tracked files (excludes detector fixtures and this crate).\n  \
+     --unpushed                Commits in @{upstream}..HEAD, including later-deleted blobs.\n  \
+     scan-unpushed             Same as --unpushed.\n  \
+     --paths                   Explicit paths (fixtures; does not exclude testdata).\n  \
+     --source-stamp            Print the compiled source stamp on stdout.\n  \
+     --require-current-stamp   Exit 0 if compiled stamp matches current sources.\n  \
+     --git-hook                pre-commit scans staged; pre-push reads stdin refs.\n"
 }
 
 /// Format a hit the way the CLI prints it (class + path, not the secret).
@@ -94,12 +112,25 @@ pub fn to_repo_rel(path: &Path, root: &Path) -> String {
 
 /// Scan according to CLI mode. Returns hits (empty means clean).
 pub fn run(mode: &Mode, root: &Path) -> Result<Vec<Hit>, ScanError> {
+    if matches!(mode, Mode::Unpushed) {
+        return run_unpushed();
+    }
     let files = collect_files(mode, root)?;
     let mut hits = Vec::new();
     for path in files {
         hits.extend(scan_one(mode, root, &path)?);
     }
     Ok(hits)
+}
+
+fn run_unpushed() -> Result<Vec<Hit>, ScanError> {
+    if !git::in_work_tree() {
+        return Err(ScanError::Tool(
+            "--unpushed requires a git work tree".to_string(),
+        ));
+    }
+    let blobs = git::unpushed_blobs().map_err(ScanError::Tool)?;
+    Ok(scan_commit_blobs(blobs))
 }
 
 fn collect_files(mode: &Mode, root: &Path) -> Result<Vec<PathBuf>, ScanError> {
@@ -154,6 +185,9 @@ fn collect_files(mode: &Mode, root: &Path) -> Result<Vec<PathBuf>, ScanError> {
             }
             Ok(files)
         }
+        Mode::Unpushed => Err(ScanError::Tool(
+            "internal: unpushed scans git history blobs".to_string(),
+        )),
     }
 }
 
@@ -162,6 +196,11 @@ fn scan_one(mode: &Mode, root: &Path, path: &Path) -> Result<Vec<Hit>, ScanError
     let bytes = match mode {
         Mode::Staged => git::show_index(&rel).unwrap_or_default(),
         Mode::Tree | Mode::Paths(_) => read_worktree_file(path, root),
+        Mode::Unpushed => {
+            return Err(ScanError::Tool(
+                "internal: unpushed scans git history blobs".to_string(),
+            ));
+        }
     };
     Ok(scan_named(&rel, &bytes, mode.gate()))
 }
@@ -175,6 +214,111 @@ fn read_worktree_file(path: &Path, root: &Path) -> Vec<u8> {
     std::fs::read(&abs).unwrap_or_default()
 }
 
+const CRATE_DIR_ENV: &str = "SURMOUNT_PRIVATE_DATA_CRATE_DIR";
+
+/// Directory whose sources must match `SOURCE_STAMP`.
+pub fn crate_dir_for_stamp() -> Result<PathBuf, ScanError> {
+    if let Ok(raw) = std::env::var(CRATE_DIR_ENV) {
+        let p = PathBuf::from(raw);
+        if p.join("Cargo.toml").is_file() && p.join("src").is_dir() {
+            return Ok(p);
+        }
+        return Err(ScanError::Tool(format!(
+            "stale-scanner-binary ({CRATE_DIR_ENV} is not a crate dir)"
+        )));
+    }
+    let root = repo_root()?;
+    let p = root.join("crates/surmount-private-data");
+    if p.join("Cargo.toml").is_file() && p.join("src").is_dir() {
+        return Ok(p);
+    }
+    Err(ScanError::Tool(
+        "stale-scanner-binary (crate sources not found)".to_string(),
+    ))
+}
+
+pub fn compiled_source_stamp() -> &'static str {
+    SOURCE_STAMP.trim()
+}
+
+/// True when `crate_dir` hashes to the compiled stamp.
+pub fn sources_match_compiled(crate_dir: &Path) -> Result<bool, ScanError> {
+    let got = derive_source_stamp(crate_dir)
+        .map_err(|e| ScanError::Tool(format!("stale-scanner-binary ({e})")))?;
+    Ok(got == compiled_source_stamp())
+}
+
+fn require_current_stamp() -> i32 {
+    match crate_dir_for_stamp().and_then(|d| sources_match_compiled(&d).map(|ok| (d, ok))) {
+        Ok((_dir, true)) => 0,
+        Ok((_, false)) => {
+            eprintln!("surmount-private-data: stale-scanner-binary");
+            1
+        }
+        Err(e) => {
+            eprintln!("surmount-private-data: {e}");
+            1
+        }
+    }
+}
+
+fn scan_commit_blobs(blobs: Vec<(String, Vec<u8>)>) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    for (rel, bytes) in blobs {
+        if is_fixture_path(&rel) || is_scanner_tool_path(&rel) {
+            continue;
+        }
+        hits.extend(scan_named(&rel, &bytes, Gate::Product));
+    }
+    hits
+}
+
+fn run_pre_push_stdin(text: &str) -> Result<Vec<Hit>, ScanError> {
+    if !git::in_work_tree() {
+        return Err(ScanError::Tool(
+            "--git-hook pre-push requires a git work tree".to_string(),
+        ));
+    }
+    if text.trim().is_empty() {
+        return Err(ScanError::Tool(
+            "pre-push stdin has no refs; refusing".to_string(),
+        ));
+    }
+    let lines = parse_pre_push_stdin(text);
+    if lines.is_empty() {
+        return Err(ScanError::Tool(
+            "pre-push stdin had no parseable ref lines; refusing".to_string(),
+        ));
+    }
+    let mut hits = Vec::new();
+    for line in &lines {
+        let commits = git::commits_for_pre_push(line).map_err(ScanError::Tool)?;
+        let blobs = git::blobs_in_commits(&commits).map_err(ScanError::Tool)?;
+        hits.extend(scan_commit_blobs(blobs));
+    }
+    Ok(hits)
+}
+
+fn finish_hits(result: Result<Vec<Hit>, ScanError>) -> i32 {
+    match result {
+        Ok(hits) if hits.is_empty() => 0,
+        Ok(hits) => {
+            for h in &hits {
+                eprintln!("{}", format_hit(h));
+            }
+            eprint!("{REFUSAL_FOOTER}");
+            1
+        }
+        Err(e) => {
+            eprintln!("surmount-private-data: {e}");
+            if matches!(e, ScanError::Usage(_)) {
+                eprint!("{}", usage());
+            }
+            1
+        }
+    }
+}
+
 /// Run parsed CLI action. Exit code 0 clean / help, 1 on hit or error.
 pub fn dispatch(action: Action) -> i32 {
     match action {
@@ -182,26 +326,31 @@ pub fn dispatch(action: Action) -> i32 {
             eprint!("{}", usage());
             0
         }
-        Action::Run(mode) => match repo_root().and_then(|root| run(&mode, &root)) {
-            Ok(hits) => {
-                if hits.is_empty() {
-                    0
-                } else {
-                    for h in &hits {
-                        eprintln!("{}", format_hit(h));
-                    }
-                    eprint!("{REFUSAL_FOOTER}");
-                    1
-                }
+        Action::SourceStamp => {
+            println!("{}", compiled_source_stamp());
+            0
+        }
+        Action::RequireCurrentStamp => require_current_stamp(),
+        // Stamp runs only on GitHook. Older PATH binaries printed
+        // `unknown argument: --git-hook` and never reached these arms.
+        Action::GitHook(HookName::PreCommit) => {
+            if require_current_stamp() != 0 {
+                return 1;
             }
-            Err(e) => {
-                eprintln!("surmount-private-data: {e}");
-                if matches!(e, ScanError::Usage(_)) {
-                    eprint!("{}", usage());
-                }
-                1
+            finish_hits(repo_root().and_then(|root| run(&Mode::Staged, &root)))
+        }
+        Action::GitHook(HookName::PrePush) => {
+            if require_current_stamp() != 0 {
+                return 1;
             }
-        },
+            let mut buf = String::new();
+            if let Err(e) = io::stdin().read_to_string(&mut buf) {
+                eprintln!("surmount-private-data: pre-push stdin: {e}");
+                return 1;
+            }
+            finish_hits(run_pre_push_stdin(&buf))
+        }
+        Action::Run(mode) => finish_hits(repo_root().and_then(|root| run(&mode, &root))),
     }
 }
 

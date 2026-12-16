@@ -258,7 +258,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("authorized_keys"),
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILEpaPf6ltFz4UT0qajfxQojuKuVF8FVE4Kj5U54k+gM test\n",
+            "ssh-ed25519 testonlynotalivekeyxxxxxxxxxxxxxxxxxxxxxxxx deploy-host-fixture@test\n",
         )
         .unwrap();
         fs::write(
@@ -280,7 +280,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("authorized_keys"),
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILEpaPf6ltFz4UT0qajfxQojuKuVF8FVE4Kj5U54k+gM test\n",
+            "ssh-ed25519 testonlynotalivekeyxxxxxxxxxxxxxxxxxxxxxxxx deploy-host-fixture@test\n",
         )
         .unwrap();
         fs::write(

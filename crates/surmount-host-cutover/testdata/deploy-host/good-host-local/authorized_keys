@@ -1,2 +1,3 @@
-# Synthetic SSH public key for deploy-host self-test only.
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeTestKeyMaterialOnlyForDeployHostSelfTest00 deploy-host-fixture@test
+# Synthetic deploy-host self-test key. Not a live operator key.
+# Type plus 40+ lowercase blob: dest-tests count this as usable.
+ssh-ed25519 testonlynotalivekeyxxxxxxxxxxxxxxxxxxxxxxxx deploy-host-fixture@test

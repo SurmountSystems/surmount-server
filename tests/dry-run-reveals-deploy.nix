@@ -413,6 +413,35 @@ let
   # strings. Coercing the set throws. virtio-scsi is the hyphen spelling
   # checkInitrd already accepts. kernelModules is the other initrd list.
   # Standalone ok passes getFlake. withFlake passes the in-eval flake.
+  # libkmod.so.2 must not be copied via storePaths. systemd DT_RUNPATH
+  # records kmod-31-lib, and make-initrd-ng copies that lib output from
+  # Nix references. kmod has to be a systemd buildInput for that copy.
+  hasPrefix = prefix: hay: builtins.substring 0 (builtins.stringLength prefix) hay == prefix;
+
+  flattenInputs =
+    value:
+    if value == null then
+      [ ]
+    else if builtins.isList value then
+      builtins.concatMap flattenInputs value
+    else
+      [ value ];
+
+  drvName =
+    p:
+    let
+      triedPname = builtins.tryEval (p.pname or "");
+      triedName = builtins.tryEval (p.name or "");
+    in
+    if triedPname.success && triedPname.value != "" then
+      triedPname.value
+    else if triedName.success then
+      triedName.value
+    else
+      "";
+
+  isKmodName = n: n == "kmod" || hasPrefix "kmod-" n;
+
   realInitrdFrom =
     flake:
     let
@@ -427,11 +456,18 @@ let
         else
           builtins.toString item;
       inputText = builtins.concatStringsSep "\n" (map sourceText storePaths);
-      hasLibkmod = hasInfix "libkmod.so.2" inputText;
+      copiesLibkmod = hasInfix "libkmod.so.2" inputText;
       moduleNames = cfg.boot.initrd.availableKernelModules ++ cfg.boot.initrd.kernelModules;
       hasVirtio = builtins.any (name: name == "virtio_scsi" || name == "virtio-scsi") moduleNames;
+      initrdSystemd = cfg.boot.initrd.systemd.package;
+      kmodInputs = builtins.filter isKmodName (
+        map drvName (flattenInputs (initrdSystemd.buildInputs or [ ]))
+      );
+      hasKmodInput = kmodInputs != [ ];
     in
-    if !hasLibkmod then
+    if copiesLibkmod then
+      throw "boot.initrd.systemd.storePaths must not contain libkmod.so.2"
+    else if !hasKmodInput then
       throw "initrd inputs omit libkmod"
     else if !hasVirtio then
       throw "initrd module set omits virtio_scsi"

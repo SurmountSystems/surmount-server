@@ -46,7 +46,7 @@ if [ -n "$u" ]; then
   systemctl show "user-${u}.slice" -p MemoryMax,MemoryCurrent,Description --no-pager || true
 fi
 echo lake=$(pgrep -c -x lake 2>/dev/null || echo 0)
-expected=308112069a95a23c7130a2e74ee667616643be06
+expected=79e0cae72e6e3d709465929c04866575f0acdd6e
 splora_rev=$(systemctl show surmount-management-ui -p Environment --value --no-pager 2>/dev/null | tr ' ' '\n' | sed -n 's/^SURMOUNT_SPLORA_REV=//p' | head -n 1)
 if [ -z "$splora_rev" ]; then
   splora_rev=absent
@@ -244,12 +244,33 @@ fn run_status(bin: &str, args: &[String], _env: &[(&str, &str)]) -> Result<(), T
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::host_status_remote_script;
+
+    /// Write an executable fixture from a child sh, not from this process.
+    /// Tests run in parallel threads: if this process held the write fd, a
+    /// sibling test's fork could inherit it and the exec of the fixture would
+    /// fail with ETXTBSY (Text file busy). The child sh exits before this
+    /// returns, so no fd to the fixture is left in any process that forks.
+    fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+        let path = path.as_ref();
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+            .arg("sh")
+            .arg(path)
+            .arg(body.as_ref())
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "writing {} failed: {status}",
+            path.display()
+        );
+    }
 
     const SYSTEMCTL: &str = r#"#!/bin/sh
 set -eu
@@ -273,7 +294,7 @@ case "$cmd" in
     exit 0
     ;;
   show)
-    printf '%s\n' "SURMOUNT_SPLORA_REV=${HOST_STATUS_SPLORA_REV:-308112069a95a23c7130a2e74ee667616643be06}"
+    printf '%s\n' "SURMOUNT_SPLORA_REV=${HOST_STATUS_SPLORA_REV:-79e0cae72e6e3d709465929c04866575f0acdd6e}"
     exit 0
     ;;
   *)
@@ -297,10 +318,7 @@ esac
 
     fn write_systemctl(dir: &Path) {
         let path = dir.join("systemctl");
-        fs::write(&path, SYSTEMCTL).unwrap();
-        let mut perm = fs::metadata(&path).unwrap().permissions();
-        perm.set_mode(0o755);
-        fs::set_permissions(&path, perm).unwrap();
+        write_exec_via_child_sh(&path, SYSTEMCTL);
     }
 
     fn run(fail: &str) -> std::process::Output {
@@ -376,14 +394,14 @@ esac
     fn host_status_observes_the_splora_pin() {
         let script = host_status_remote_script();
         assert!(
-            script.contains("308112069a95a23c7130a2e74ee667616643be06"),
+            script.contains("79e0cae72e6e3d709465929c04866575f0acdd6e"),
             "{script}"
         );
         let out = run("");
         let body = text(&out);
         assert!(out.status.success(), "{body}");
         assert!(
-            body.contains("splora_rev=308112069a95a23c7130a2e74ee667616643be06"),
+            body.contains("splora_rev=79e0cae72e6e3d709465929c04866575f0acdd6e"),
             "{body}"
         );
         assert!(body.contains("splora_pin=pinned"), "{body}");

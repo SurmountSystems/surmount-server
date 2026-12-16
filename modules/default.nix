@@ -42,6 +42,8 @@
     ./lake.nix
     # Optional Grok OSS: default off, user grok, MemoryMax, no boot TUI.
     ./grok-oss.nix
+    # Grok OSS session bus relay: socket ingest, default off.
+    ./bus-relay.nix
     # Optional Tau coding agent: default off, no daemon, no extensions.
     ./tau.nix
     # Wrapped Ookla Speedtest CLI. Mail host enables the package; timer stays off.

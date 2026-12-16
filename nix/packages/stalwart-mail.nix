@@ -1,7 +1,7 @@
 # Surmount-controlled Stalwart Mail and Collaboration Server package.
 #
 # Why not pkgs.stalwart / pkgs.stalwart-mail from the host nixpkgs channel?
-#   Host channel is nixos-26.05; stock packages still lag Surmount's pin and
+#   Host channel is nixos-unstable; stock packages still lag Surmount's pin and
 #   stock modules still assume older config (TOML / rename path). Early scaffold
 #   on nixos-25.05 briefly saw channel 0.11.8; that was channel lag, not a
 #   product pin. Greenfield Surmount pins the engine here.
@@ -15,14 +15,13 @@
 #   Cargo source builds (rustPlatform) are preferred when cargo vendor works.
 #
 # Two pins live in this file, chosen by the version argument:
-#   0.16.27 (default)  the live engine. The store under /var/lib/stalwart-mail
-#                      was created before 1.0 and Stalwart 1.x refuses it.
-#                      This is what pkgs.stalwart-mail resolves to.
-#   1.2.4              the migration target (flake package stalwart-mail-v1,
-#                      pkgs.stalwart-mail-v1). Nothing runs it until
-#                      surmount.stalwartStoreMigrate.cutover is true (see
-#                      modules/stalwart-store-migrate.nix). It opens only a v1
-#                      store written by stalwart-migrate, never the old store.
+#   0.16.27 (default)  remains in tree as packages.stalwart-mail.
+#                      The live store was created before 1.0. Do not
+#                      point this binary at that store after cutover.
+#   1.2.4              live engine when surmount.stalwartStoreMigrate.cutover
+#                      is true (packages.stalwart-mail-v1). cutover stays
+#                      true. Do not delete, replace, or reimport the live
+#                      Stalwart data directory.
 #
 # Bump procedure:
 #   1. Add a pins entry "X.Y.Z" matching GitHub tag vX.Y.Z on

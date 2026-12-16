@@ -1,0 +1,16 @@
+[package]
+name = "surmount-systemd-dlopen-runpath"
+version = "0.1.0"
+edition = "2021"
+license = "Unlicense"
+publish = false
+description = "Std-only RUNPATH helper for systemd FDO dlopen notes"
+autobins = false
+
+[[bin]]
+name = "surmount-systemd-dlopen-runpath"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_systemd_dlopen_runpath"
+path = "src/lib.rs"

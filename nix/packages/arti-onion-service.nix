@@ -2,16 +2,15 @@
 # hs-pow-full (onion service proof-of-work).
 #
 # Why not stock pkgs.arti from the host nixpkgs channel?
-#   That channel packages Arti 1.4.2 (client-default features only). Upstream
-#   stable is far ahead (2.9.0, GitLab tag arti-v2.9.0). Greenfield Surmount
-#   pins the current engine here, same
-#   spirit as Stalwart: channel lag is not a reason to ship old Tor for the
-#   required HS surface.
+#   Quoted a349d4b3 pkgs.arti.version is 2.9.0 with buildFeatures = [ "full" ].
+#   That is not onion-service-service and hs-pow-full by name. Keep this
+#   package until a quoted eval shows those two features on stock pkgs.arti.
+#   Greenfield Surmount still owns the HS publish plus PoW surface.
 #
 # Why not only overrideAttrs on host pkgs.arti?
-#   Feature-only overrides inherit the channel version (1.4.2). This expression
-#   owns the upstream tag (arti-v2.9.0), features, and Surmount capability
-#   passthru.
+#   Feature-only overrides inherit the channel feature set. This expression
+#   owns the upstream tag (arti-v2.9.0), onion-service-service, hs-pow-full,
+#   and Surmount capability passthru.
 #
 # Why source build (not binary FOD like Stalwart)?
 #   Tor Project does not publish multi-arch Arti release binaries comparable
@@ -22,13 +21,13 @@
 #   fetch-cargo-vendor against crates.io returned HTTP 403 from this
 #   environment (same class of failure that forced Stalwart to release-binary
 #   FODs). nix eval on nixpkgs-rust 981724d1e07192596b94a2dcd4bd3c30139cc508
-#   printed pkgs.arti.version 2.8.0.
+#   printed pkgs.arti.version 2.9.0 with buildFeatures ["full"] only.
 #   Do not set cargoDeps to that tree. cargoHash for arti-v2.9.0 is
 #   sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0= (commit 61d1909). The missing-hash
 #   throw is gone. Do not pretend that vendor tree matches this source.
 #
 # Toolchain:
-#   crates/arti/Cargo.toml in the arti-v2.8.0 tree sets rust-version = "1.92".
+#   crates/arti/Cargo.toml in the arti-v2.9.0 tree sets rust-version = "1.92".
 #   Older host channels had rustc < 1.91 and rustPackages_* tops out at 1.89.
 #   The flake passes a rustPlatform whose rustc/cargo meet MSRV (from the
 #   nixpkgs-rust input), without rebasing the whole host OS channel.
@@ -107,8 +106,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
     repo = "arti";
     tag = "arti-v${finalAttrs.version}";
     # Fixed-output hash of the arti-v2.9.0 GitLab source (commit 61d1909).
-    # The arti-v2.8.0 prefetch printed
-    # sha256-InCAlqPG2p5q049aiPgMZu32LWZQbaqd06amnxrKcEo=.
     hash = "sha256-mU4GdpMu1qNf29Ntbii0rXDmOSXtETOji7GPvlKAu0Q=";
   };
 
@@ -123,8 +120,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   buildAndTestSubdir = "crates/arti";
 
-  # nixpkgs-rust pkgs.arti at the 1.100.0 pin is 2.8.0. Do not point cargoDeps at it.
-  # cargoHash is the fetchCargoVendor vendor-staging got hash for this tag.
+  # Host-channel pkgs.arti on a349d4b3 is 2.9.0 with buildFeatures ["full"]
+  # only. That is not onion-service-service and hs-pow-full. Keep this
+  # package. Do not point cargoDeps at stock pkgs.arti.
   cargoHash = "sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=";
 
   nativeBuildInputs = lib.optionals stdenv.hostPlatform.isLinux [ pkg-config ];
@@ -141,7 +139,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   checkFeatures = onionServiceFeatures;
 
   checkFlags = [
-    # problematic test that hangs the build (same skip as nixpkgs 2.7.0; still skipped on 2.8.0)
+    # problematic test that hangs the build (still skipped on 2.9.0)
     "--skip=reload_cfg::test::watch_single_file"
   ];
 

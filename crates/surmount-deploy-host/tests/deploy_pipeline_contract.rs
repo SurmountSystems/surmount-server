@@ -7,6 +7,10 @@
 //! Each test keeps the unique remaining error the deleted shell-text
 //! contracts were written for, so the regression it guards stays named.
 
+use std::path::Path;
+use surmount_deploy_host::ToolError;
+use surmount_deploy_host::deploy_pipeline::{Cmd, CmdOutput, Exec, require_clean_branch};
+
 const JUSTFILE: &str = include_str!("../../../justfile");
 const FLAKE: &str = include_str!("../../../flake.nix");
 const APPS: &str = include_str!("../../../nix/just-recipe-apps.nix");
@@ -211,7 +215,7 @@ fn run_pipeline_keeps_every_step_in_order() {
         "remote eval",
         "vendor_rev != head",
         "git archive",
-        "deploy-rs-stage-path-flake.sh",
+        "stage_path_flake_script(",
         "\"eval\", \"--builders\", \"\", \"--raw\"",
         "\"build\",\n        \"--builders\",\n        \"\",",
         "deploy_rs_args(mode, t, &stage, &cfg.extra)",
@@ -235,9 +239,9 @@ fn run_pipeline_keeps_every_step_in_order() {
 fn vendor_sync_is_nixbuilder_fast_forward_and_fails_closed() {
     let local = fn_body("require_clean_branch");
     for needle in [
-        "\"status\", \"--porcelain\", \"--untracked-files=no\"",
+        "\"status\", \"--porcelain\"",
         "\"symbolic-ref\", \"--short\", \"-q\", \"HEAD\"",
-        "uncommitted tracked changes",
+        "uncommitted tracked changes or untracked files",
         "HEAD is detached",
     ] {
         assert!(
@@ -248,7 +252,7 @@ fn vendor_sync_is_nixbuilder_fast_forward_and_fails_closed() {
     let sync = fn_body("sync_vendor_checkout");
     for needle in [
         "require_clean_branch(exec, repo)?",
-        "nixbuilder_git(\"status --porcelain --untracked-files=no\")",
+        "nixbuilder_git(\"status --porcelain\")",
         "nixbuilder_git(\"rev-parse HEAD\")",
         "VendorSync::AlreadyAt",
         "\"merge-base\", \"--is-ancestor\"",
@@ -264,6 +268,15 @@ fn vendor_sync_is_nixbuilder_fast_forward_and_fails_closed() {
         );
     }
     assert!(pipeline().contains("\"runuser -u nixbuilder -- git -C {} {args}\""));
+    assert!(
+        !pipeline().contains("--untracked-files=no"),
+        "porcelain must see untracked files; unique remaining {UNIQUE_STALE_VENDOR}"
+    );
+    let checked = fn_body("checked");
+    assert!(
+        !checked.contains("rfind") && checked.contains("cap_stream"),
+        "checked must keep full stderr, not last-line truncation"
+    );
     let p = pipeline();
     for l in p
         .lines()
@@ -392,5 +405,60 @@ fn wrapper_path_has_what_the_pipeline_execs() {
     assert!(
         !wrap.contains("pkgs.openssh") && !wrap.contains("pkgs.git"),
         "ssh, scp and git stay on the operator PATH (no rustc-1.99 git-minimal closure)"
+    );
+}
+
+struct Scripted {
+    replies: Vec<(String, CmdOutput)>,
+}
+
+impl Exec for Scripted {
+    fn run(&mut self, cmd: &Cmd) -> Result<CmdOutput, ToolError> {
+        let text = format!("{} {}", cmd.program, cmd.args.join(" "));
+        if let Some(i) = self
+            .replies
+            .iter()
+            .position(|(n, _)| text.contains(n.as_str()))
+        {
+            return Ok(self.replies.remove(i).1);
+        }
+        Ok(CmdOutput::ok(""))
+    }
+}
+
+#[test]
+fn porcelain_untracked_file_fails_closed() {
+    let mut exec = Scripted {
+        replies: vec![(
+            "status --porcelain".into(),
+            CmdOutput::ok("?? crates/new.rs\n"),
+        )],
+    };
+    let err = require_clean_branch(&mut exec, Path::new("/repo")).unwrap_err();
+    assert!(
+        err.message.contains("untracked files") && err.message.contains("?? crates/new.rs"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn two_line_stderr_survives_in_tool_error() {
+    let mut exec = Scripted {
+        replies: vec![(
+            "status --porcelain".into(),
+            CmdOutput {
+                code: 1,
+                stdout: String::new(),
+                stderr: "first line of git error\nsecond line of git error\n".into(),
+            },
+        )],
+    };
+    let err = require_clean_branch(&mut exec, Path::new("/repo")).unwrap_err();
+    assert!(
+        err.message.contains("first line of git error")
+            && err.message.contains("second line of git error"),
+        "{}",
+        err.message
     );
 }

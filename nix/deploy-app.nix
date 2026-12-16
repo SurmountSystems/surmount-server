@@ -13,7 +13,7 @@ let
   # deploy-rs evaluates a path: flake of the root-owned staging directory.
   # A git+file: flake of the vendor checkout (`.#mail-vps`) drops gitignored
   # host-local/. A path: flake of the vendor checkout copies vendor/nix-store
-  # into the Nix store. nix/deploy-rs-stage-path-flake.sh fills the staging
+  # into the Nix store. stage_path_flake_script fills the staging
   # directory: vendor checkout without vendor/, .git, target or result*,
   # plus host-local from SURMOUNT_HOST_LOCAL_DIR.
   vendorCheckout = "/mnt/hdd/projects/server";
@@ -22,16 +22,58 @@ let
   nodeArg = "path:${stagingDir}#mail-vps";
   stagePathFlake = ''
     export SURMOUNT_HOST_LOCAL_DIR="''${SURMOUNT_HOST_LOCAL_DIR:-${hostLocalDefault}}"
+    checkout='${vendorCheckout}'
+    staging='${stagingDir}'
+    host_local="$SURMOUNT_HOST_LOCAL_DIR"
+    excludes=${./path-flake-rsync-excludes.txt}
     PATH=${
       pkgs.lib.makeBinPath [
         pkgs.rsync
         pkgs.coreutils
         pkgs.gnugrep
+        pkgs.findutils
       ]
-    }:$PATH \
-      ${pkgs.bash}/bin/bash ${./deploy-rs-stage-path-flake.sh} \
-      '${vendorCheckout}' '${stagingDir}' "$SURMOUNT_HOST_LOCAL_DIR" \
-      ${./path-flake-rsync-excludes.txt} || exit 1
+    }:$PATH
+    if [ ! -d "$checkout" ]; then
+      echo "vendor checkout is not a directory: $checkout" >&2
+      exit 1
+    fi
+    if [ ! -r "$excludes" ]; then
+      echo "rsync exclude list is not readable: $excludes" >&2
+      exit 1
+    fi
+    if [ ! -d "$host_local" ]; then
+      echo "host-local dir missing or not a directory: $host_local" >&2
+      exit 1
+    fi
+    if [ ! -f "$host_local/authorized_keys" ]; then
+      echo "lockout risk: no usable SSH authorized key under $host_local" >&2
+      exit 1
+    fi
+    if ! grep -E -q '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) ' "$host_local/authorized_keys"; then
+      echo "lockout risk: no usable SSH authorized key under $host_local" >&2
+      exit 1
+    fi
+    umask 077
+    mkdir -p -- "$staging"
+    chmod 0700 -- "$staging"
+    rsync -a --no-owner --no-group --delete --delete-excluded \
+      --exclude-from="$excludes" \
+      --exclude /host-local/ \
+      "$checkout"/ "$staging"/
+    chmod 0700 -- "$staging"
+    rm -rf -- "$staging/host-local"
+    cp -a --no-preserve=ownership "$host_local" "$staging/host-local"
+    for p in vendor .git target crates/target; do
+      if [ -e "$staging/$p" ]; then
+        echo "staged path: flake still contains $p" >&2
+        exit 1
+      fi
+    done
+    if find "$staging" -maxdepth 1 -name 'result*' -print -quit | grep -q .; then
+      echo "staged path: flake still contains a result* leftover" >&2
+      exit 1
+    fi
   '';
   vendorStore = "/mnt/hdd/projects/server/vendor/nix-store";
   vendorNixStore = "${vendorStore}/nix/store";
@@ -227,8 +269,7 @@ let
   program = "${pkgs.writeShellScript "deploy-rs-mail-vps" surmountExecLine}";
 in
 {
+  # Flake apps allow only type, program and meta (nix flake check).
   type = "app";
-  inherit program surmountExecLine;
-  surmountDeployRsBin = deployBin;
-  surmountNodeArg = nodeArg;
+  inherit program;
 }

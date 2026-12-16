@@ -94,7 +94,7 @@ in
         };
       };
 
-      # sshguard 2.5.1 (pinned nixos-26.05): an sshd auth failure scores
+      # sshguard 2.5.1 (host channel nixos-unstable): an sshd auth failure scores
       # 10. Block and blacklist both fire when cumulated danger >= the
       # threshold, so 30 is 3 failures. blacklist pardontime 0 is never
       # unblocked and is reloaded from blacklist_file. The nixpkgs module
@@ -131,38 +131,16 @@ in
     # SSH is stuck. Default off; host-local enables on this QEMU VPS.
     (mkIf (cfg.enable && cfg.hardening.enable && cfg.hardening.qemuGuestAgent.enable) {
       services.qemuGuest.enable = true;
-      # Vendored ELF at nix/packages/qemu-ga-10.2.4. Do not import a second
-      # nixpkgs. That import built python3. Top-level python3 stays a
-      # throw. Do not install nix/packages/qemu-guest-agent.nix.
-      # The upstream unit runs ${package}/bin/qemu-ga.
-      # systemd-minimal-libs is not a nixpkgs attr; systemdLibs is
-      # that package (libudev.so.1). patchelf is the binary.
-      # autoPatchelfHook pulls python3, which this mail host eval
-      # refuses. See also nix/packages/stalwart-mail.nix.
-      services.qemuGuest.package =
-        let
-          qemuGaLibs = [
-            pkgs.glibc
-            pkgs.glib
-            pkgs.systemdLibs
-            pkgs.numactl
-            pkgs.liburing
-          ];
-        in
-        pkgs.runCommand "qemu-ga-10.2.4"
-          {
-            nativeBuildInputs = [ pkgs.patchelf ];
-            buildInputs = qemuGaLibs;
-          }
-          ''
-            mkdir -p $out/bin
-            cp ${../nix/packages/qemu-ga-10.2.4} $out/bin/qemu-ga
-            chmod 0755 $out/bin/qemu-ga
-            patchelf \
-              --set-interpreter "$(< ${pkgs.stdenv.cc}/nix-support/dynamic-linker)" \
-              --set-rpath "${lib.makeLibraryPath qemuGaLibs}" \
-              "$out/bin/qemu-ga"
-          '';
+      # pkgs.surmountQemuGa is a patchelf wrap of channel qemu.ga 11.1.2
+      # from surmountQemuGaSrc (mkPkgsBare / module-eval pkgs). The wrap
+      # uses that set's runCommand and glibc. Do not use pkgs.qemu.ga or
+      # mail-host glibc on this overlay: nativeBuildInputs include
+      # python3, and the mail-host overlay throws python3. Do not import
+      # a second nixpkgs here. Do not install
+      # nix/packages/qemu-guest-agent.nix. Do not use autoPatchelfHook.
+      # The upstream unit runs ${package}/bin/qemu-ga. Prove:
+      # t73b-mail-vps-qemu-ga-no-python3.
+      services.qemuGuest.package = pkgs.surmountQemuGa;
       # Stock nixpkgs only starts the unit via udev SYSTEMD_WANTS on the
       # virtio port. After a switch that udev event has already fired, so
       # the unit stays dead. Want multi-user so SHC inject works on boot

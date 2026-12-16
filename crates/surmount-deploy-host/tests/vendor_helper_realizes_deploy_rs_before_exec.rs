@@ -1,6 +1,5 @@
 //! Vendor inner `nix --store` `run .#deploy-rs-switch` realizes
-//! deploy-rs through `nix/deploy-app.nix` (`surmountDeployRsBin` /
-//! `deployBin`). That is Nix, not a grok-scratch bash helper and not
+//! deploy-rs through `nix/deploy-app.nix` (`deployBin`). That is Nix, not a grok-scratch bash helper and not
 //! `script/vendor-deploy.sh`.
 //!
 //! Unique remaining this dest-contract would have caught (quoted vendor
@@ -173,10 +172,10 @@ fn vendor_helper_realizes_deploy_rs_before_exec() {
 
     assert!(
         app.contains("deploy-rs.packages.")
-            && app.contains("surmountDeployRsBin")
+            && app.contains("deployBin = deploy-rs.packages.")
             && app.contains("/bin/deploy")
             && app.contains("exec "),
-        "nix/deploy-app.nix must realize deploy-rs as surmountDeployRsBin and exec /bin/deploy; unique remaining {UNIQUE_REMAINING}"
+        "nix/deploy-app.nix must realize deploy-rs as deployBin and exec /bin/deploy; unique remaining {UNIQUE_REMAINING}"
     );
     let app_cmd = command_text(app);
     assert!(

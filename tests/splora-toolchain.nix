@@ -17,6 +17,10 @@ let
   rustfmt = {
     name = "rustfmt-from-set";
   };
+  officialDistCargo = {
+    name = "cargo-official-dist-1.100.1";
+    version = "1.100.1";
+  };
 
   pkgs = {
     inherit
@@ -25,6 +29,9 @@ let
       clippy
       rustfmt
       ;
+    # Dummy cargo only. Do not import nix/official-dist-cargo-1.100.1.nix
+    # (no fetchurl, no stdenv).
+    callPackage = _path: _args: officialDistCargo;
     symlinkJoin = args: args;
   };
 
@@ -112,8 +119,10 @@ else if other.name != "surmount-rust" then
   throw "a different rustc version changed the derivation name to ${other.name}"
 else if toolchain.passthru.rustc != rustc then
   throw "toolchain rustc is not the compiler from the package set"
-else if toolchain.passthru.cargo != cargo then
-  throw "toolchain cargo is not the compiler from the package set"
+else if toolchain.passthru.cargo == cargo then
+  throw "toolchain cargo is still pkgs.cargo"
+else if toolchain.passthru.cargo.version != "1.100.1" then
+  throw "toolchain cargo version is ${toolchain.passthru.cargo.version}, not official dist 1.100.1"
 else if toolchain ? override then
   throw "toolchain still has override"
 else if builtins.isFunction toolchain then
@@ -127,4 +136,4 @@ else if hasInfix "pkgs.rust-bin" patched then
 else if wired.toolchain.name != "surmount-rust" then
   throw "splora wiring did not use surmount-rust"
 else
-  "surmount-rust rustc=from-the-set cargo=from-the-set no-override retargeted"
+  "surmount-rust rustc=from-the-set cargo=official-dist-1.100.1 not pkgs.cargo no-override retargeted"

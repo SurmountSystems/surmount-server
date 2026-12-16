@@ -1,25 +1,8 @@
-# Decision 2026-12-10, review by 2027-03-10. Supersedes the 2026-11-25
-# "no ignore" decision. Exactly these ten IDs are ignored. Any other
-# advisory still fails (--deny warnings). Same list in deny.toml and in
-# flake.nix checks.*.cargo-audit, which writes its own copy of this table.
-#
-# heapless 0.8.0 (RUSTSEC-2026-0574 to 0582): pulled by nostr 0.45.10
-# through faster-hex 0.10.x. Its code is compiled out with our features.
-# No nostr release fixes it (0.45.10 is the newest).
-# paste 1.0.15 (RUSTSEC-2024-0436): unmaintained. leptos 0.8 and the
-# 0.9 release candidate both depend on it.
-# RUSTSEC-2026-0173 (proc-macro-error2) is not in this lock.
+# Operator 2026-12-15 15:10: accept RUSTSEC-2024-0436 only (paste 1.0.15
+# via leptos). leptos maintainer gbj keeps paste:
+# https://github.com/leptos-rs/leptos/issues/3685
+# Do not add heapless or any other ID. Same table in deny.toml.
+# flake.nix checks.*.cargo-audit writes its own copy of this table.
 
 [advisories]
-ignore = [
-  "RUSTSEC-2026-0574",
-  "RUSTSEC-2026-0575",
-  "RUSTSEC-2026-0576",
-  "RUSTSEC-2026-0577",
-  "RUSTSEC-2026-0578",
-  "RUSTSEC-2026-0579",
-  "RUSTSEC-2026-0580",
-  "RUSTSEC-2026-0581",
-  "RUSTSEC-2026-0582",
-  "RUSTSEC-2024-0436",
-]
+ignore = ["RUSTSEC-2024-0436"]

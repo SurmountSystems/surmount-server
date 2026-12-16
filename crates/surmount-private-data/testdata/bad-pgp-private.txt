@@ -1,0 +1,6 @@
+# FAKE detector fixture only. OpenPGP private-key armor shape. Not a real key.
+-----BEGIN PGP PRIVATE KEY BLOCK-----
+Comment: SURMOUNTPGPFAKEARMOR not a live key
+
+SURMOUNTPGPFAKEARMOR000000000000000000000000000000000000000000
+-----END PGP PRIVATE KEY BLOCK-----

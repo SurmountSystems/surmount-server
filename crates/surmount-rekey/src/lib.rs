@@ -252,6 +252,28 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    /// Write an executable fixture from a child sh, not from this process.
+    /// Tests run in parallel threads: if this process held the write fd, a
+    /// sibling test's fork could inherit it and the exec of the fixture would
+    /// fail with ETXTBSY (Text file busy). The child sh exits before this
+    /// returns, so no fd to the fixture is left in any process that forks.
+    fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+        let path = path.as_ref();
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+            .arg("sh")
+            .arg(path)
+            .arg(body.as_ref())
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "writing {} failed: {status}",
+            path.display()
+        );
+    }
+
     fn temp_dir() -> PathBuf {
         let p = std::env::temp_dir().join(format!(
             "surmount-rekey-{}-{}",
@@ -267,7 +289,7 @@ mod tests {
 
     fn fake_gpg(dir: &Path) -> PathBuf {
         let bin = dir.join("fake-gpg");
-        fs::write(
+        write_exec_via_child_sh(
             &bin,
             "#!/bin/sh\n\
              out=\"\"\n\
@@ -280,11 +302,7 @@ mod tests {
              cat >>\"$out\"\n\
              printf '%s\\n' '-----END PGP MESSAGE-----' >>\"$out\"\n\
              exit 0\n",
-        )
-        .unwrap();
-        let mut p = fs::metadata(&bin).unwrap().permissions();
-        p.set_mode(0o755);
-        fs::set_permissions(&bin, p).unwrap();
+        );
         bin
     }
 

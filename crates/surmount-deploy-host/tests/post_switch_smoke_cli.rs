@@ -5,32 +5,46 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn smoke() -> &'static str {
     env!("CARGO_BIN_EXE_surmount-deploy-host-post-switch-smoke")
 }
 
 fn temp_dir(label: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "surmount-smoke-{label}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let p = std::env::temp_dir().join(format!("surmount-smoke-{label}-{}-{n}", std::process::id()));
     fs::create_dir_all(&p).unwrap();
     p
 }
 
 fn write_exec(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
-    fs::write(&path, body).unwrap();
-    let mut perm = fs::metadata(&path).unwrap().permissions();
-    perm.set_mode(0o755);
-    fs::set_permissions(&path, perm).unwrap();
+    write_exec_via_child_sh(&path, body);
     path
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: &Path, body: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
 }
 
 fn combined(out: &Output) -> String {
@@ -42,12 +56,16 @@ fn combined(out: &Output) -> String {
 struct Fakes {
     bin: PathBuf,
     tls: PathBuf,
+    current_system: PathBuf,
 }
 
 impl Fakes {
     fn new() -> Self {
         let bin = temp_dir("fake-bin");
         let tls = temp_dir("fake-tls");
+        let current_system = bin.join("current-system");
+        fs::create_dir_all(&current_system).unwrap();
+        fs::write(current_system.join("nixos-version"), "fixture\n").unwrap();
         fs::write(
             tls.join("cert.pem"),
             "-----BEGIN CERTIFICATE-----\nLAB\n-----END CERTIFICATE-----\n",
@@ -265,6 +283,10 @@ if [ "$target" = "/run/current-system" ] || [ "$target" = "/nix/var/nix/profiles
   fi
   exit 1
 fi
+if [ -n "$target" ] && [ -e "$target" ]; then
+  printf '%s\n' "$target"
+  exit 0
+fi
 exit 1
 "#,
         );
@@ -281,10 +303,16 @@ fi
 exit "$rc"
 "#,
         );
-        Self { bin, tls }
+        Self {
+            bin,
+            tls,
+            current_system,
+        }
     }
 
     fn reset_day1(&self) {
+        fs::create_dir_all(&self.current_system).unwrap();
+        fs::write(self.current_system.join("nixos-version"), "fixture\n").unwrap();
         fs::write(self.bin.join("state.sshd"), "active\n").unwrap();
         fs::write(self.bin.join("state.stalwart"), "active\n").unwrap();
         fs::write(self.bin.join("state.ui"), "active\n").unwrap();
@@ -322,6 +350,7 @@ exit "$rc"
         c.env("SURMOUNT_SMOKE_SYSTEMCTL", self.bin.join("systemctl"));
         c.env("SURMOUNT_SMOKE_CURL", self.bin.join("curl"));
         c.env("SURMOUNT_SMOKE_READLINK", self.bin.join("readlink"));
+        c.env("SURMOUNT_SMOKE_CURRENT_SYSTEM", &self.current_system);
         c.env("SURMOUNT_SMOKE_SS", self.bin.join("ss"));
         // Short sample window for hermetic tests. A caller in `extra`
         // overrides these. Production stays on the 30000 ms default.
@@ -464,10 +493,18 @@ fn generation_unreadable_fails() {
     let f = Fakes::new();
     f.reset_day1();
     let _ = fs::remove_file(f.bin.join("generation"));
-    let out = f.run(&[]);
+    let _ = fs::remove_dir_all(&f.current_system);
+    let out = f.run(&[(
+        "SURMOUNT_SMOKE_CURRENT_SYSTEM",
+        "/no/such/surmount-smoke-generation",
+    )]);
     let s = combined(&out);
     assert!(!out.status.success());
     assert!(s.contains("FAIL: generation"), "{s}");
+    assert!(
+        s.contains("FAIL: generation: cannot resolve /run/current-system or profiles/system"),
+        "{s}"
+    );
 }
 
 fn https_edge_green_ss() -> &'static str {
@@ -573,11 +610,32 @@ fn https_edge_health_uses_https_loopback() {
         "LISTEN 0 128 0.0.0.0:80 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n",
     )
     .unwrap();
-    let out = f.run(&[]);
-    assert!(out.status.success(), "{}", combined(&out));
+    assert!(
+        f.current_system.is_dir(),
+        "https loopback health must inject a fixture generation the sandbox can resolve, not live /run/current-system"
+    );
+    let generation = f.current_system.to_str().unwrap().to_string();
+    let out = f.run(&[("SURMOUNT_SMOKE_CURRENT_SYSTEM", generation.as_str())]);
+    let s = combined(&out);
+    assert!(out.status.success(), "{s}");
+    assert!(s.contains("PASS: generation current"), "{s}");
+    assert!(!s.contains("FAIL: generation"), "{s}");
     let url = fs::read_to_string(f.bin.join("curl_url")).unwrap();
     assert_eq!(url.trim(), "https://127.0.0.1:443/health");
     assert!(!url.contains("http://127.0.0.1:443"));
+}
+
+#[test]
+fn unset_generation_env_uses_live_host_paths_via_readlink_stub() {
+    let f = Fakes::new();
+    f.reset_day1();
+    let out = f.run(&[("SURMOUNT_SMOKE_CURRENT_SYSTEM", "")]);
+    let s = combined(&out);
+    assert!(out.status.success(), "{s}");
+    assert!(
+        s.contains("PASS: generation current: /nix/store/fake-gen-aaaa-linux"),
+        "{s}"
+    );
 }
 
 #[test]

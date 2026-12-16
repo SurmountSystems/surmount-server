@@ -1,6 +1,9 @@
-# Mail-host glibc. nixos-26.05 packages glibc 2.42. That library does
-# not provide GLIBC_2.43 or GLIBC_2.44, so the upstream Nix 2.36.0
-# binary cannot load its libcurl or libsqlite.
+# Unused: host nixpkgs glibc is already 2.44 (quoted a349d4b3).
+# Do not re-apply without quoting a version miss.
+# Historical: nixos-26.05 packaged glibc 2.42, which did not provide
+# GLIBC_2.43 or GLIBC_2.44, so the upstream Nix 2.36.0 binary could not
+# load its libcurl or libsqlite. Host nixos-unstable a349d4b3 already
+# packages glibc 2.44, so this overlay is unused.
 #
 # GNU C Library 2.44 is a stable release (2026-07-25).
 # https://lists.gnu.org/archive/html/info-gnu/2026-07/msg00005.html
@@ -15,8 +18,8 @@
 # https://github.com/NixOS/nixpkgs/blob/2786a2a72088ecf32aea5b3ec52099e6a7cff78f/pkgs/development/libraries/glibc/common.nix
 # (accessed: 2026-11-24).
 #
-# This overlay selects that glibc. It does not move the mail-host
-# channel off nixos-26.05. It does not add a Python package. The
+# This overlay selects that glibc. It is unused while host glibc is
+# already 2.44. It does not add a Python package. The
 # selected expression still lists python3Minimal because configure.ac
 # requires python3 and locale/gen-translit.py still runs.
 # scripts/gen-as-const.py is not that interpreter.

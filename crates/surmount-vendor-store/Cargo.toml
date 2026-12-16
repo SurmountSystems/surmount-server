@@ -10,5 +10,13 @@ publish = false
 name = "surmount_vendor_store"
 path = "src/lib.rs"
 
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

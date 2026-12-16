@@ -20,6 +20,7 @@ path = "src/bin/surmount-deploy-host-post-switch-smoke.rs"
 
 [dependencies]
 serde_json = { workspace = true }
+surmount-vendor-store = { path = "../surmount-vendor-store" }
 
 [lints]
 workspace = true

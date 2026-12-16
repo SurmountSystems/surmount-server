@@ -154,8 +154,6 @@ let
         ssh-keygen -q -t ed25519 -N "" -C sshd-abi -f "$out/id_ed25519"
       '';
 
-  snakeoilPublicKey = builtins.readFile "${snakeoil}/id_ed25519.pub";
-
 in
 rec {
   inherit
@@ -164,7 +162,6 @@ rec {
     pamProbe
     pamSshdText
     snakeoil
-    snakeoilPublicKey
     ;
 
   pamForce = {
@@ -196,7 +193,14 @@ rec {
     systemd.services.sshd.restartIfChanged = false;
     services.fail2ban.enable = false;
     services.sshguard.enable = true;
-    users.users.root.openssh.authorizedKeys.keys = [ snakeoilPublicKey ];
+    # Reference the generated public key by store path instead of reading it
+    # at eval time (authorizedKeys.keys/keyFiles both readFile it, which is
+    # import-from-derivation and breaks `nix flake check --no-build`).
+    environment.etc."ssh-abi/authorized_keys" = {
+      source = "${snakeoil}/id_ed25519.pub";
+      mode = "0444";
+    };
+    services.openssh.authorizedKeysFiles = [ "/etc/ssh-abi/authorized_keys" ];
     environment.systemPackages = [
       pkgs.nix
       pkgs.openssh

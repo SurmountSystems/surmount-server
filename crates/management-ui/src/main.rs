@@ -63,7 +63,8 @@ use tracing_subscriber::EnvFilter;
 
 use crate::acme::{TlsMaterialDecision, ensure_tls_material, issuer_from_config};
 use crate::apex_static::{
-    apex_static_file, document_root_is_ready, public_site_csp, serve_apex_static_file,
+    apex_static_file, document_root_is_ready, public_site_csp, request_path_has_parent_dir,
+    serve_apex_static_file,
 };
 use crate::client_ip::client_ip_for_rate_limit;
 use crate::config::{AcmeRenewSettings, AppConfig};
@@ -1683,6 +1684,12 @@ async fn apex_public_host_middleware(
             body,
         )
             .into_response();
+    }
+
+    // Encoded `%2e%2e` / `..` never reaches static fs or page handlers
+    // (`probe_stalwart` has no timeout). 404 here so the GET cannot hang.
+    if request_path_has_parent_dir(path) {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
     }
 
     // Router::layer runs after routing. Onion Host rewrite sets the mapped
@@ -4205,9 +4212,7 @@ mod edge_wire_tests {
 
     /// Named contract: configured document root with index.html is served on apex/www.
     /// Extra path coverage lives in `primary_edge_apex_serves_document_root_smoke`.
-    /// This longer variant is ignored: a reqwest traversal URL hung the suite.
     #[tokio::test]
-    #[ignore = "traversal URL hang; smoke test covers the contract"]
     async fn primary_edge_apex_serves_document_root_when_configured() {
         // Alias of the smoke test name so the original filter stays valid.
         // Implementation is the smoke test above; this wrapper is kept only
@@ -4423,20 +4428,29 @@ mod edge_wire_tests {
             "directory listing must be off: {listing_body}"
         );
 
-        let encoded = client
-            .get(format!(
-                "http://{addr}/%2e%2e/{}",
-                outside.file_name().unwrap().to_string_lossy()
-            ))
-            .header("Host", "example.test")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(encoded.status(), reqwest::StatusCode::NOT_FOUND);
-        let encoded_body = encoded.text().await.unwrap();
+        // Raw HTTP so the path stays `/%2e%2e/...` on the wire. reqwest's URL
+        // crate treats `%2e%2e` as `..` and that GET hung this test.
+        let encoded_name = outside.file_name().unwrap().to_string_lossy().into_owned();
+        let encoded = tokio::time::timeout(Duration::from_secs(2), async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let req = format!(
+                "GET /%2e%2e/{encoded_name} HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).await.unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+        .await
+        .expect("encoded %2e%2e GET must not hang");
         assert!(
-            !encoded_body.contains("OUTSIDE-ROOT-SECRET"),
-            "encoded traversal must not escape the root: {encoded_body}"
+            encoded.starts_with("HTTP/1.1 404") || encoded.starts_with("HTTP/1.0 404"),
+            "encoded traversal must 404: {encoded}"
+        );
+        assert!(
+            !encoded.contains("OUTSIDE-ROOT-SECRET"),
+            "encoded traversal must not escape the root: {encoded}"
         );
 
         let health = client

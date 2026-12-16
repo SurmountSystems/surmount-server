@@ -55,6 +55,73 @@ If a scaffold or older doc still shows `secrets/*.yaml` as something you
 commit: treat that as **transitional bad pattern to delete**. Prefer host-local
 paths and operator-managed secret stores outside the public tree.
 
+### Contributor setup (private-data scanner and hooks)
+
+On a fresh clone, run `just setup-git-hook` from the repo root. That is
+the contributor setup. It is not the scan. The flake app is
+`.#setup-git-hook`.
+
+1. The recipe uses `nix profile add` (Nix 2.36) for the scanner package
+   on a first install. If the profile already has `surmount-private-data`,
+   setup upgrades that one entry to this checkout before the stamp
+   check: `nix profile remove surmount-private-data`, then
+   `nix profile add .#surmount-private-data`. See
+   [nix profile remove](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-profile-remove.html)
+   (accessed: 2026-12-16), "Remove a package by name", and
+   [nix profile add](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-profile-add.html)
+   (accessed: 2026-12-16). Never `nix profile install`. Never
+   `nix profile remove --all`. Never cargo-install the scanner.
+   `--dry-run` prints `would upgrade` and invokes no nix. Contributors
+   run `just setup-git-hook` from the repo, not raw `nix profile add`.
+2. The contributor's first PATH `git` must be Git 2.54 or later. Older git
+   fails closed with that floor named. Config-based hooks are documented in
+   [git-hook](https://git-scm.com/docs/git-hook/2.54.0) (accessed: 2026-12-15):
+   `hook.<name>.command` and `hook.<name>.event`. Configured hooks and
+   `core.hooksPath` hooks both run. Leave `hook.<name>.enabled` at the Git
+   default. Do not document disabling it.
+3. Setup replace-sets repo-local `hook.surmount-private-data-pre-commit`
+   (event `pre-commit`, command this clone's `script/git-hooks/pre-commit`)
+   and `hook.surmount-private-data-pre-push` (event `pre-push`, command
+   this clone's `script/git-hooks/pre-push`). Two names because the shim
+   picks its mode from its own basename (`pre-commit` versus `pre-push`).
+   A rerun is a no-op when those four values already match. Exception: if
+   the hooks directory's `pre-commit` (`git rev-parse --git-path hooks`)
+   already runs `script/git-hooks/pre-commit` on a non-comment line, as
+   horizon's `~/.git-hooks/pre-commit` does, setup does not set the
+   pre-commit entry and unsets an existing one (`--dry-run` prints
+   "would unset"), so the scanner runs exactly once per commit. The
+   pre-push entry is always set.
+4. The recipe never runs `git config --global`. It never sets
+   `core.hooksPath`. A global `core.hooksPath` setup keeps working. On
+   horizon, `~/.git-hooks` has `pre-commit` and `post-commit` only. There
+   is no `pre-push` there, so with `core.hooksPath=~/.git-hooks` the
+   repo's strict pre-push never runs until setup wires
+   `hook.surmount-private-data-pre-push`. Do not add a `pre-push` under
+   `~/.git-hooks`. `post-commit` is unrelated and stays untouched.
+5. Contributor setup is `just setup-git-hook` with nothing extra. A stale
+   PATH winner under `$HOME` is renamed aside by default to
+   `surmount-private-data.stale-<utc>` in the same directory. Setup never
+   deletes. It prints that it renamed. `--dry-run` prints "would rename"
+   and writes nothing. If the stale file is not writable, or sits outside
+   `$HOME`, setup fails with a message that names the file; it does not
+   rename and does not delete. `--rename-stale` is accepted as a no-op
+   (rename is already the default). If the profile binary exists but is
+   not on PATH (no stale winner), setup says so and prints the shell
+   cause and fix. fish does not read `/etc/profile.d/nix-daemon.fish`;
+   the fix is a file under `~/.config/fish/conf.d/` that sources that
+   script. Setup never edits the user's dotfiles. The hook shim names
+   `just setup-git-hook` and that PATH cause when the scanner is missing
+   from PATH.
+6. If a global `pre-commit` already chains `$repo/script/git-hooks/pre-commit`,
+   setup prints that file and the matching line. Hunter may edit his own
+   `~/.git-hooks` (for example drop the chain in `~/.git-hooks/pre-commit`
+   so the scanner runs once). Agents never edit `~/.git-hooks`. Setup does
+   not edit that file.
+
+`just check-private-data` (alias `just private-data`) remains the scan. It
+does not install the package and does not wire hooks. Hook shim and pattern
+classes: *Pre-commit private-data scan* below.
+
 ### Pre-commit private-data scan
 
 Mechanical gate (patterns only) so accidental staging of private material fails
@@ -62,18 +129,26 @@ before a commit object exists:
 
 | Piece | Path |
 |-------|------|
-| Shared scanner | `surmount-private-data` crate (`--staged` / `--tree` / `--paths`) |
+| Shared scanner | `surmount-private-data` crate (`--staged` / `--tree` / `--unpushed` / `--paths`) |
 | Nix package | `nix/packages/surmount-private-data.nix` (crane, same toolchain as management-ui) |
-| Project pre-commit | `script/git-hooks/pre-commit` (host `~/.git-hooks` chains here) |
+| Contributor setup | `just setup-git-hook` (flake app `.#setup-git-hook`; profile add plus repo-local Git 2.54 hooks). `just check-private-data` is the scan. |
+| Project pre-commit | `script/git-hooks/pre-commit` (config-based hook command; a host `~/.git-hooks` chain may still run too) |
+| Project pre-push | `script/git-hooks/pre-push` (symlink to `pre-commit`; crate `--git-hook pre-push` reads stdin refs; wired as `hook.surmount-private-data-pre-push`) |
 | Detector fixtures | crate `testdata/` (synthetic only; excluded from tree scan). Leftover-homes **sample** `.sh` files under `crates/surmount-leftover-homes/testdata/` are fixtures, not product drivers. |
-| Git hook | `script/git-hooks/pre-commit` is a short shebang that execs the scanner. Git needs that file. It is not a product bash driver. |
+| Git hook | `script/git-hooks/pre-commit` is a short shebang. Git needs that file. It probes PATH with bare `--git-hook`. A current binary is exec'd as `--git-hook` plus the hook basename. An older PATH binary that prints `unknown argument: --git-hook` is pre-commit `--staged` with a warning, or a pre-push refuse. Stamp matching still lives in the crate GitHook path. It is not a product bash driver. `pre-push` is a symlink to the same file. |
+| Source stamp | Derived at build time from crate sources (`build.rs` / `stamp.rs`). `--source-stamp` prints it. `--require-current-stamp` must match. Mismatch is `stale-scanner-binary`. There is no handwritten `source-stamp.txt`. |
 | Self-test | crate tests in `crates/surmount-private-data` |
 
 The crate test `bad_age_fixture_is_hit` fails if `crates/surmount-private-data/testdata/bad-age.txt` is missing, and when that file is present it scans the file bytes and requires the age-secret-key class. `crates/surmount-rekey/src/lib.rs` is an excluded test sample for the tree and staged gates, and `rekey_age_test_vector_is_excluded_and_still_detected` fails if that key is removed.
 
 **Classes (regex / path only; never real values in the tool):** PEM / OpenSSH
-private key blocks; `AGE-SECRET-KEY-1...`; common token shapes (`ghp_`,
-`github_pat_`, `AKIA...`, etc.); password/secret/token assignment heuristic;
+private key blocks; OpenPGP private-key armor; Nix store signing secret keys
+(`name-N:` plus a long base64 payload; public signing keys are shorter and
+must not match); `AGE-SECRET-KEY-1...`; common token shapes (`ghp_`, `ghs_`,
+`github_pat_`, `xai-`, `AKIA...`, `ASIA...`, etc.); AWS secret access key
+shape (40 mixed alphanumerics, not hex-only); high-entropy blobs of at least
+48 mixed-case body bytes with no nearby keyword (hex checksums and `sha256-`
+SRI prefixes are skipped); password/secret/token assignment heuristic;
 secret-like basenames (`.env`, `*.pem`, `id_ed25519`, `keys.txt`,
 `secrets.yaml`, ...); long SSH public keys under `hosts/` / `secrets/`;
 public-looking IPv4 under `hosts/**` except allowlisted private/docs ranges
@@ -88,22 +163,51 @@ reports, or hooks.
 ```bash
 surmount-private-data --staged   # commit hook, when the binary is on PATH
 surmount-private-data --tree     # full tracked tree; not the commit hook
-# crate tests: cd crates && cargo test -p surmount-private-data
+surmount-private-data --unpushed # pre-push; @{upstream}..HEAD including later-deleted blobs
+# crate tests: cargo test -p surmount-private-data --all-targets
 ```
 
-The commit hook runs `surmount-private-data --staged` from PATH, or from
-`crates/target/release` or `crates/target/debug`. A missing binary fails
-the commit. A Nix-linked PATH copy whose ELF interpreter was
-garbage-collected is still scanned: the hook probes `--help`, then
-retries that same ELF through the live system loader
-(`/lib64/ld-linux-x86-64.so.2`). The hook does not start a build and
-does not fetch a closure. Do not cargo-install that binary on horizon.
-`just check-private-data` (alias `just private-data`) is
-`nix run .#check-private-data` and is a separate operator command, not
-the hook. The package app is `nix run .#surmount-private-data`. GHA
-runs the flake package `--tree` and `just ci` includes crate tests.
-This gate is admission control only; it does not replace the standing
-never-secrets law above.
+The commit hook is a few-line shebang. Git needs that file. It locates
+PATH `surmount-private-data` and probes with `surmount-private-data
+--git-hook` and no hook name (stdin from `/dev/null`, so a later
+pre-push exec still receives git refs). Stamp matching lives in the
+crate on the GitHook arm only. An older PATH binary (for example
+`~/.local/bin/surmount-private-data`) never parsed `--git-hook`: it
+printed `unknown argument: --git-hook` and exited before
+`require_current_stamp`. That is why a stamp mismatch did not catch
+that binary. If the probe output contains
+`unknown argument: --git-hook`, pre-commit prints a warning that the
+older scanner is running without the new pattern classes, names this
+file and `just setup-git-hook` from the repo, then execs
+`--staged` so the commit still runs a staged scan. Pre-push refuses
+that older binary (same hygiene and install names; it does not run
+`--unpushed` or `--staged`). If the probe shows the current binary
+(`--git-hook requires pre-commit or pre-push`), the shim execs
+`--git-hook` with the hook basename as before: stamp first, then scan.
+On horizon the scanner
+is the Nix package `nix/packages/surmount-private-data.nix` (package app
+`.#surmount-private-data`). Contributor setup is
+`just setup-git-hook` from the repo (flake app `.#setup-git-hook`).
+Do not cargo-install that
+binary on horizon. Do not run `nix profile install`. The hook does not start a Nix build, does not
+`nix run`, does not search `crates/target`, and does not retry a missing
+ELF interpreter through a system loader. If PATH has no
+`surmount-private-data`, the hook prints a missing-install message that
+names this file and exits 1. If PATH has a stamp-mismatched current
+binary, the hook still execs `--git-hook`; `--git-hook` /
+`--require-current-stamp` in the crate refuses with
+`stale-scanner-binary`. The scan is not skipped. `pre-push` is a
+symlink to the same hook. `--git-hook pre-push` reads stdin refs (a new
+branch has a 40-zero remote sha and those commits are scanned; a delete
+has a 40-zero local sha and is not scanned as a blob). The crate
+derives a source stamp at build time. `--require-current-stamp` must
+match current crate sources. `just check-private-data` (alias
+`just private-data`) is `nix run --builders '' .#check-private-data -- "$@"` and remains the
+scan. It is a separate command, not the hook, and it does not install
+the package or wire hooks. The package app is
+`nix run .#surmount-private-data`. GHA runs the flake package `--tree`
+and `just ci` includes crate tests. This gate is admission control
+only; it does not replace the standing never-secrets law above.
 
 Reasonable leftover exceptions (fixtures, git hook shebang, laptop-renew
 units): [packages-and-forks.md](packages-and-forks.md) *Reasonable leftover

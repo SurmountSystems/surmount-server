@@ -5,6 +5,7 @@ resolver = "2"
 members = [
   "crates/management-ui",
   "crates/surmount-acme-namecheap",
+  "crates/surmount-bus-relay",
   "crates/surmount-dns-zone",
   "crates/surmount-deploy-host",
   "crates/surmount-domain-audit",
@@ -15,6 +16,7 @@ members = [
   "crates/surmount-host-logs",
   "crates/surmount-host-probe",
   "crates/surmount-leftover-homes",
+  "crates/surmount-rustc-floor-check",
   "crates/surmount-mail-import",
   "crates/surmount-niced-builder",
   "crates/surmount-private-data",
@@ -33,6 +35,7 @@ members = [
 exclude = [
   "crates/surmount-glibc-gen-as-const",
   "crates/surmount-systemd-builtin-units",
+  "crates/surmount-systemd-dlopen-runpath",
 ]
 
 [workspace.package]
@@ -55,7 +58,7 @@ serde_json = "1"
 # 0.13 renames the rustls-tls feature to rustls. rustls is the default TLS
 # backend and uses rustls-platform-verifier for roots. use_rustls_tls() stays
 # as a soft-deprecated alias. The query feature is off by default; the ACME
-# hook enables it. blocking stays on the ACME crate only.
+# hook enables it. blocking stays on the ACME crate and on `surmount-vendor-store` `fetch_publish_index` only.
 # https://github.com/seanmonstar/reqwest/blob/v0.13.5/CHANGELOG.md
 # (accessed: 2026-10-17).
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
@@ -64,24 +67,22 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # tls12 for the outbound client. That does not change the edge protocol list.
 # prefer-post-quantum: aws-lc-rs default provider offers hybrid X25519MLKEM768
 # first. Still not live-host hybrid negotiation proof.
-# 0.23.46 fixes the 0.23.45 ECH early-data leak and the key-exchange hint
-# downgrade (GHSA-vp88-798v-h67f, GHSA-w44r-93j7-qv28). menhera 10d lists
-# 0.23.45 and not 0.23.46 (published 2026-10-14, inside the 10-day window).
-# Git [patch.crates-io] below. Do not fetch crates.io to skip the cooldown.
+# 0.23.49 is crates.io max_stable (accessed: 2026-12-15). 0.23.46 already
+# fixed the 0.23.45 ECH early-data leak and the key-exchange hint downgrade
+# (GHSA-vp88-798v-h67f, GHSA-w44r-93j7-qv28). There is no 0.24 stable.
 # https://github.com/rustls/rustls/releases/tag/v%2F0.23.46 (accessed: 2026-10-17).
-rustls = { version = "0.23.48", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "logging"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "logging"] }
 rustls-pki-types = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
-# Leptos SSR admin shell (ssr only; no csr/hydrate dual build). Locked
-# 0.8.22 still depends on paste 1.0.15 (RUSTSEC-2024-0436). That advisory
-# has no patched version. proc-macro-error2 (RUSTSEC-2026-0173) is not in
-# this lock. Do not vendor Leptos to clear paste. 0.9 is a release
-# candidate, not a product bump, and its workspace still depends on paste 1.0.
-# https://rustsec.org/advisories/RUSTSEC-2024-0436 (accessed: 2026-10-18).
-# https://rustsec.org/advisories/RUSTSEC-2026-0173 (accessed: 2026-10-18).
-leptos = { version = "0.8", default-features = false, features = ["ssr"] }
+# Leptos SSR admin shell (ssr only; no csr/hydrate dual build). crates.io
+# max_stable is 0.8.23 (accessed: 2026-12-15). 0.8.23 and 0.9.0-rc2 both
+# still depend on paste 1.0.15 (RUSTSEC-2024-0436). That advisory has no
+# patched version. Do not vendor Leptos to clear paste. 0.9.0-rc2 is not
+# a product bump.
+# https://rustsec.org/advisories/RUSTSEC-2024-0436 (accessed: 2026-12-15).
+leptos = { version = "0.8.23", default-features = false, features = ["ssr"] }
 # Self-signed PEMs for hermetic ACME mock issuer + unit tests.
 # 0.14 keeps CertificateParams::new, KeyPair::generate, self_signed,
 # pem, and serialize_pem, which is the surface this tree calls.
@@ -97,12 +98,13 @@ instant-acme = "0.8.6"
 x509-parser = "0.18"
 # O_NOFOLLOW for ACME secret/public PEM temp opens (Linux).
 libc = "0.2"
-# Nostr NIP-98 verify (rust-nostr). 0.44.7+ for RUSTSEC-2026-0216..0230.
-# crates.io max stable on 2026-10-17 is 0.45.5, and menhera 10d lists it.
-# 0.45 drops instant (RUSTSEC-2024-0384). os-rng keeps Keys::generate.
-# menhera 10d lists chacha20 0.10.2, so the git patch for that crate is gone.
+# Nostr NIP-98 verify (rust-nostr). crates.io max_stable is 0.45.11
+# (accessed: 2026-12-15). 0.45.11 allows faster-hex >=0.10.0, <2.2.0 so
+# the lock can take faster-hex 2.1.0 and drop heapless 0.8.0
+# (RUSTSEC-2026-0574..0582). 0.45 drops instant (RUSTSEC-2024-0384).
+# os-rng keeps Keys::generate. There is no 0.46.
 # https://rustsec.org/advisories/RUSTSEC-2024-0384 (accessed: 2026-10-17).
-nostr = { version = "0.45.10", default-features = false, features = ["std", "nip98", "os-rng"] }
+nostr = { version = "0.45.11", default-features = false, features = ["std", "nip98", "os-rng"] }
 hmac = "0.13"
 sha2 = "0.11"
 base64 = "0.23"
@@ -112,14 +114,14 @@ getrandom = "0.4"
 # bech32 0.12). Do not depend on the age crate: 0.12.1 always pulls hpke
 # and p256, and that edge requires crypto-bigint 0.5 (RUSTSEC-2026-0387).
 
-# menhera 10d lists chacha20 0.10.2 and faster-hex 0.10.1 (checked
-# 2026-10-17). Those git lines are gone. Menhera was removed on
-# 2026-12-10 (operator); cargo update reads the crates.io index until an
-# evidence-based vendoring and malware-scanning process replaces it.
+# Menhera was removed on 2026-12-10 (operator); cargo update reads the
+# crates.io index until an evidence-based vendoring and malware-scanning
+# process replaces it. nostr 0.45.11 plus faster-hex 2.1.0 drop heapless
+# 0.8.0 from this lock.
 #
 # The git [patch.crates-io] lines for rustls, ctutils, rustls-webpki and
 # webpki-root-certs are gone (2026-12-10). crates.io now publishes
-# releases at or above each advisory floor: rustls 0.23.48, ctutils 0.4.9
+# releases at or above each advisory floor: rustls 0.23.49, ctutils 0.4.9
 # (RUSTSEC-2026-0385, >=0.4.4), rustls-webpki 0.103.17
 # (RUSTSEC-2026-0382, >=0.103.16), and webpki-root-certs 1.0.12
 # (RUSTSEC-2026-0383, >=1.0.10). rustls main is 0.24.0-dev and
@@ -142,10 +144,10 @@ getrandom = "0.4"
 # crypto-common 0.1.7 quotes generic-array = "=0.14.7" (local registry
 # Cargo.toml lines 53-55). crates.io max_stable crypto-common is 0.2.2
 # (hybrid-array 0.4.7). There is no 0.1.8. Remaining 0.1.7 comes from
-# aead 0.5.2, cipher 0.4.4, and universal-hash 0.5.1 via nostr 0.45.9
+# aead 0.5.2, cipher 0.4.4, and universal-hash 0.5.1 via nostr 0.45.11
 # (crates.io max_stable; no 0.46) chacha20 0.9 / chacha20poly1305 0.10.
 # Newer aead 0.6.1, cipher 0.5.2, universal-hash 0.6.1, and
-# chacha20poly1305 0.11.0 exist. nostr 0.45.9 still requires those 0.10 /
+# chacha20poly1305 0.11.0 exist. nostr 0.45.11 still requires those 0.10 /
 # 0.9 lines. A crates.io tree dump of crypto-common 0.1.7 is not the
 # product choice. Waiting for a published parent that lifts =0.14.7.
 # axum 0.8.9 quotes matchit = "=0.8.4" (local registry Cargo.toml lines

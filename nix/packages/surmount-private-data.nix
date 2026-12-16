@@ -23,7 +23,8 @@ let
       path: type:
       (craneLib'.filterCargoSources path type)
       || (builtins.match ".*\\.(html|css|js|svg|png|toml|json|txt|md)$" path != null)
-      || (builtins.match ".*/script/git-hooks/pre-commit" path != null);
+      || (builtins.match ".*/script/git-hooks/pre-commit" path != null)
+      || (builtins.match ".*/script/git-hooks/pre-push" path != null);
   };
 
   commonArgs = {
@@ -58,6 +59,7 @@ pkgs.symlinkJoin {
   name = "surmount-private-data";
   paths = [ unwrapped ];
   nativeBuildInputs = [ pkgs.makeWrapper ];
+  # Wrap only the scanner. setup-git-hook uses PATH git.
   postBuild = ''
     wrapProgram $out/bin/surmount-private-data \
       --prefix PATH : ${lib.makeBinPath [ pkgs.git ]}

@@ -4,7 +4,9 @@ Intentional design of every durable and semi-durable store in the Surmount
 mail + web stack. Written for a senior database engineer: precise, no
 "defaults are fine," explicit unknowns, load-test honesty.
 
-**Last updated:** 2026-09-11 (per-site onion nicknames JSON + published-hostnames
+**Last updated:** 2026-12-15 (bus-relay durable queue
+`/var/lib/surmount-bus-relay`; living doc [bus-relay.md](bus-relay.md)).
+Prior 2026-09-11 (per-site onion nicknames JSON + published-hostnames
 dir; HS keys still off git). Prior 2026-08-19 (sshd host keys: module generates ed25519 only;
 leftover RSA files on a live host are not deleted by hostKeys). Prior
 2026-08-17 (Arti HS identity dir + optional onion map file)
@@ -566,6 +568,7 @@ wired in modules yet.
 | Console account map | Versioned JSON list | `/var/lib/surmount/console/accounts.json` (Nix `consoleAccountsFile` / `SURMOUNT_CONSOLE_ACCOUNTS`; owner `surmount-ui` mode 0600) | Files | With `stateDir` | Optional npub hex + mailbox + role; **never nsec**; not the host allowlist | Surmount management-ui |
 | Contributor NWC store | Versioned JSON list | `/var/lib/surmount/secrets/ui/nwc.json` (Nix `nwcStoreFile` / `SURMOUNT_NWC_STORE`; owner `surmount-ui` mode 0600) | Files | With durable Domain B | NIP-47 `nostr+walletconnect` URIs per mailbox; **never nsec**; never echoed in HTML/JSON/logs | Surmount management-ui |
 | Extra static site document roots | Static HTML/CSS/JS/media | `/var/lib/surmount/static-sites/<slug>` (Nix `managementUi.staticVhosts`; env `SURMOUNT_STATIC_VHOSTS_FILE`) | Files | Operator copy from DS3018xs GVFS; not git | Public site files (no deploy secrets) | surmount-management-ui |
+| Bus relay durable queue | JSON files + seen markers | `/var/lib/surmount-bus-relay` (`queue/`, `seen/`, `dead/`; systemd StateDirectory 0700) | Files; fsync then rename | Not in restic `mailDataDir`/`stateDir` today; 7-day queue; **not** a Stalwart store | No (webhook HMAC key is Domain B, not this dir) | `modules/bus-relay.nix`, [bus-relay.md](bus-relay.md) |
 | Arti HS identity | Arti onion-service keystore | `surmount.artiHiddenService.onionServiceStateDir` (module default `/run/surmount-secrets/arti/onion-service` is **ephemeral**; live host uses durable Domain B under `/var/lib/surmount/secrets/arti/onion-service`) | Files; **reboot-safe only if not `/run`** | **Operator offline backup** (still residual). Never public git | **HS private keys** (0700 keystore). Onion **hostname** is not a secret | `surmount-arti`; module does not create the dir |
 | Arti process cache / HOME | Arti cache + `port_info.json` | `/var/lib/surmount/arti` (tmpfiles 0750 `surmount-arti`). Live host-local sets unit `HOME=` here | Files | Optional / skip | No keys | `surmount-arti` |
 | Optional onion map file | JSON host-to-onion overrides | `SURMOUNT_ONION_MAP_FILE` only if set | Files | With operator path | Onion hostnames only; never HS keys | Operator / management-ui (loaded at process start) |
@@ -611,6 +614,18 @@ Multi-page console is largely stateless today (SSR + inventory proxies). Future 
 Prefer a **small dedicated SQLite** (or files) under `/var/lib/surmount`,
 backed up with `stateDir`, rather than stuffing product state into Stalwart
 RocksDB. Never a second mailbox corpus.
+
+### 7.3 Bus relay queue (`/var/lib/surmount-bus-relay`)
+
+Grok OSS session events queued for elephant webhook delivery. systemd
+`StateDirectory=surmount-bus-relay` mode `0700`. Layout from
+`crates/surmount-bus-relay/src/store.rs` is `queue/` (pending JSON),
+`seen/` (dedupe markers with first-seen Unix ms, seven-day window), and
+`dead/` (JSON after the 24 h retry window). This directory is not a
+Stalwart store and is not under restic `stateDir` (`/var/lib/surmount`).
+The webhook HMAC key is Domain B at
+`/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec`, not a file
+under this directory. Living operator doc: [bus-relay.md](bus-relay.md).
 
 ---
 
@@ -686,6 +701,7 @@ duplicate messages. Operator-run only.
 | `modules/mail.nix` | Stalwart wiring; store layout choice documented here |
 | `modules/backups.nix` | restic paths |
 | `modules/options.nix` | `mailDataDir`, `stateDir`, backup knobs |
+| [bus-relay.md](bus-relay.md) / `modules/bus-relay.nix` | Grok OSS session queue; not a Stalwart store |
 
 ---
 

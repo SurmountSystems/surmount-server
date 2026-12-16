@@ -14,9 +14,9 @@
   # Imported splora NixOS module (flake input). Needed so extraGroups and
   # unitsMemoryMax contracts can turn services.splora.enable without IFD.
   sploraNixosModule ? null,
-  # Same released glibc 2.44 overlay as nixosConfigurations.mail-vps.
-  # The flake check passes it. Absent means this eval keeps the
-  # channel glibc, which is not the mail-vps package set.
+  # Unused. Host nixpkgs glibc is already 2.44, so mail-vps no longer
+  # applies glibc-2.44-overlay.nix. Kept as an optional argument so
+  # older callers do not break.
   glibc244Overlay ? null,
 }:
 let
@@ -114,6 +114,17 @@ let
     # so extraGroups eval never instantiates crane / rocksdb.
     splora = fakeSplora;
     splora-liquid = fakeSplora;
+    # services.splora.elementsdPackage default is pkgs.elementsd.
+    # nixpkgs elementsd-23.3.4 has no meta.mainProgram. lib.getExe throws
+    # while evaluating systemd.services.elementsd-liquid.serviceConfig.
+    elementsd = prev.writeShellScriptBin "elementsd" "exit 0" // {
+      pname = "elementsd";
+      meta.mainProgram = "elementsd";
+    };
+    # mkPkgs has no python3 throw. noHaskell wrap copies qemu.ga and
+    # patchelfs with this set's runCommand/glibc. Do not use prev.qemu.ga
+    # or prev.glibc after python3 throws.
+    surmountQemuGaSrc = pkgs;
   };
 
   fakeSplora =
@@ -4824,42 +4835,102 @@ let
     "t73-no-haskell-mail-host-closure-ok";
 
   # Mail sample (hosts/mail-vps/configuration.nix, no host-local).
-  # PID 1 dlopens libkmod.so.2. The initrd must copy that library via
-  # boot.initrd.systemd.storePaths, set LD_LIBRARY_PATH to the kmod lib
-  # directory for PID 1, systemd-udevd, and systemd-modules-load, and
-  # the initrd module list must name virtio_scsi. release-26.11 removed
-  # boot.initrd.systemd.enable, so this contract does not read that option.
+  # PID 1 dlopens libkmod.so.2. The initrd uses config.systemd.package
+  # so DT_RUNPATH records kmod. storePaths must not copy libkmod.so.2.
+  # managerEnvironment, systemd-udevd, and systemd-modules-load must
+  # have no LD_LIBRARY_PATH. virtio_scsi stays in availableKernelModules.
+  # release-26.11 removed boot.initrd.systemd.enable, so this contract
+  # does not read that option.
   t74-mail-vps-classic-initrd =
     let
       e = evalSurmount {
         __extraModules = [ ../hosts/mail-vps/configuration.nix ];
       };
+      initrdSystemd = e.config.boot.initrd.systemd;
       # storePaths entries are submodules ({ source, target, enable, dlopen }),
       # not bare strings. Coercing the set throws.
-      kmodPresent = lib.any (
-        p: p.enable && lib.hasInfix "libkmod.so.2" (toString p.source)
-      ) e.config.boot.initrd.systemd.storePaths;
+      kmodInStorePaths = lib.any (
+        p: (p.enable or false) && lib.hasInfix "libkmod.so.2" (toString (p.source or ""))
+      ) (initrdSystemd.storePaths or [ ]);
       virtioScsi = lib.elem "virtio_scsi" e.config.boot.initrd.availableKernelModules;
-      kmodLib = "${lib.getLib e.config.boot.initrd.systemd.package.kmod}/lib";
-      ldMatches = value: value != null && toString value == kmodLib;
-      envLd = env: env.LD_LIBRARY_PATH or null;
+      noLdLibraryPath = env: !(env ? LD_LIBRARY_PATH);
+      udevdEnv = (initrdSystemd.services.systemd-udevd or { }).environment or { };
+      modulesLoadEnv = (initrdSystemd.services.systemd-modules-load or { }).environment or { };
     in
-    assert lib.assertMsg kmodPresent "libkmod.so.2 is absent from boot.initrd.systemd.storePaths";
     assert lib.assertMsg virtioScsi
       "mail-vps boot.initrd.availableKernelModules must include virtio_scsi";
-    assert lib.assertMsg (ldMatches (
-      envLd e.config.boot.initrd.systemd.managerEnvironment
-    )) "boot.initrd.systemd.managerEnvironment.LD_LIBRARY_PATH must be the kmod lib directory";
-    assert lib.assertMsg
-      (ldMatches (envLd e.config.boot.initrd.systemd.services.systemd-udevd.environment))
-      "boot.initrd.systemd.services.systemd-udevd.environment.LD_LIBRARY_PATH must be the kmod lib directory";
-    assert lib.assertMsg
-      (ldMatches (envLd e.config.boot.initrd.systemd.services.systemd-modules-load.environment))
-      "boot.initrd.systemd.services.systemd-modules-load.environment.LD_LIBRARY_PATH must be the kmod lib directory";
+    assert lib.assertMsg (
+      !kmodInStorePaths
+    ) "boot.initrd.systemd.storePaths must not contain libkmod.so.2";
+    assert lib.assertMsg (noLdLibraryPath (
+      initrdSystemd.managerEnvironment or { }
+    )) "boot.initrd.systemd.managerEnvironment must have no LD_LIBRARY_PATH";
+    assert lib.assertMsg (noLdLibraryPath udevdEnv)
+      "boot.initrd.systemd.services.systemd-udevd.environment must have no LD_LIBRARY_PATH";
+    assert lib.assertMsg (noLdLibraryPath modulesLoadEnv)
+      "boot.initrd.systemd.services.systemd-modules-load.environment must have no LD_LIBRARY_PATH";
     assert lib.assertMsg (failedAssertions e == [ ]) (
       "mail-vps assertions failed: " + lib.concatMapStringsSep " | " (a: a.message) (failedAssertions e)
     );
     "t74-mail-vps-classic-initrd-ok";
+
+  # Mail host PATH includes ripgrep 16.0.0 (hosts/mail-vps/configuration.nix).
+  # Eval-only. Realized sw/bin/rg is tests/mail-host-ripgrep.nix.
+  t75-mail-host-ripgrep =
+    let
+      e = evalSurmount {
+        __extraModules = [ ../hosts/mail-vps/configuration.nix ];
+      };
+      pkgsList = e.config.environment.systemPackages;
+      isRipgrep = p: lib.hasPrefix "ripgrep" (p.pname or "") || lib.hasPrefix "ripgrep" (p.name or "");
+    in
+    assert lib.assertMsg (failedAssertions e == [ ]) (
+      "mail-vps assertions failed: " + lib.concatMapStringsSep " | " (a: a.message) (failedAssertions e)
+    );
+    assert lib.assertMsg (builtins.any isRipgrep pkgsList)
+      "mail-host environment.systemPackages must contain a package whose name starts with ripgrep";
+    assert lib.assertMsg (builtins.any (
+      p: isRipgrep p && (p.version or "") == "16.0.0"
+    ) pkgsList) "mail-host ripgrep must be 16.0.0";
+    "t75-mail-host-ripgrep-ok";
+
+  # Overlayed pkgs.systemd: Python auto-patchelf stays off. The
+  # Python-free FDO .note.dlopen RUNPATH walker is a nativeBuildInput.
+  t76-systemd-dlopen-runpath =
+    let
+      e = evalSurmount { };
+      systemd = e.pkgs.systemd;
+      flattenInputs =
+        value:
+        if value == null then
+          [ ]
+        else if builtins.isList value then
+          lib.concatMap flattenInputs value
+        else
+          [ value ];
+      drvName =
+        p:
+        let
+          tried = builtins.tryEval (p.pname or p.name or "");
+        in
+        if tried.success then tried.value else "";
+      names = builtins.filter (n: n != "") (
+        map drvName (flattenInputs (systemd.nativeBuildInputs or [ ]))
+      );
+      namesText = lib.concatStringsSep ", " names;
+      hasHelper = lib.any (n: lib.hasInfix "surmount-systemd-dlopen-runpath" n) names;
+      markedPythonOrPatchelf = n: lib.hasInfix "python" (lib.toLower n) || lib.hasInfix "auto-patchelf" n;
+      bad = builtins.filter markedPythonOrPatchelf names;
+      dont = systemd.dontAutoPatchelf or false;
+    in
+    assert lib.assertMsg (
+      dont == true
+    ) "pkgs.systemd.dontAutoPatchelf must be true, got ${builtins.toJSON dont}";
+    assert lib.assertMsg hasHelper
+      "pkgs.systemd.nativeBuildInputs names must contain surmount-systemd-dlopen-runpath, got: ${namesText}";
+    assert lib.assertMsg (bad == [ ])
+      "pkgs.systemd.nativeBuildInputs names must not contain python or auto-patchelf, got: ${lib.concatStringsSep ", " bad}";
+    "t76-systemd-dlopen-runpath-ok";
 
   # Mail sample with qemu guest agent on. Default stays off; this eval
   # opts in. Fail if that closure names python3. Reuses the t73
@@ -4974,15 +5045,17 @@ let
     );
     assert e.config.surmount.hardening.qemuGuestAgent.enable == true;
     assert e.config.services.qemuGuest.enable == true;
-    assert lib.assertMsg (lib.hasPrefix "qemu-ga-10.2.4" (
+    assert lib.assertMsg (lib.hasPrefix "qemu-ga-11.1.2" (
       pkg.name or ""
-    )) "qemu-on mail-vps must use qemu-ga-10.2.4, got ${pkg.name or "missing"}";
+    )) "qemu-on mail-vps must use qemu-ga-11.1.2, got ${pkg.name or "missing"}";
     assert lib.assertMsg (badPython == [ ]) "qemu-on mail-vps closure names python3: ${pythonDesc}";
     "t73b-mail-vps-qemu-ga-no-python3-ok";
 
   results = [
-    # t74 is first so a libkmod.so.2 miss fails before the closure walk.
+    # t74 is first so an initrd miss fails before the closure walk.
     t74-mail-vps-classic-initrd
+    t75-mail-host-ripgrep
+    t76-systemd-dlopen-runpath
     t73-no-haskell-mail-host-closure
     t73b-mail-vps-qemu-ga-no-python3
     t1-defaults
@@ -5124,7 +5197,8 @@ let
     t70-laptop-renew-example-journal
     t71-splora-popular-scripts-journal-burst
     t72-nix-daemon-journal-when-builder-on
-  ];
+  ]
+  ++ (import ./bus-relay-module.nix { inherit pkgs lib sops-nix; }).ok;
 in
 {
   inherit results;

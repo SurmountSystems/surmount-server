@@ -25,16 +25,12 @@ fn temp_dir(label: &str) -> PathBuf {
 
 /// Prepend dummy wipe binaries so store tests never touch the live clipboard.
 fn path_with_wipe_stubs(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let bin_dir = dir.join("wipe-stubs");
     fs::create_dir_all(&bin_dir).unwrap();
     let stub = "#!/bin/sh\nset -eu\ncat >/dev/null || true\nexit 0\n";
     for name in ["xclip", "pbcopy", "wl-copy"] {
         let p = bin_dir.join(name);
-        fs::write(&p, stub).unwrap();
-        let mut perm = fs::metadata(&p).unwrap().permissions();
-        perm.set_mode(0o700);
-        fs::set_permissions(&p, perm).unwrap();
+        write_exec_via_child_sh(&p, stub);
     }
     format!(
         "{}:{}",
@@ -459,8 +455,6 @@ fn batch_synology_afp_requires_secret_service() {
 
 #[test]
 fn batch_synology_afp_stores_gnome_network_password() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = temp_dir("afp-np");
     let secret_file = dir.join("pass.txt");
     let synth = "SYNTHETIC-AFP-LAN-not-real-aa11";
@@ -469,7 +463,7 @@ fn batch_synology_afp_stores_gnome_network_password() {
     let st_log = dir.join("secret-tool.log");
     let st_stdin = dir.join("secret-tool.stdin");
     let st = dir.join("secret-tool");
-    fs::write(
+    write_exec_via_child_sh(
         &st,
         format!(
             "#!/bin/sh\n\
@@ -487,11 +481,7 @@ fn batch_synology_afp_stores_gnome_network_password() {
             stdin = st_stdin.display(),
             synth = synth,
         ),
-    )
-    .unwrap();
-    let mut perm = fs::metadata(&st).unwrap().permissions();
-    perm.set_mode(0o700);
-    fs::set_permissions(&st, perm).unwrap();
+    );
 
     let testnet = "192.0.2.10";
     let out = Command::new(bin())
@@ -572,8 +562,6 @@ fn batch_synology_afp_stores_gnome_network_password() {
 
 #[test]
 fn batch_synology_afp_host_only_stores_mdns_network_password() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = temp_dir("afp-np-mdns");
     let secret_file = dir.join("pass.txt");
     let synth = "SYNTHETIC-AFP-LAN-not-real-bb22";
@@ -581,7 +569,7 @@ fn batch_synology_afp_host_only_stores_mdns_network_password() {
 
     let st_log = dir.join("secret-tool.log");
     let st = dir.join("secret-tool");
-    fs::write(
+    write_exec_via_child_sh(
         &st,
         format!(
             "#!/bin/sh\n\
@@ -593,11 +581,7 @@ fn batch_synology_afp_host_only_stores_mdns_network_password() {
             log = st_log.display(),
             synth = synth,
         ),
-    )
-    .unwrap();
-    let mut perm = fs::metadata(&st).unwrap().permissions();
-    perm.set_mode(0o700);
-    fs::set_permissions(&st, perm).unwrap();
+    );
 
     let out = Command::new(bin())
         .env("SURMOUNT_SECRET_TOOL", &st)
@@ -670,8 +654,6 @@ fn batch_session_generate() {
 /// Spies on PATH; no live X. Never pipe the secret into the wipe tools.
 #[test]
 fn batch_store_wipes_paste_buffers() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = temp_dir("wipe-clip");
     let secret_file = dir.join("pass.txt");
     let synth = "SYNTHETIC-WIPE-SESSION-not-real-cc33";
@@ -679,7 +661,7 @@ fn batch_store_wipes_paste_buffers() {
 
     let st_log = dir.join("secret-tool.log");
     let st = dir.join("secret-tool");
-    fs::write(
+    write_exec_via_child_sh(
         &st,
         format!(
             "#!/bin/sh\n\
@@ -691,11 +673,7 @@ fn batch_store_wipes_paste_buffers() {
             log = st_log.display(),
             synth = synth,
         ),
-    )
-    .unwrap();
-    let mut perm = fs::metadata(&st).unwrap().permissions();
-    perm.set_mode(0o700);
-    fs::set_permissions(&st, perm.clone()).unwrap();
+    );
 
     let bin_dir = dir.join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
@@ -706,7 +684,7 @@ fn batch_store_wipes_paste_buffers() {
     let wl_log = dir.join("wl-copy.log");
 
     let xclip = bin_dir.join("xclip");
-    fs::write(
+    write_exec_via_child_sh(
         &xclip,
         format!(
             "#!/bin/sh\n\
@@ -719,12 +697,10 @@ fn batch_store_wipes_paste_buffers() {
             log = xclip_log.display(),
             stdin = xclip_stdin.display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&xclip, perm.clone()).unwrap();
+    );
 
     let pbcopy = bin_dir.join("pbcopy");
-    fs::write(
+    write_exec_via_child_sh(
         &pbcopy,
         format!(
             "#!/bin/sh\n\
@@ -737,12 +713,10 @@ fn batch_store_wipes_paste_buffers() {
             log = pbcopy_log.display(),
             stdin = pbcopy_stdin.display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&pbcopy, perm.clone()).unwrap();
+    );
 
     let wl = bin_dir.join("wl-copy");
-    fs::write(
+    write_exec_via_child_sh(
         &wl,
         format!(
             "#!/bin/sh\n\
@@ -751,9 +725,7 @@ fn batch_store_wipes_paste_buffers() {
              exit 0\n",
             log = wl_log.display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&wl, perm).unwrap();
+    );
 
     let path = format!(
         "{}:{}",
@@ -831,5 +803,27 @@ fn batch_store_wipes_paste_buffers() {
     assert!(
         !combined.contains(synth),
         "secret leaked to terminal output"
+    );
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0700 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
     );
 }

@@ -98,6 +98,26 @@ console/webmail and Axum-first edge, Nostr product auth, small modules,
 security-first, no nginx product edge, no required Cloudflare hop, operator
 direction and open choices live in `docs/`.
 
+## Contributor setup
+
+This tree has no CONTRIBUTING.md. After clone, from the repo root:
+
+```bash
+just setup-git-hook
+```
+
+That recipe puts a current `surmount-private-data` scanner on PATH and
+wires repo-local Git 2.54 config-based hooks for pre-commit and
+pre-push. On horizon, `~/.git-hooks` has `pre-commit` and `post-commit`
+only; there is no `pre-push` there. The recipe closes that with
+repo-local `hook.surmount-private-data-pre-push` (command
+`<repo>/script/git-hooks/pre-push`). It never sets `core.hooksPath` and
+never runs `git config --global`. Do not cargo-install the scanner. Do
+not add a `pre-push` under `~/.git-hooks`. `just check-private-data`
+remains the scan (it does not install or wire hooks). Detail:
+[docs/hygiene.md](docs/hygiene.md) *Contributor setup (private-data
+scanner and hooks)*.
+
 ## Hosting
 
 - **Operator-chosen VPS**. Do **not** invent provider names, RAM, disk, core
@@ -152,7 +172,7 @@ nix shell .#nixfmt
 # durable shell with full tooling
 nix develop
 # optional: pin into your user profile
-nix profile install .#nixfmt
+nix profile add .#nixfmt
 ```
 
 On Arch, you do **not** need a pacman/AUR package for day-to-day work if you

@@ -9,7 +9,7 @@
 # execute: required file not found"). A real nixpkgs package keeps the
 # references, so the binary runs wherever the closure is copied.
 #
-# Do not apply glibc244Overlay. That overlay rebuilds stdenv.
+# Do not apply glibc-2.44-overlay.nix. Host nixpkgs glibc is already 2.44.
 {
   nixpkgs,
   system,

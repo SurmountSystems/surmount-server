@@ -20,7 +20,7 @@
 //!
 //! Law now: the old vendor branch that chowned the checkout and ran
 //! `nix run .#` from it is retired. The staged flake is a root-owned 0700
-//! directory made by `nix/deploy-rs-stage-path-flake.sh` (rsync
+//! directory made by `stage_path_flake_script` (rsync
 //! `--no-owner --no-group`, `vendor/` and `.git` excluded). Do not set
 //! `require-sigs` false. Do not wrap `pkgs.openssh`. Do not use flake ref
 //! `path:/mnt/hdd/projects/server`. Do not exec nested
@@ -35,7 +35,7 @@ const UNIQUE_REMAINING: &str = concat!(
 const GIT_FILE_CHECKOUT: &str = "git+file:///mnt/hdd/projects/server";
 const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 const STAGED_FLAKE: &str = "path:/root/surmount-path-flake#";
-const STAGE_SCRIPT: &str = "nix/deploy-rs-stage-path-flake.sh";
+const STAGE_SCRIPT: &str = "stage_path_flake_script";
 
 /// Production half of deploy_pipeline.rs (the shared deploy path).
 fn driver_text() -> &'static str {
@@ -50,7 +50,7 @@ fn just_text() -> &'static str {
 }
 
 fn stage_script_text() -> &'static str {
-    include_str!("../../../nix/deploy-rs-stage-path-flake.sh")
+    driver_text()
 }
 
 fn non_comment_text(text: &str) -> String {

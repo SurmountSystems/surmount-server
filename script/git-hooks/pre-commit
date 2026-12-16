@@ -1,61 +1,22 @@
-#!/usr/bin/env bash
-# Project pre-commit: private-data pattern scan on staged files.
-#
-# Invoked by the host global hook chain when core.hooksPath is ~/.git-hooks:
-#   $repo/script/git-hooks/pre-commit
-#
-# Patterns only. Never paste real IPs, keys, tokens, or screenshot contents
-# into the repo. See docs/hygiene.md. Binary: surmount-private-data.
-set -euo pipefail
-
-repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
-  echo "pre-commit: not inside a git work tree" >&2
+#!/bin/sh
+# Git hook shim. Scanner is surmount-private-data from the flake package on PATH.
+# Install: docs/hygiene.md (nix profile / nix run .#surmount-private-data / just check-private-data).
+# This file must not nix run or cargo-install.
+# Stamp check is crate GitHook only. Older PATH binaries never parsed --git-hook.
+set -eu
+command -v surmount-private-data >/dev/null 2>&1 || {
+  echo "surmount-private-data: missing from PATH. From the repo, run just setup-git-hook (docs/hygiene.md). Profile bin is not on PATH (fish does not read /etc/profile.d/nix-daemon.fish; source it from ~/.config/fish/conf.d/)." >&2
   exit 1
 }
-
-# Live system ELF interpreter. A PATH copy whose store INTERP was
-# garbage-collected still has to run the scan; do not skip it.
-system_loader() {
-  local loader
-  for loader in \
-    /lib64/ld-linux-x86-64.so.2 \
-    /usr/lib64/ld-linux-x86-64.so.2 \
-    /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
-  do
-    if [[ -x "${loader}" ]]; then
-      printf '%s\n' "${loader}"
-      return 0
-    fi
-  done
-  return 1
-}
-
-# Replace this process with --staged. Probe --help first: exec of a
-# missing INTERP aborts the hook under set -e and skips other copies.
-exec_scanner() {
-  local bin="$1"
-  [[ -n "${bin}" && -x "${bin}" && -f "${bin}" ]] || return 1
-  if "${bin}" --help >/dev/null 2>&1; then
-    exec "${bin}" --staged
-  fi
-  local loader
-  loader="$(system_loader)" || return 1
-  if "${loader}" "${bin}" --help >/dev/null 2>&1; then
-    exec "${loader}" "${bin}" --staged
-  fi
-  return 1
-}
-
-if command -v surmount-private-data >/dev/null 2>&1; then
-  exec_scanner "$(command -v surmount-private-data)" || true
-fi
-for candidate in \
-  "${repo_root}/crates/target/release/surmount-private-data" \
-  "${repo_root}/crates/target/debug/surmount-private-data"
-do
-  exec_scanner "${candidate}" || true
-done
-echo "pre-commit: surmount-private-data is not on PATH and crates/target has no runnable build." >&2
-echo "  Put that binary on PATH before commit. This hook does not build a closure." >&2
-echo "  A copy whose ELF interpreter is missing is not runnable." >&2
-exit 1
+hook="${0##*/}"
+probe=$(surmount-private-data --git-hook </dev/null 2>&1) || true
+case "$probe" in
+*"unknown argument: --git-hook"*)
+  echo "surmount-private-data: older PATH scanner does not accept --git-hook." >&2
+  echo "From the repo, run just setup-git-hook (docs/hygiene.md)." >&2
+  [ "$hook" = pre-commit ] || exit 1
+  echo "surmount-private-data: older scanner is running without the new pattern classes." >&2
+  exec surmount-private-data --staged
+  ;;
+esac
+exec surmount-private-data --git-hook "$hook"

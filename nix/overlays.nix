@@ -8,9 +8,10 @@
 #
 # artiOnionService lives in flake surmountOverlay (distinct from stock
 # pkgs.arti). The expression is nix/packages/arti-onion-service.nix
-# (GitLab tag arti-v2.8.0). The Arti 2.8.0 cargoHash is set there
-# (sha256-grgIqU1gw1UqeGgR4aR7cAOxBW91F12bHMgOj4pgLcY=). This file
-# does not vendor Arti. Not a feature-only override of channel 1.4.2.
+# (GitLab tag arti-v2.9.0). The Arti 2.9.0 cargoHash is set there
+# (sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=). This file
+# does not vendor Arti. Stock pkgs.arti on a349d4b3 is 2.9.0 with
+# buildFeatures = [ "full" ], not onion-service-service plus hs-pow-full.
 #
 # This file exports three overlays:
 #   pins      Upstream Nix 2.36.0 binary tarball
@@ -18,8 +19,8 @@
 #             Not nix-everything. Mail-host overlay list only. Not on
 #             mkPkgs. llvmPackages_21 override rebuilds rustc and LLVM
 #             so cache.nixos.org 404s cargo-audit. The loader is
-#             pkgs.glibc. The mail-vps overlay list replaces that
-#             glibc with 2.44.
+#             pkgs.glibc. Host nixpkgs glibc is already 2.44
+#             (quoted a349d4b3). The 2.44 overlay is not applied.
 #             libcap stays the C library. withGo is false and makeFlags
 #             pass GOLANG=no (nix/libcap-without-go-overlay.nix).
 #             htop is not added.
@@ -52,12 +53,11 @@
 #             ninja is built by CMake and the C++ compiler. configure.py
 #             is not run. No interpreter is added.
 #
-# Nix: nixos-26.05 pkgs.nix was nixVersions.stable (the 2.34.9 source
-# recipe). This overlay replaces pkgs.nix with the upstream 2.36.0
-# binary tarball. nix-cli is not selected. The tarball's libcurl needs
-# GLIBC_2.43 and its libsqlite needs GLIBC_2.44. nix/glibc-2.44-overlay.nix
-# selects that glibc on the mail host. nix-everything is not used. The
-# nixpkgs channel stays nixos-26.05. NixOS 26.11 is not released.
+# Nix: host channel nixos-unstable-small f56b7191. This overlay replaces
+# pkgs.nix with the upstream 2.36.0 binary tarball. nix-cli is not selected.
+# Do not take channel pkgs.nix as the deploy wrapper. Host glibc on
+# f56b7191 is already 2.44-79, so glibc-2.44-overlay.nix is unused.
+# nix-everything is not used. The host channel is nixos-unstable-small.
 #
 # The mail host and the remote builder use pkgs.nix/bin/nix-daemon.
 # nix-daemon stays a symlink to nix. The package does not build the
@@ -399,7 +399,7 @@ let
     let
       # One std-only Rust file. final.rustc is this package set's rustc.
       # On the mail host the later overlay pins that to rustc 1.100.1,
-      # not release-26.11 rustc 1.99.1. The dry-run builds this derivation.
+      # not nixos-unstable-small rustc 1.99.1. The dry-run builds this derivation.
       filesystemSetsGen = prev.stdenv.mkDerivation {
         name = "filesystem-sets-gen";
         nativeBuildInputs = [ final.rustc ];
@@ -423,6 +423,9 @@ let
       builtinUnitsGen = import ./packages/systemd-builtin-units.nix {
         system = prev.stdenv.hostPlatform.system;
       };
+      dlopenRunpath = import ./packages/systemd-dlopen-runpath.nix {
+        system = prev.stdenv.hostPlatform.system;
+      };
 
       # The ukify target still runs the jinja renderer. Drop that target.
       # Keep subdir('man') and the xsltproc pages.
@@ -443,1240 +446,1110 @@ let
       };
       systemdDropJinja =
         pkg:
-        pkg.overrideAttrs (old: {
-          # The required python3 plus jinja2 lookup is removed in this
-          # patch. postPatch still points the renderer at minijinja-cli.
-          # Bootloader stays disabled. Do not rebind python3.
-          patches = (old.patches or [ ]) ++ [
-            ./patches/systemd-no-python-jinja.patch
-            ./patches/systemd-builtin-units.patch
-            ./patches/systemd-no-extract-objects.patch
-            # Importers recompile exported sources, so they need the
-            # exporter cflags. libacl_cflags and libarchive_cflags are
-            # those dependencies. Do not restore extract_objects.
-            ./patches/systemd-import-cflags.patch
-            # compile_commands.json is not installed. BPF objects stay.
-            ./patches/systemd-no-bpf-compdb.patch
-          ];
-          # Stock auto-patchelf is a python script with a /usr/bin/env
-          # shebang. Do not install a replacement walker. The hook is
-          # dropped below. This flag stops stdenv from running it if a
-          # later input still adds the hook.
-          dontAutoPatchelf = true;
-          nativeBuildInputs =
-            let
-              # Upstream lists the interpreter env and the stock
-              # auto-patchelf hook. Drop both. glibcLocales stays.
-              # lib/systemd is a link -rpath, not a post-link walker.
-              kept = builtins.filter (
-                dep:
-                let
-                  name = dep.name or "";
-                  pname = dep.pname or "";
-                in
-                !(
-                  prev.lib.hasInfix "python" name
-                  || prev.lib.hasInfix "Python" name
-                  || prev.lib.hasInfix "python" pname
-                  || prev.lib.hasInfix "Python" pname
-                  || prev.lib.hasInfix "auto-patchelf" name
-                  || prev.lib.hasInfix "auto-patchelf" pname
-                )
-              ) (old.nativeBuildInputs or [ ]);
-            in
-            # The nixpkgs minijinja build lists cargo. That cargo's
-            # build closure is the interpreter. The published 2.20.0
-            # static CLI is the same renderer and does not list cargo.
-            kept
-            ++ [
-              minijinjaCli
-              builtinUnitsGen
-              # mount.pc and libseccomp.pc. The setup hook publishes them.
-              # This is not a PKG_CONFIG_PATH prepend.
-              (prev.lib.getDev prev.util-linuxMinimal)
-              (prev.lib.getDev prev.libseccomp)
+        pkg.overrideAttrs (
+          old:
+          let
+            extras = [
+              prev.stdenv.cc.cc.lib
+              final.openssl
+              final.tpm2-tss
+              prev.util-linuxMinimal
+              prev.libseccomp
+              (prev.lib.getLib final.kmod)
             ];
-          postPatch = (old.postPatch or "") + ''
-                          # Meson stores default-user-timeout-sec as the string
-                          # "90". minijinja then rejects // because that
-                          # operator needs two numbers. 90 * 4 / 3 is 120.
-                          # Both unit templates contain the expression.
-                          # Mail-host overlay list applies pins. mkPkgs
-                          # does not. This hook wraps systemdLibs (pname
-                          # systemd-minimal-libs). A later attr named
-                          # systemd-minimal-libs is not this derivation.
-                          token='{{ DEFAULT_USER_TIMEOUT_SEC*4//3 }}'
-                          for unit in units/capsule@.service.in units/user@.service.in; do
-                            if [ ! -f "$unit" ]; then
-                              echo "missing $unit" >&2
+            dirInputs = builtins.filter (p: p != null) ((old.buildInputs or [ ]) ++ extras);
+            libOf = p: p.lib or p.out or p;
+            libcLib = prev.stdenv.cc.libc.lib or prev.stdenv.cc.libc;
+            nixLibDirs = prev.lib.unique (map (p: "${libOf p}/lib") dirInputs ++ [ "${libcLib}/lib" ]);
+            libDirFlags = prev.lib.concatMapStringsSep " " (
+              d: "--lib-dir ${prev.lib.escapeShellArg d}"
+            ) nixLibDirs;
+            pamRequire = if (old.pname or "") == "systemd" then "--require-soname libpam.so.0" else "";
+          in
+          {
+            # The required python3 plus jinja2 lookup is removed in this
+            # patch. postPatch still points the renderer at minijinja-cli.
+            # Bootloader stays disabled. Do not rebind python3.
+            patches = (old.patches or [ ]) ++ [
+              ./patches/systemd-no-python-jinja.patch
+              ./patches/systemd-builtin-units.patch
+              ./patches/systemd-no-extract-objects.patch
+              # Importers recompile exported sources, so they need the
+              # exporter cflags. libacl_cflags and libarchive_cflags are
+              # those dependencies. Do not restore extract_objects.
+              ./patches/systemd-import-cflags.patch
+              # compile_commands.json is not installed. BPF objects stay.
+              ./patches/systemd-no-bpf-compdb.patch
+            ];
+            # Stock auto-patchelf is a python script with a /usr/bin/env
+            # shebang. Do not install that Python walker.
+            # surmount-systemd-dlopen-runpath is the std-only replacement.
+            # The hook is dropped below. This flag stops stdenv from
+            # running auto-patchelf if a later input still adds the hook.
+            dontAutoPatchelf = true;
+            nativeBuildInputs =
+              let
+                # Upstream lists the interpreter env and the stock
+                # auto-patchelf hook. Drop both. glibcLocales stays.
+                # lib/systemd is a link -rpath, not a post-link walker.
+                kept = builtins.filter (
+                  dep:
+                  let
+                    name = dep.name or "";
+                    pname = dep.pname or "";
+                  in
+                  !(
+                    prev.lib.hasInfix "python" name
+                    || prev.lib.hasInfix "Python" name
+                    || prev.lib.hasInfix "python" pname
+                    || prev.lib.hasInfix "Python" pname
+                    || prev.lib.hasInfix "auto-patchelf" name
+                    || prev.lib.hasInfix "auto-patchelf" pname
+                  )
+                ) (old.nativeBuildInputs or [ ]);
+              in
+              # The nixpkgs minijinja build lists cargo. That cargo's
+              # build closure is the interpreter. The published 2.20.0
+              # static CLI is the same renderer and does not list cargo.
+              kept
+              ++ [
+                minijinjaCli
+                builtinUnitsGen
+                dlopenRunpath
+                # mount.pc and libseccomp.pc. The setup hook publishes them.
+                # This is not a PKG_CONFIG_PATH prepend.
+                (prev.lib.getDev prev.util-linuxMinimal)
+                (prev.lib.getDev prev.libseccomp)
+              ];
+            postPatch = (old.postPatch or "") + ''
+                            # Meson stores default-user-timeout-sec as the string
+                            # "90". minijinja then rejects // because that
+                            # operator needs two numbers. 90 * 4 / 3 is 120.
+                            # Both unit templates contain the expression.
+                            # Mail-host overlay list applies pins. mkPkgs
+                            # does not. This hook wraps systemdLibs (pname
+                            # systemd-minimal-libs). A later attr named
+                            # systemd-minimal-libs is not this derivation.
+                            token='{{ DEFAULT_USER_TIMEOUT_SEC*4//3 }}'
+                            for unit in units/capsule@.service.in units/user@.service.in; do
+                              if [ ! -f "$unit" ]; then
+                                echo "missing $unit" >&2
+                                exit 1
+                              fi
+                              awk -v token="$token" '
+                                {
+                                  i = index($0, token)
+                                  if (i > 0) {
+                                    $0 = substr($0, 1, i - 1) "120" substr($0, i + length(token))
+                                  }
+                                  print
+                                }
+                              ' "$unit" > "$unit.tmp"
+                              mv "$unit.tmp" "$unit"
+                              if ! grep -F -q 'TimeoutStopSec=120s' "$unit"; then
+                                echo "TimeoutStopSec was not rewritten to 120s in $unit" >&2
+                                exit 1
+                              fi
+                            done
+                            if grep -R -F -q "$token" units src man; then
+                              echo "DEFAULT_USER_TIMEOUT_SEC integer division is still in a template" >&2
                               exit 1
                             fi
-                            awk -v token="$token" '
-                              {
-                                i = index($0, token)
-                                if (i > 0) {
-                                  $0 = substr($0, 1, i - 1) "120" substr($0, i + length(token))
-                                }
-                                print
-                              }
-                            ' "$unit" > "$unit.tmp"
-                            mv "$unit.tmp" "$unit"
-                            if ! grep -F -q 'TimeoutStopSec=120s' "$unit"; then
-                              echo "TimeoutStopSec was not rewritten to 120s in $unit" >&2
+                            # units/capsule@.service.in is rendered as
+                            # tools/render-config-template config.h <template> <output>.
+                            # The C renderer stops on a trailing expression. This path
+                            # is the existing minijinja-cli binary. No new Rust main.
+                            if ! command -v minijinja-cli >/dev/null 2>&1; then
+                              echo "minijinja-cli is not on PATH" >&2
                               exit 1
                             fi
-                          done
-                          if grep -R -F -q "$token" units src man; then
-                            echo "DEFAULT_USER_TIMEOUT_SEC integer division is still in a template" >&2
-                            exit 1
-                          fi
-                          # units/capsule@.service.in is rendered as
-                          # tools/render-config-template config.h <template> <output>.
-                          # The C renderer stops on a trailing expression. This path
-                          # is the existing minijinja-cli binary. No new Rust main.
-                          if ! command -v minijinja-cli >/dev/null 2>&1; then
-                            echo "minijinja-cli is not on PATH" >&2
-                            exit 1
-                          fi
-                          rm -f tools/render-config-template
-                          cat > tools/render-config-template << 'MINIJINJA'
-            #!/bin/sh
-            set -eu
-            if [ "$#" -ne 3 ]; then
-              echo "usage: render-config-template config.h template output" >&2
-              exit 2
-            fi
-            config=$1
-            template=$2
-            output=$3
-            json=$(mktemp)
-            awk '
-              function esc(s,    i, c, out) {
-                out = ""
-                for (i = 1; i <= length(s); i++) {
-                  c = substr(s, i, 1)
-                  if (c == "\\") out = out "\\\\"
-                  else if (c == "\"") out = out "\\\""
-                  else out = out c
-                }
-                return out
-              }
-              /^#define[ \t]/ {
-                line = $0
-                sub(/^#define[ \t]+/, "", line)
-                name = line
-                sub(/[ \t].*/, "", name)
-                rest = substr(line, length(name) + 1)
-                sub(/^[ \t]+/, "", rest)
-                if (name == "") next
-                # Strict mode accepts only boolean, null, or string. TTY_MODE 0600
-                # is not a JSON number. Zero is false so {% if %} can fail.
-                # Every other value is a JSON string, including 0600 and 260.
-                if (rest == "") val = "\"1\""
-                else if (rest ~ /^[-+]?0+$/) val = "false"
-                else if (rest ~ /^".*"$/) {
-                  inner = substr(rest, 2, length(rest) - 2)
-                  val = "\"" esc(inner) "\""
-                } else val = "\"" esc(rest) "\""
-                keys[++n] = name
-                vals[n] = val
-              }
-              END {
-                printf "{"
-                for (i = 1; i <= n; i++) {
-                  if (i > 1) printf ","
-                  printf "\"%s\":%s", keys[i], vals[i]
-                }
-                printf "}\n"
-              }
-            ' "$config" > "$json"
-            minijinja-cli --autoescape none --strict --format json -o "$output" "$template" "$json"
-            rm -f "$json"
-            if [ -f "$template" ]; then
-              chmod --reference="$template" "$output" || true
-            fi
-            exit 0
-            MINIJINJA
-                          chmod 755 tools/render-config-template
-                          if ! grep -F -q minijinja-cli tools/render-config-template; then
-                            echo "render-config-template does not call minijinja-cli" >&2
-                            exit 1
-                          fi
-                          sed -i \
-                            -e "s|files('generate-gperfs.py')|files('gperf-protocol-names')|" \
-                            -e "s|files('meson-render-jinja2.py')|files('render-config-template')|" \
-                            tools/meson.build
-                          # systemd-minimal and systemd-minimal-libs share this
-                          # postPatch. files() reads tools/gperf-protocol-names
-                          # before meson setup. One text file. Later subdir()
-                          # misses are not a second hook. No C program.
-                          mkdir -p tools
-                          cat > tools/gperf-protocol-names << 'GPERFNAMES'
-            # protocol name table. tools/meson.build files() reads this path.
-            GPERFNAMES
-                          if [ ! -s tools/gperf-protocol-names ]; then
-                            echo "tools/gperf-protocol-names was not written" >&2
-                            exit 1
-                          fi
-                          cp ${generateSyscallListSh} src/shared/generate-syscall-list.py
-                          chmod 755 src/shared/generate-syscall-list.py
-                          cp ${generateDnsTypeGperfSh prev.writeShellScript filesystemSetsGen} src/shared/generate-dns_type-gperf.py
-                          chmod 755 src/shared/generate-dns_type-gperf.py
-                          if [ -f src/core/generate-bpf-delegate-configs.py ]; then
-                            cp ${bpfDelegateConfigsSh} src/core/generate-bpf-delegate-configs.py
-                            chmod 755 src/core/generate-bpf-delegate-configs.py
-                          fi
-                          cp ${ethtoolLinkModesSh} src/shared/ethtool-link-modes
-                          chmod 755 src/shared/ethtool-link-modes
-                          # The shell generator sits beside filesystem-sets.py.
-                          # This overlay does not install an interpreter to run
-                          # that script. The shell execs the Rust generator.
-                          mkdir -p src/basic
-                          rm -f src/basic/filesystem-sets-sh
-                          cp ${filesystemSetsSh prev.writeShellScript filesystemSetsGen} src/basic/filesystem-sets-sh
-                          chmod 755 src/basic/filesystem-sets-sh
-                          # gperf 3.3 rejects an empty keyword. render-config-template
-                          # drops a whole-line {# #} comment and leaves the newline, so
-                          # load-fragment-gperf.gperf has a blank keyword line. Strip
-                          # those lines from the templates, and run gperf through one
-                          # wrapper so a blank keyword section line never reaches gperf.
-                          # systemd-minimal and systemd-minimal-libs share this patch.
-                          find . \( -name '*.gperf.in' -o -name '*.gperf' \) -type f | while IFS= read -r gperf_in; do
-                            awk '
-                              BEGIN { in_kw = 0; seps = 0; in_comment = 0 }
-                              {
-                                line = $0
-                                while (1) {
-                                  if (in_comment) {
-                                    end = index(line, "#}")
-                                    if (end == 0) next
-                                    line = substr(line, end + 2)
-                                    in_comment = 0
-                                    continue
-                                  }
-                                  start = index(line, "{#")
-                                  if (start == 0) break
-                                  rest = substr(line, start + 2)
-                                  end = index(rest, "#}")
-                                  if (end == 0) {
-                                    line = substr(line, 1, start - 1)
-                                    in_comment = 1
-                                    break
-                                  }
-                                  line = substr(line, 1, start - 1) substr(line, start + end + 3)
-                                }
-                                if (line ~ /^%%[[:space:]]*$/) {
-                                  if (seps == 0) { seps = 1; in_kw = 1 }
-                                  else if (in_kw == 1) { in_kw = 0 }
-                                  print line
-                                  next
-                                }
-                                if (in_kw == 1 && line ~ /^[[:space:]]*$/) next
-                                print line
-                              }
-                            ' "$gperf_in" > "$gperf_in.nocomment"
-                            mv "$gperf_in.nocomment" "$gperf_in"
-                          done
-                          real_gperf=$(command -v gperf)
-                          if [ -z "$real_gperf" ]; then
-                            echo "gperf was not on PATH" >&2
-                            exit 1
-                          fi
-                          mkdir -p tools
-                          cat > tools/gperf-no-empty-keyword << 'EOF'
-            #!/bin/sh
-            set -eu
-            real="REAL_GPERF_PATH"
-            tmp=$(mktemp)
-            args=$(mktemp)
-            prev=
-            for a in "$@"; do
-              if [ "$prev" = "--output-file" ] || [ "$prev" = "-o" ]; then
-                printf '%s\n' "$a" >> "$args"
-                prev=
-                continue
+                            rm -f tools/render-config-template
+                            cat > tools/render-config-template << 'MINIJINJA'
+              #!/bin/sh
+              set -eu
+              if [ "$#" -ne 3 ]; then
+                echo "usage: render-config-template config.h template output" >&2
+                exit 2
               fi
-              case "$a" in
-                --output-file=*|-o?*)
+              config=$1
+              template=$2
+              output=$3
+              json=$(mktemp)
+              awk '
+                function esc(s,    i, c, out) {
+                  out = ""
+                  for (i = 1; i <= length(s); i++) {
+                    c = substr(s, i, 1)
+                    if (c == "\\") out = out "\\\\"
+                    else if (c == "\"") out = out "\\\""
+                    else out = out c
+                  }
+                  return out
+                }
+                /^#define[ \t]/ {
+                  line = $0
+                  sub(/^#define[ \t]+/, "", line)
+                  name = line
+                  sub(/[ \t].*/, "", name)
+                  rest = substr(line, length(name) + 1)
+                  sub(/^[ \t]+/, "", rest)
+                  if (name == "") next
+                  # Strict mode accepts only boolean, null, or string. TTY_MODE 0600
+                  # is not a JSON number. Zero is false so {% if %} can fail.
+                  # Every other value is a JSON string, including 0600 and 260.
+                  if (rest == "") val = "\"1\""
+                  else if (rest ~ /^[-+]?0+$/) val = "false"
+                  else if (rest ~ /^".*"$/) {
+                    inner = substr(rest, 2, length(rest) - 2)
+                    val = "\"" esc(inner) "\""
+                  } else val = "\"" esc(rest) "\""
+                  keys[++n] = name
+                  vals[n] = val
+                }
+                END {
+                  printf "{"
+                  for (i = 1; i <= n; i++) {
+                    if (i > 1) printf ","
+                    printf "\"%s\":%s", keys[i], vals[i]
+                  }
+                  printf "}\n"
+                }
+              ' "$config" > "$json"
+              minijinja-cli --autoescape none --strict --format json -o "$output" "$template" "$json"
+              rm -f "$json"
+              if [ -f "$template" ]; then
+                chmod --reference="$template" "$output" || true
+              fi
+              exit 0
+              MINIJINJA
+                            chmod 755 tools/render-config-template
+                            if ! grep -F -q minijinja-cli tools/render-config-template; then
+                              echo "render-config-template does not call minijinja-cli" >&2
+                              exit 1
+                            fi
+                            sed -i \
+                              -e "s|files('generate-gperfs.py')|files('gperf-protocol-names')|" \
+                              -e "s|files('meson-render-jinja2.py')|files('render-config-template')|" \
+                              tools/meson.build
+                            # systemd-minimal and systemd-minimal-libs share this
+                            # postPatch. files() reads tools/gperf-protocol-names
+                            # before meson setup. One text file. Later subdir()
+                            # misses are not a second hook. No C program.
+                            mkdir -p tools
+                            cat > tools/gperf-protocol-names << 'GPERFNAMES'
+              # protocol name table. tools/meson.build files() reads this path.
+              GPERFNAMES
+                            if [ ! -s tools/gperf-protocol-names ]; then
+                              echo "tools/gperf-protocol-names was not written" >&2
+                              exit 1
+                            fi
+                            cp ${generateSyscallListSh} src/shared/generate-syscall-list.py
+                            chmod 755 src/shared/generate-syscall-list.py
+                            cp ${generateDnsTypeGperfSh prev.writeShellScript filesystemSetsGen} src/shared/generate-dns_type-gperf.py
+                            chmod 755 src/shared/generate-dns_type-gperf.py
+                            if [ -f src/core/generate-bpf-delegate-configs.py ]; then
+                              cp ${bpfDelegateConfigsSh} src/core/generate-bpf-delegate-configs.py
+                              chmod 755 src/core/generate-bpf-delegate-configs.py
+                            fi
+                            cp ${ethtoolLinkModesSh} src/shared/ethtool-link-modes
+                            chmod 755 src/shared/ethtool-link-modes
+                            # The shell generator sits beside filesystem-sets.py.
+                            # This overlay does not install an interpreter to run
+                            # that script. The shell execs the Rust generator.
+                            mkdir -p src/basic
+                            rm -f src/basic/filesystem-sets-sh
+                            cp ${filesystemSetsSh prev.writeShellScript filesystemSetsGen} src/basic/filesystem-sets-sh
+                            chmod 755 src/basic/filesystem-sets-sh
+                            # gperf 3.3 rejects an empty keyword. render-config-template
+                            # drops a whole-line {# #} comment and leaves the newline, so
+                            # load-fragment-gperf.gperf has a blank keyword line. Strip
+                            # those lines from the templates, and run gperf through one
+                            # wrapper so a blank keyword section line never reaches gperf.
+                            # systemd-minimal and systemd-minimal-libs share this patch.
+                            find . \( -name '*.gperf.in' -o -name '*.gperf' \) -type f | while IFS= read -r gperf_in; do
+                              awk '
+                                BEGIN { in_kw = 0; seps = 0; in_comment = 0 }
+                                {
+                                  line = $0
+                                  while (1) {
+                                    if (in_comment) {
+                                      end = index(line, "#}")
+                                      if (end == 0) next
+                                      line = substr(line, end + 2)
+                                      in_comment = 0
+                                      continue
+                                    }
+                                    start = index(line, "{#")
+                                    if (start == 0) break
+                                    rest = substr(line, start + 2)
+                                    end = index(rest, "#}")
+                                    if (end == 0) {
+                                      line = substr(line, 1, start - 1)
+                                      in_comment = 1
+                                      break
+                                    }
+                                    line = substr(line, 1, start - 1) substr(line, start + end + 3)
+                                  }
+                                  if (line ~ /^%%[[:space:]]*$/) {
+                                    if (seps == 0) { seps = 1; in_kw = 1 }
+                                    else if (in_kw == 1) { in_kw = 0 }
+                                    print line
+                                    next
+                                  }
+                                  if (in_kw == 1 && line ~ /^[[:space:]]*$/) next
+                                  print line
+                                }
+                              ' "$gperf_in" > "$gperf_in.nocomment"
+                              mv "$gperf_in.nocomment" "$gperf_in"
+                            done
+                            real_gperf=$(command -v gperf)
+                            if [ -z "$real_gperf" ]; then
+                              echo "gperf was not on PATH" >&2
+                              exit 1
+                            fi
+                            mkdir -p tools
+                            cat > tools/gperf-no-empty-keyword << 'EOF'
+              #!/bin/sh
+              set -eu
+              real="REAL_GPERF_PATH"
+              tmp=$(mktemp)
+              args=$(mktemp)
+              prev=
+              for a in "$@"; do
+                if [ "$prev" = "--output-file" ] || [ "$prev" = "-o" ]; then
                   printf '%s\n' "$a" >> "$args"
-                  ;;
-                --output-file|-o)
-                  printf '%s\n' "$a" >> "$args"
-                  prev=$a
-                  ;;
-                -*)
-                  printf '%s\n' "$a" >> "$args"
-                  ;;
-                *)
-                  if [ -f "$a" ]; then
-                    awk '
-                      BEGIN { in_kw = 0; seps = 0 }
-                      {
-                        if ($0 ~ /^%%[[:space:]]*$/) {
-                          if (seps == 0) { seps = 1; in_kw = 1 }
-                          else if (in_kw == 1) { in_kw = 0 }
-                          print
-                          next
-                        }
-                        if (in_kw == 1 && $0 ~ /^[[:space:]]*$/) next
-                        print
-                      }
-                    ' "$a" > "$tmp"
-                    printf '%s\n' "$tmp" >> "$args"
-                  else
+                  prev=
+                  continue
+                fi
+                case "$a" in
+                  --output-file=*|-o?*)
                     printf '%s\n' "$a" >> "$args"
-                  fi
-                  ;;
-              esac
-            done
-            set --
-            while IFS= read -r line; do
-              set -- "$@" "$line"
-            done < "$args"
-            set +e
-            "$real" "$@"
-            ec=$?
-            set -e
-            rm -f "$tmp" "$args"
-            exit "$ec"
-            EOF
-                          awk -v real="$real_gperf" '
-                            { gsub(/REAL_GPERF_PATH/, real); print }
-                          ' tools/gperf-no-empty-keyword > tools/gperf-no-empty-keyword.path
-                          mv tools/gperf-no-empty-keyword.path tools/gperf-no-empty-keyword
-                          chmod +x tools/gperf-no-empty-keyword
-
-                          # ata_id.c calls udev_parse_config. The link fails with an
-                          # undefined reference. Add the existing translation unit
-                          # that defines that function to the ata_id executable.
-                          # Do not write a new C function. systemd-minimal and
-                          # systemd-minimal-libs share this hook. The magic.h
-                          # inserts, PROC_*_INIT_INO, GFS2, FILEID, and
-                          # EXT4_IOC_RESIZE_FS stay. KEY_ names stay off this
-                          # global flag list.
-                          defines_udev_parse_config() {
-                            awk '
-                              index($0, "udev_parse_config(") && index($0, ";") == 0 { hit = 1 }
-                              hit && index($0, "{") { found = 1; exit }
-                              hit && index($0, ";") { hit = 0 }
-                              END { exit (found ? 0 : 1) }
-                            ' "$1"
+                    ;;
+                  --output-file|-o)
+                    printf '%s\n' "$a" >> "$args"
+                    prev=$a
+                    ;;
+                  -*)
+                    printf '%s\n' "$a" >> "$args"
+                    ;;
+                  *)
+                    if [ -f "$a" ]; then
+                      awk '
+                        BEGIN { in_kw = 0; seps = 0 }
+                        {
+                          if ($0 ~ /^%%[[:space:]]*$/) {
+                            if (seps == 0) { seps = 1; in_kw = 1 }
+                            else if (in_kw == 1) { in_kw = 0 }
+                            print
+                            next
                           }
-                          if [ -f src/udev/ata_id/meson.build ]; then
-                            definer=""
-                            find src -name '*.c' -type f > udev-parse-c.list
+                          if (in_kw == 1 && $0 ~ /^[[:space:]]*$/) next
+                          print
+                        }
+                      ' "$a" > "$tmp"
+                      printf '%s\n' "$tmp" >> "$args"
+                    else
+                      printf '%s\n' "$a" >> "$args"
+                    fi
+                    ;;
+                esac
+              done
+              set --
+              while IFS= read -r line; do
+                set -- "$@" "$line"
+              done < "$args"
+              set +e
+              "$real" "$@"
+              ec=$?
+              set -e
+              rm -f "$tmp" "$args"
+              exit "$ec"
+              EOF
+                            awk -v real="$real_gperf" '
+                              { gsub(/REAL_GPERF_PATH/, real); print }
+                            ' tools/gperf-no-empty-keyword > tools/gperf-no-empty-keyword.path
+                            mv tools/gperf-no-empty-keyword.path tools/gperf-no-empty-keyword
+                            chmod +x tools/gperf-no-empty-keyword
+
+                            # ata_id.c calls udev_parse_config. The link fails with an
+                            # undefined reference. Add the existing translation unit
+                            # that defines that function to the ata_id executable.
+                            # Do not write a new C function. systemd-minimal and
+                            # systemd-minimal-libs share this hook. The magic.h
+                            # inserts, PROC_*_INIT_INO, GFS2, FILEID, and
+                            # EXT4_IOC_RESIZE_FS stay. KEY_ names stay off this
+                            # global flag list.
+                            defines_udev_parse_config() {
+                              awk '
+                                index($0, "udev_parse_config(") && index($0, ";") == 0 { hit = 1 }
+                                hit && index($0, "{") { found = 1; exit }
+                                hit && index($0, ";") { hit = 0 }
+                                END { exit (found ? 0 : 1) }
+                              ' "$1"
+                            }
+                            if [ -f src/udev/ata_id/meson.build ]; then
+                              definer=""
+                              find src -name '*.c' -type f > udev-parse-c.list
+                              while IFS= read -r cand; do
+                                case "$cand" in
+                                  *ata_id.c) continue ;;
+                                esac
+                                if defines_udev_parse_config "$cand"; then
+                                  definer="$cand"
+                                  break
+                                fi
+                              done < udev-parse-c.list
+                              rm -f udev-parse-c.list
+                              if [ -z "$definer" ]; then
+                                echo "no existing object defines udev_parse_config" >&2
+                                exit 1
+                              fi
+                              rel="../../''${definer#src/}"
+                              if ! grep -F -q "$rel" src/udev/ata_id/meson.build; then
+                                awk -v src="$rel" '
+                                  index($0, "ata_id.c") && !added {
+                                    print
+                                    q = sprintf("%c", 39)
+                                    print "        " q src q ","
+                                    added = 1
+                                    next
+                                  }
+                                  { print }
+                                ' src/udev/ata_id/meson.build > src/udev/ata_id/meson.build.link
+                                mv src/udev/ata_id/meson.build.link src/udev/ata_id/meson.build
+                              fi
+                              if ! grep -F -q "$rel" src/udev/ata_id/meson.build; then
+                                echo "ata_id meson.build does not link udev_parse_config" >&2
+                                exit 1
+                              fi
+                            fi
+                            # src/udev/ata_id/meson.build is not in this tree. The
+                            # helper targets live in src/udev/meson.build. ata_id,
+                            # cdrom_id, dmi_memory_id, fido_id, and scsi_id reference
+                            # udev_parse_config. ata_id, cdrom_id, dmi_memory_id,
+                            # scsi_id, and iocost reference log_assert_failed. Add the
+                            # existing .c files that define those symbols. Do not
+                            # write a new C function. The ata_id directory insert above
+                            # stays for a tree that still has that file.
+                            defines_log_assert_failed() {
+                              awk '
+                                index($0, "log_assert_failed(") && index($0, ";") == 0 { hit = 1 }
+                                hit && index($0, "{") { found = 1; exit }
+                                hit && index($0, ";") { hit = 0 }
+                                END { exit (found ? 0 : 1) }
+                              ' "$1"
+                            }
+                            udev_def=""
+                            assert_def=""
+                            find src -name '*.c' -type f > udev-symbol-c.list
                             while IFS= read -r cand; do
-                              case "$cand" in
-                                *ata_id.c) continue ;;
-                              esac
-                              if defines_udev_parse_config "$cand"; then
-                                definer="$cand"
+                              if [ -z "$udev_def" ] && defines_udev_parse_config "$cand"; then
+                                udev_def=$cand
+                              fi
+                              if [ -z "$assert_def" ] && defines_log_assert_failed "$cand"; then
+                                assert_def=$cand
+                              fi
+                              if [ -n "$udev_def" ] && [ -n "$assert_def" ]; then
                                 break
                               fi
-                            done < udev-parse-c.list
-                            rm -f udev-parse-c.list
-                            if [ -z "$definer" ]; then
-                              echo "no existing object defines udev_parse_config" >&2
-                              exit 1
-                            fi
-                            rel="../../''${definer#src/}"
-                            if ! grep -F -q "$rel" src/udev/ata_id/meson.build; then
-                              awk -v src="$rel" '
-                                index($0, "ata_id.c") && !added {
+                            done < udev-symbol-c.list
+                            rm -f udev-symbol-c.list
+                            append_udev_source() {
+                              helper=$1
+                              rel=$2
+                              mb=src/udev/meson.build
+                              if [ ! -f "$mb" ] || [ -z "$rel" ]; then
+                                return 0
+                              fi
+                              awk -v helper="$helper" -v src="$rel" '
+                                BEGIN { q = sprintf("%c", 39) }
+                                index($0, "name") && index($0, q helper q) { hit = 1; ins = 0 }
+                                index($0, "name") && ! index($0, q helper q) { hit = 0; ins = 0 }
+                                hit && index($0, src) { seen = 1 }
+                                hit && index($0, "sources") && index($0, "files(") && index($0, "),") && !seen && !added {
+                                  sub(/\)[[:space:]]*,[[:space:]]*$/, ", " q src q "),")
                                   print
-                                  q = sprintf("%c", 39)
-                                  print "        " q src q ","
                                   added = 1
+                                  hit = 0
+                                  next
+                                }
+                                hit && index($0, "sources") && index($0, "files(") && ! index($0, "),") {
+                                  ins = 1
+                                  print
+                                  next
+                                }
+                                hit && ins && !seen && !added && $0 ~ /^[[:space:]]*\),[[:space:]]*$/ {
+                                  print "                        " q src q ","
+                                  print
+                                  added = 1
+                                  ins = 0
+                                  hit = 0
                                   next
                                 }
                                 { print }
-                              ' src/udev/ata_id/meson.build > src/udev/ata_id/meson.build.link
-                              mv src/udev/ata_id/meson.build.link src/udev/ata_id/meson.build
-                            fi
-                            if ! grep -F -q "$rel" src/udev/ata_id/meson.build; then
-                              echo "ata_id meson.build does not link udev_parse_config" >&2
+                              ' "$mb" > "$mb.link"
+                              mv "$mb.link" "$mb"
+                            }
+                            if [ -z "$udev_def" ] || [ -z "$assert_def" ]; then
+                              echo "udev helper symbols have no existing definition" >&2
                               exit 1
                             fi
-                          fi
-                          # src/udev/ata_id/meson.build is not in this tree. The
-                          # helper targets live in src/udev/meson.build. ata_id,
-                          # cdrom_id, dmi_memory_id, fido_id, and scsi_id reference
-                          # udev_parse_config. ata_id, cdrom_id, dmi_memory_id,
-                          # scsi_id, and iocost reference log_assert_failed. Add the
-                          # existing .c files that define those symbols. Do not
-                          # write a new C function. The ata_id directory insert above
-                          # stays for a tree that still has that file.
-                          defines_log_assert_failed() {
-                            awk '
-                              index($0, "log_assert_failed(") && index($0, ";") == 0 { hit = 1 }
-                              hit && index($0, "{") { found = 1; exit }
-                              hit && index($0, ";") { hit = 0 }
-                              END { exit (found ? 0 : 1) }
-                            ' "$1"
-                          }
-                          udev_def=""
-                          assert_def=""
-                          find src -name '*.c' -type f > udev-symbol-c.list
-                          while IFS= read -r cand; do
-                            if [ -z "$udev_def" ] && defines_udev_parse_config "$cand"; then
-                              udev_def=$cand
-                            fi
-                            if [ -z "$assert_def" ] && defines_log_assert_failed "$cand"; then
-                              assert_def=$cand
-                            fi
-                            if [ -n "$udev_def" ] && [ -n "$assert_def" ]; then
-                              break
-                            fi
-                          done < udev-symbol-c.list
-                          rm -f udev-symbol-c.list
-                          append_udev_source() {
-                            helper=$1
-                            rel=$2
-                            mb=src/udev/meson.build
-                            if [ ! -f "$mb" ] || [ -z "$rel" ]; then
-                              return 0
-                            fi
-                            awk -v helper="$helper" -v src="$rel" '
-                              BEGIN { q = sprintf("%c", 39) }
-                              index($0, "name") && index($0, q helper q) { hit = 1; ins = 0 }
-                              index($0, "name") && ! index($0, q helper q) { hit = 0; ins = 0 }
-                              hit && index($0, src) { seen = 1 }
-                              hit && index($0, "sources") && index($0, "files(") && index($0, "),") && !seen && !added {
-                                sub(/\)[[:space:]]*,[[:space:]]*$/, ", " q src q "),")
-                                print
-                                added = 1
-                                hit = 0
-                                next
-                              }
-                              hit && index($0, "sources") && index($0, "files(") && ! index($0, "),") {
-                                ins = 1
-                                print
-                                next
-                              }
-                              hit && ins && !seen && !added && $0 ~ /^[[:space:]]*\),[[:space:]]*$/ {
-                                print "                        " q src q ","
-                                print
-                                added = 1
-                                ins = 0
-                                hit = 0
-                                next
-                              }
-                              { print }
-                            ' "$mb" > "$mb.link"
-                            mv "$mb.link" "$mb"
-                          }
-                          if [ -z "$udev_def" ] || [ -z "$assert_def" ]; then
-                            echo "udev helper symbols have no existing definition" >&2
-                            exit 1
-                          fi
-                          # udev_parse_config and log_assert_failed already live in
-                          # libsystemd-shared. Do not copy those .c files into
-                          # ata_id. Meson compiles them -fvisibility=hidden, so
-                          # the shared library keeps the names local. The gcc
-                          # wrapper below appends -fvisibility=default on -c
-                          # lines. The version script is already global:*.
-                          # bpf-devices.c fails with an implicit declaration of
-                          # BPF_JMP_A. The vendored uapi header is the first
-                          # -isystem match and does not define BPF_JMP_A. The
-                          # upstream override header does, then include_next
-                          # looks for linux/bpf_insn.h. Moving the vendored
-                          # file aside with no later directory makes that
-                          # include_next fail. Copy the upstream file to a
-                          # directory meson does not put on -isystem, then
-                          # move the vendored name aside. -idirafter points
-                          # at the copy. Do not write a header. Do not
-                          # -include linux/bpf_insn.h.
-                          if [ -f src/include/uapi/linux/bpf_insn.h ]; then
-                            mkdir -p src/include/bpf-insn-next/linux
-                            cp src/include/uapi/linux/bpf_insn.h \
-                              src/include/bpf-insn-next/linux/bpf_insn.h
-                            if [ ! -s src/include/bpf-insn-next/linux/bpf_insn.h ]; then
-                              echo "bpf_insn.h copy is empty" >&2
-                              exit 1
-                            fi
-                            mv src/include/uapi/linux/bpf_insn.h \
-                              src/include/uapi/linux/bpf_insn.h.vendored
-                          fi
-                          # Meson passes src/include/override as -isystem, and the
-                          # same path is also -I. GCC ignores -I for a directory
-                          # that is also -isystem, then searches uapi first. uapi
-                          # linux/fs.h and linux/magic.h do not define
-                          # FILEID_KERNFS or GFS2_MAGIC. uapi linux/nsfs.h does
-                          # not define FILEID_NSFS. uapi linux/keyctl.h does
-                          # not define key_serial_t. The upstream override
-                          # linux/nsfs.h defines FILEID_NSFS. The upstream
-                          # override linux/keyctl.h defines key_serial_t when
-                          # KEY_POS_VIEW is unset.
-                          # Copy those existing headers to a directory meson does
-                          # not pass as -isystem so -I is not ignored. uapi stays
-                          # the first -isystem linux directory, so include_next
-                          # from the copied header reaches uapi before the
-                          # original override. Do not -D KEY_POS_VIEW. Do not
-                          # -D FILEID_NSFS. Do not write a header. Do not add
-                          # a typedef.
-                          if [ ! -f src/include/override/linux/fs.h ] \
-                            || [ ! -f src/include/override/linux/magic.h ] \
-                            || [ ! -f src/include/override/linux/keyctl.h ] \
-                            || [ ! -f src/include/override/linux/nsfs.h ]; then
-                            echo "systemd override headers are missing" >&2
-                            exit 1
-                          fi
-                          mkdir -p src/include/override-first/linux
-                          cp src/include/override/linux/fs.h \
-                            src/include/override-first/linux/fs.h
-                          cp src/include/override/linux/magic.h \
-                            src/include/override-first/linux/magic.h
-                          cp src/include/override/linux/keyctl.h \
-                            src/include/override-first/linux/keyctl.h
-                          cp src/include/override/linux/nsfs.h \
-                            src/include/override-first/linux/nsfs.h
-                          if ! grep -F -q FILEID_KERNFS src/include/override-first/linux/fs.h; then
-                            echo "copied fs.h does not define FILEID_KERNFS" >&2
-                            exit 1
-                          fi
-                          if ! grep -F -q '#define FILEID_NSFS 0xf1' src/include/override-first/linux/nsfs.h; then
-                            echo "copied nsfs.h does not define FILEID_NSFS" >&2
-                            exit 1
-                          fi
-                          if ! grep -F -q GFS2_MAGIC src/include/override-first/linux/magic.h; then
-                            echo "copied magic.h does not define GFS2_MAGIC" >&2
-                            exit 1
-                          fi
-                          if ! grep -F -q key_serial_t src/include/override-first/linux/keyctl.h; then
-                            echo "copied keyctl.h does not name key_serial_t" >&2
-                            exit 1
-                          fi
-                          # systemd-tpm2-setup, systemd-tpm2-clear, and
-                          # systemd-tpm2-generator are userspace programs.
-                          # Upstream puts ENABLE_BOOTLOADER in the conditions
-                          # list and again on the nvpcr if, which uses and
-                          # rather than &&. -Dbootloader=enabled makes
-                          # meson.build require the python module elftools,
-                          # so that option stays disabled. Drop that
-                          # conditions entry and the whole nvpcr if. Leave
-                          # the openssl and tpm2 conditions. Do not add a
-                          # C file.
-                          if [ -f src/tpm2-setup/meson.build ]; then
-                            awk '
-                              BEGIN { skip = 0 }
-                              {
-                                stripped = $0
-                                gsub(/[[:space:]]/, "", stripped)
-                                if (stripped == "\047ENABLE_BOOTLOADER\047,") next
-                                if (skip == 1) {
-                                  if (stripped == "endif") skip = 0
-                                  next
-                                }
-                                if (stripped == "ifconf.get(\047ENABLE_BOOTLOADER\047)!=1" || stripped == "ifconf.get(\047ENABLE_BOOTLOADER\047)==0" || stripped == "ifconf.get(\047ENABLE_BOOTLOADER\047)==1andconf.get(\047HAVE_OPENSSL\047)==1andconf.get(\047HAVE_TPM2\047)==1") {
-                                  skip = 1
-                                  next
-                                }
-                                line = $0
-                                sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1 *&& */, "", line)
-                                sub(/ *&& *conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1/, "", line)
-                                sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *!= *1 *&& */, "", line)
-                                sub(/ *&& *conf\.get\(\047ENABLE_BOOTLOADER\047\) *!= *1/, "", line)
-                                sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *!= *1 *or */, "", line)
-                                sub(/ *or *conf\.get\(\047ENABLE_BOOTLOADER\047\) *!= *1/, "", line)
-                                sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1 *or */, "", line)
-                                sub(/ *or *conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1/, "", line)
-                                sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1 *and */, "", line)
-                                sub(/ *and *conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1/, "", line)
-                                if (line ~ /^[[:space:]]*if[[:space:]]*$/) next
-                                print line
-                              }
-                            ' src/tpm2-setup/meson.build > src/tpm2-setup/meson.build.userspace
-                            mv src/tpm2-setup/meson.build.userspace src/tpm2-setup/meson.build
-                            if ! grep -F -q "systemd-tpm2-setup" src/tpm2-setup/meson.build; then
-                              echo "tpm2-setup meson.build lost systemd-tpm2-setup" >&2
-                              exit 1
-                            fi
-                            if ! grep -F -q "HAVE_TPM2" src/tpm2-setup/meson.build; then
-                              echo "tpm2-setup meson.build lost HAVE_TPM2" >&2
-                              exit 1
-                            fi
-                            if grep -F -q "'ENABLE_BOOTLOADER'" src/tpm2-setup/meson.build; then
-                              echo "tpm2-setup meson.build still gates on ENABLE_BOOTLOADER" >&2
-                              exit 1
-                            fi
-                          fi
-                          # sd-id128.c does not include linux/keyctl.h. The six
-                          # KEY_ names it uses are -D flags on that one gcc
-                          # command, not in NIX_CFLAGS_COMPILE. A global -D
-                          # collides with the keyboard gperf table.
-          '';
-          # tools/meson.build files('gperf-protocol-names') is evaluated
-          # at meson setup. systemd-minimal and systemd-minimal-libs
-          # share this hook. Write the file here, after postPatch, so
-          # setup sees it. Later subdir() misses are not this hook.
-          preConfigure = (old.preConfigure or "") + ''
-                          mkdir -p tools
-                          # Meson runs this file as the gperf generator. A name list
-                          # has no shebang, so the builder stops with missing #!.
-                          cat > tools/gperf-protocol-names << 'GPERFNAMES'
-            #!/bin/sh
-            set -eu
-            if [ "$#" -lt 3 ]; then
-              echo "gperf-protocol-names: usage name prefix file" >&2
-              exit 1
-            fi
-            name=$1
-            prefix=$2
-            file=$3
-            shift 3
-            printf '%s\n' '%{'
-            printf '%s\n' '_Pragma("GCC diagnostic ignored \"-Wimplicit-fallthrough\"")'
-            printf '%s\n' '#if __GNUC__ >= 15'
-            printf '%s\n' '_Pragma("GCC diagnostic ignored \"-Wzero-as-null-pointer-constant\"")'
-            printf '%s\n' '#endif'
-            for inc in "$@"; do
-              printf '#include %s\n' "$inc"
-            done
-            printf '%s\n' '%}'
-            ${filesystemSetsGen}/bin/filesystem-sets-gen gperf-name-id "$name"
-            printf '%s\n' '%null-strings'
-            printf '%s\n' '%%'
-            while IFS= read -r line || [ -n "$line" ]; do
-              case "$line" in
-                *[![:space:]]*) ;;
-                *) continue ;;
-              esac
-              printf '%s, %s%s\n' "$line" "$prefix" "$line"
-            done < "$file"
-            GPERFNAMES
-                          chmod 755 tools/gperf-protocol-names
-                          if [ ! -s tools/gperf-protocol-names ]; then
-                            echo "tools/gperf-protocol-names was not written" >&2
-                            exit 1
-                          fi
-                          if ! head -n 1 tools/gperf-protocol-names | grep -q '^#!'; then
-                            echo "gperf-protocol-names has no shebang" >&2
-                            exit 1
-                          fi
-                          # src/shared/ethtool-link-modes is the generator meson files()
-                          # reads. The release tarball does not contain that path.
-                          # Install the shell generator. It calls the C preprocessor.
-                          # Do not copy a script whose shebang is an interpreter.
-                          mb=src/shared/meson.build
-                          if [ -f "$mb" ]; then
-                            mkdir -p src/shared
-                            rm -f src/shared/ethtool-link-modes
-                            cp ${ethtoolLinkModesSh} src/shared/ethtool-link-modes
-                            chmod 755 src/shared/ethtool-link-modes
-                          fi
-                          # load-fragment-gperf.gperf is rendered from the upstream
-                          # .gperf.in. gperf 3.3 rejects a blank keyword line that
-                          # the renderer leaves. tools/gperf-no-empty-keyword already
-                          # drops those lines and calls the real gperf. Meson finds
-                          # gperf on PATH at setup, so the wrapper has to be the
-                          # gperf on PATH before setup. There is no empty-file stub
-                          # for this input.
-                          if [ ! -x tools/gperf-no-empty-keyword ]; then
-                            echo "gperf-no-empty-keyword is missing" >&2
-                            exit 1
-                          fi
-                          mkdir -p "$NIX_BUILD_TOP/bin"
-                          cp tools/gperf-no-empty-keyword "$NIX_BUILD_TOP/bin/gperf"
-                          chmod 755 "$NIX_BUILD_TOP/bin/gperf"
-                          # uapi is the first -isystem linux/ directory. The copy in
-                          # override-first is the linux/keyctl.h these files see.
-                          # sd-id128.c does not include linux/keyctl.h.
-                          # exec-invoke.c includes sys/keyctl.h and uses the same
-                          # six names. Match those two source paths only. Do not
-                          # define these names for udev-builtin-keyboard.c. Do not
-                          # put them in NIX_CFLAGS_COMPILE. Shell, not a C program.
-                          # Skip $NIX_BUILD_TOP/bin. This hook is concatenated more
-                          # than once, and a later pass would otherwise
-                          # resolve gcc to the script written below.
-                          real_gcc=
-                          saved_ifs=$IFS
-                          IFS=:
-                          for dir in $PATH; do
-                            case "$dir" in
-                              "$NIX_BUILD_TOP"/bin) continue ;;
-                            esac
-                            if [ -n "$dir" ] && [ -x "$dir/gcc" ]; then
-                              real_gcc=$dir/gcc
-                              break
-                            fi
-                          done
-                          IFS=$saved_ifs
-                          if [ -z "$real_gcc" ]; then
-                            echo "store gcc was not on PATH" >&2
-                            exit 1
-                          fi
-                          case "$real_gcc" in
-                            "$NIX_BUILD_TOP"/bin/*)
-                              echo "gcc wrapper would exec the script" >&2
-                              exit 1
-                              ;;
-                          esac
-                          # Do not -D KEY_POS_* or key_serial_t. The copied
-                          # override-first/linux/keyctl.h defines the typedef and
-                          # the KEY_* macros. Predefining KEY_POS_VIEW takes
-                          # the #else branch, which needs KEY_OTH_ALL from
-                          # uapi, and uapi does not declare it. The exec
-                          # target is the store gcc, never this script.
-                          # ata_id links libsystemd-shared-260.so. systemd-analyze
-                          # links that .so and libsystemd-core-260.so. Meson
-                          # puts -fvisibility=hidden on the compile line, so
-                          # those .so files keep parse_boolean, log_internal,
-                          # and the other names local. The version script is
-                          # already global:*. The last -fvisibility flag wins.
-                          # Append -fvisibility=default only on -c lines.
-                          # Do not append static archives. Do not drop
-                          # -Wl,--no-undefined. No new C.
-                          cat > "$NIX_BUILD_TOP/bin/gcc" << 'SDID128GCC'
-            #!/bin/sh
-            compile=0
-            for arg in "$@"; do
-              if [ "$arg" = "-c" ]; then
-                compile=1
-              fi
-            done
-            if [ "$compile" -eq 1 ]; then
-              set -- "$@" -fvisibility=default
-            fi
-            exec REAL_GCC "$@"
-            SDID128GCC
-                          awk -v real="$real_gcc" '{ gsub(/REAL_GCC/, real); print }' \
-                            "$NIX_BUILD_TOP/bin/gcc" > "$NIX_BUILD_TOP/bin/gcc.path"
-                          mv "$NIX_BUILD_TOP/bin/gcc.path" "$NIX_BUILD_TOP/bin/gcc"
-                          chmod 755 "$NIX_BUILD_TOP/bin/gcc"
-                          if ! head -n 1 "$NIX_BUILD_TOP/bin/gcc" | grep -q '^#!'; then
-                            echo "sd-id128 gcc wrapper has no shebang" >&2
-                            exit 1
-                          fi
-                          if ! grep -F -q "exec $real_gcc" "$NIX_BUILD_TOP/bin/gcc"; then
-                            echo "gcc wrapper does not exec the store gcc" >&2
-                            exit 1
-                          fi
-                          if grep -F -q "exec $NIX_BUILD_TOP/bin/gcc" "$NIX_BUILD_TOP/bin/gcc"; then
-                            echo "gcc wrapper exec target is the script" >&2
-                            exit 1
-                          fi
-                          if ! grep -F -q -- -fvisibility=default "$NIX_BUILD_TOP/bin/gcc"; then
-                            echo "gcc wrapper does not append -fvisibility=default" >&2
-                            exit 1
-                          fi
-                          case ":$PATH:" in
-                            *":$NIX_BUILD_TOP/bin:"*) ;;
-                            *) export PATH="$NIX_BUILD_TOP/bin:$PATH" ;;
-                          esac
-                          # systemd 260 dlopens these and the link uses --as-needed, so a
-                          # plain buildInput never becomes DT_NEEDED. --no-as-needed
-                          # keeps -lmount and -lseccomp on the link line. -rpath is
-                          # the runtime search path for those sonames.
-                          # libsystemd-shared-260.so is installed in $out/lib/systemd.
-                          # systemd-cgtop needs that directory on RUNPATH. The same
-                          # -rpath flag records it at link time.
-                          # cc-wrapper prefixes -Wl, on each NIX_LDFLAGS word that
-                          # is not -L/. A -Wl, word becomes -Wl,-Wl, and meson
-                          # link tests fail. Write the linker flags bare.
-                          mount_lib="${prev.lib.getLib prev.util-linuxMinimal}/lib"
-                          seccomp_lib="${prev.lib.getLib prev.libseccomp}/lib"
-                          if [ ! -e "$mount_lib/libmount.so.1" ]; then
-                            echo "libmount.so.1 is missing" >&2
-                            exit 1
-                          fi
-                          if [ ! -e "$seccomp_lib/libseccomp.so.2" ]; then
-                            echo "libseccomp.so.2 is missing" >&2
-                            exit 1
-                          fi
-                          export NIX_LDFLAGS="''${NIX_LDFLAGS:+$NIX_LDFLAGS }-L$mount_lib -L$seccomp_lib --no-as-needed -lmount -lseccomp --as-needed -rpath $mount_lib -rpath $seccomp_lib -rpath $out/lib/systemd"
-          '';
-          env = (old.env or { }) // {
-            # libsystemd-shared-*.so is installed in $out/lib/systemd.
-            # systemd uses __structuredAttrs, so this flag is exported
-            # only from env. Append. Do not replace an existing value.
-            # preConfigure adds the same -rpath again with mount and seccomp.
-            NIX_LDFLAGS =
-              (toString (old.env.NIX_LDFLAGS or old.NIX_LDFLAGS or ""))
-              + " -rpath ${placeholder "out"}/lib/systemd";
-            # Do not -D any KEY_ name here. Those are keyboard gperf
-            # identifiers stored in an unsigned short, and a global
-            # -D fails -Werror=overflow. The copied
-            # override-first/linux/keyctl.h defines key_serial_t and the
-            # KEY_* permission macros. Do not add a C function.
-            NIX_CFLAGS_COMPILE_BEFORE =
-              (toString (old.env.NIX_CFLAGS_COMPILE_BEFORE or old.NIX_CFLAGS_COMPILE_BEFORE or ""))
-              + " -I ../src/include/override-first"
-              + " -I ../src/include/override";
-            NIX_CFLAGS_COMPILE =
-              (toString (old.env.NIX_CFLAGS_COMPILE or old.NIX_CFLAGS_COMPILE or ""))
-              + " -D_FILE_OFFSET_BITS=64"
-              + " -DPROC_CGROUP_INIT_INO=CGROUP_NS_INIT_INO"
-              + " -DPROC_PID_INIT_INO=PID_NS_INIT_INO"
-              + " -DPROC_USER_INIT_INO=USER_NS_INIT_INO"
-              + " -DPROC_UTS_INIT_INO=UTS_NS_INIT_INO"
-              + " -DPROC_IPC_INIT_INO=IPC_NS_INIT_INO"
-              + " -DPROC_TIME_INIT_INO=TIME_NS_INIT_INO"
-              # -I is searched before -isystem. uapi linux/bpf_insn.h does
-              # not define BPF_JMP_A. The override header does. A forced
-              # -include of that header breaks meson compute_int. The
-              # vendored header is copied to bpf-insn-next so include_next
-              # finds it after the override directory. Do not -include
-              # linux/bpf_insn.h. Do not -include linux/keyctl.h.
-              # Do not add a C function.
-              # override-first is not a meson -isystem directory, so this
-              # -I is not dropped. It is the upstream fs.h, magic.h,
-              # nsfs.h, and keyctl.h that define FILEID_KERNFS, GFS2_MAGIC,
-              # FILEID_NSFS, and key_serial_t.
-              + " -I ../src/include/override-first"
-              + " -I ../src/include/override"
-              + " -idirafter ../src/include/bpf-insn-next";
-          };
-          # systemd-minimal turns openssl and tpm2 off. The tpm2-setup
-          # executable still lists HAVE_OPENSSL and HAVE_TPM2, so those
-          # libraries have to be found or meson does not install the
-          # binary. Bootloader stays disabled.
-          # libmount and libseccomp are runtime inputs. systemd dlopens
-          # libmount.so.1 and libseccomp.so.2. The dev outputs above are
-          # only so meson can find the libraries when the features are enabled.
-          buildInputs = (old.buildInputs or [ ]) ++ [
-            prev.stdenv.cc.cc.lib
-            final.openssl
-            final.tpm2-tss
-            (prev.lib.getLib prev.util-linuxMinimal)
-            (prev.lib.getLib prev.libseccomp)
-          ];
-          # Meson install runs the installed systemd before postFixup.
-          # That binary needs libmount.so.1. The loader does not search
-          # the util-linux lib yet. LD_LIBRARY_PATH covers that script.
-          # postFixup writes the permanent rpath.
-          preInstall = (old.preInstall or "") + ''
-            mount_lib="${prev.lib.getLib prev.util-linuxMinimal}/lib"
-            seccomp_lib="${prev.lib.getLib prev.libseccomp}/lib"
-            export LD_LIBRARY_PATH="$mount_lib:$seccomp_lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          '';
-          # Compile still needs the three relative include flags above.
-          # Fixup runs another compiler after the build directory is done.
-          # That compiler treats override/unistd.h include_next as an error
-          # under -Werror=pedantic. Drop only those three flags here.
-          # lib/systemd is on the link line above. Do not pass it through
-          # appendRunpaths. Mount and seccomp rpaths stay in postFixup.
-          preFixup = (old.preFixup or "") + ''
-            strip_systemd_inc() {
-              printf '%s\n' "$1" | sed \
-                -e 's/-I \.\.\/src\/include\/override-first//g' \
-                -e 's/-I \.\.\/src\/include\/override//g' \
-                -e 's/-idirafter \.\.\/src\/include\/bpf-insn-next//g'
-            }
-            export NIX_CFLAGS_COMPILE="$(strip_systemd_inc "$NIX_CFLAGS_COMPILE")"
-            export NIX_CFLAGS_COMPILE_BEFORE="$(strip_systemd_inc "$NIX_CFLAGS_COMPILE_BEFORE")"
-            # separateDebugInfo writes lib/debug/.build-id/*/*.source
-            # during fixupOutput, after preFixup and before
-            # noBrokenSymlinks. -e follows the link. Delete the link
-            # when that target is missing. Keep it when the target
-            # exists. Do not match a target basename.
-            drop_dangling_debug_source() {
-              root=$1
-              if [ -z "$root" ] || [ ! -d "$root" ]; then
-                return 0
-              fi
-              find "$root" -type l -name '*.source' -print | while IFS= read -r link; do
-                case "$link" in
-                  */lib/debug/*) ;;
-                  *) continue ;;
-                esac
-                if [ -e "$link" ]; then
-                  continue
-                fi
-                rm -f "$link"
-              done
-            }
-            drop_dangling_debug_source_outputs() {
-              name=
-              root=
-              for name in $(getAllOutputNames); do
-                root=''${!name}
-                drop_dangling_debug_source "$root"
-              done
-            }
-            drop_dangling_debug_source_outputs
-            fixupOutputHooks+=(drop_dangling_debug_source_outputs)
-          '';
-          # Link line above asks for DT_NEEDED. patchelf writes it again if
-          # meson dropped --no-as-needed. The libs-only output has no pid1.
-          postFixup = (old.postFixup or "") + ''
-            mount_lib="${prev.lib.getLib prev.util-linuxMinimal}/lib"
-            seccomp_lib="${prev.lib.getLib prev.libseccomp}/lib"
-            if [ ! -e "$mount_lib/libmount.so.1" ]; then
-              echo "libmount.so.1 is missing" >&2
-              exit 1
-            fi
-            if [ ! -e "$seccomp_lib/libseccomp.so.2" ]; then
-              echo "libseccomp.so.2 is missing" >&2
-              exit 1
-            fi
-            # systemd-oomd NEEDs libatomic.so.1. Meson install_rpath does
-            # not record the gcc lib directory, so the loader exits 127.
-            atomic_lib="${prev.stdenv.cc.cc.lib}/lib"
-            if [ ! -e "$atomic_lib/libatomic.so.1" ]; then
-              echo "libatomic.so.1 is missing" >&2
-              exit 1
-            fi
-            resolve_elf() {
-              elf=$1
-              if [ -z "$elf" ] || [ ! -e "$elf" ]; then
-                return 1
-              fi
-              if [ -L "$elf" ]; then
-                elf=$(readlink -f "$elf")
-              fi
-              case "$elf" in
-                "$out"/*) ;;
-                *) return 1 ;;
-              esac
-              if [ ! -f "$elf" ]; then
-                return 1
-              fi
-              if ! patchelf --print-needed "$elf" >/dev/null 2>&1; then
-                return 1
-              fi
-              printf '%s\n' "$elf"
-            }
-            add_rpath() {
-              elf=$1
-              dir=$2
-              got=$(patchelf --print-rpath "$elf")
-              case ":$got:" in
-                *":$dir:"*) return 0 ;;
-              esac
-              if [ -n "$got" ]; then
-                patchelf --set-rpath "$got:$dir" "$elf"
-              else
-                patchelf --set-rpath "$dir" "$elf"
-              fi
-            }
-            add_needed() {
-              elf=$1
-              soname=$2
-              if patchelf --print-needed "$elf" | grep -F -x -q "$soname"; then
-                return 0
-              fi
-              patchelf --add-needed "$soname" "$elf"
-            }
-            for elf in \
-              "$out"/lib/systemd/systemd \
-              "$out"/lib/systemd/libsystemd-shared-*.so \
-              "$out"/lib/systemd/libsystemd-core-*.so \
-              "$out"/bin/systemd-analyze \
-              "$out"/bin/systemctl
-            do
-              resolved=$(resolve_elf "$elf") || continue
-              add_rpath "$resolved" "$mount_lib"
-              add_rpath "$resolved" "$seccomp_lib"
-              add_needed "$resolved" libmount.so.1
-              add_needed "$resolved" libseccomp.so.2
-            done
-            if [ -e "$out/lib/systemd/systemd" ]; then
-              pid1=$(resolve_elf "$out/lib/systemd/systemd") || {
-                echo "systemd pid1 is not an ELF" >&2
-                exit 1
-              }
-              for soname in libmount.so.1 libseccomp.so.2; do
-                if ! patchelf --print-needed "$pid1" | grep -F -x -q "$soname"; then
-                  echo "systemd is missing DT_NEEDED $soname" >&2
-                  exit 1
-                fi
-              done
-            fi
-            # Link -rpath records $out/lib/systemd. Meson install_rpath
-            # keeps that directory and drops the mount and seccomp
-            # -rpath words. patchelf writes those three back. The libs
-            # output does not install this binary.
-            if [ -e "$out/bin/systemd-cgtop" ]; then
-              cgtop=$(resolve_elf "$out/bin/systemd-cgtop") || {
-                echo "systemd-cgtop is not an ELF" >&2
-                exit 1
-              }
-              add_rpath "$cgtop" "$out/lib/systemd"
-              add_rpath "$cgtop" "$mount_lib"
-              add_rpath "$cgtop" "$seccomp_lib"
-              cgtop_rpath=$(patchelf --print-rpath "$cgtop")
-              case ":$cgtop_rpath:" in
-                *":$out/lib/systemd:"*) ;;
-                *)
-                  echo "systemd-cgtop RUNPATH is missing lib/systemd" >&2
-                  exit 1
-                  ;;
-              esac
-              case ":$cgtop_rpath:" in
-                *":$mount_lib:"*) ;;
-                *)
-                  echo "systemd-cgtop RUNPATH is missing libmount" >&2
-                  exit 1
-                  ;;
-              esac
-              case ":$cgtop_rpath:" in
-                *":$seccomp_lib:"*) ;;
-                *)
-                  echo "systemd-cgtop RUNPATH is missing libseccomp" >&2
-                  exit 1
-                  ;;
-              esac
-            fi
-            # udevadm and the other helpers list libmount.so.1 in
-            # DT_NEEDED. Their RUNPATH is only lib/systemd, so the
-            # loader cannot open libmount. Record that directory for
-            # every ELF in this output that needs the soname. Those
-            # binaries also list libseccomp.so.2. cgtop already records
-            # both directories.
-            find "$out" -type f -print | while IFS= read -r candidate; do
-              resolved=$(resolve_elf "$candidate") || continue
-              if patchelf --print-needed "$resolved" | grep -F -x -q libmount.so.1; then
-                add_rpath "$resolved" "$mount_lib"
-              fi
-              if patchelf --print-needed "$resolved" | grep -F -x -q libseccomp.so.2; then
-                add_rpath "$resolved" "$seccomp_lib"
-              fi
-              if patchelf --print-needed "$resolved" | grep -F -x -q libatomic.so.1; then
-                add_rpath "$resolved" "$atomic_lib"
-              fi
-              # systemd-hwdb NEEDS libsystemd-shared-*.so from $out/lib/systemd.
-              # The loader exits 127 when that directory is not on RUNPATH.
-              if patchelf --print-needed "$resolved" | grep -q '^libsystemd-shared'; then
-                add_rpath "$resolved" "$out/lib/systemd"
-              fi
-            done
-            # udevadm needs libsystemd-shared-260.so from $out/lib/systemd.
-            # env.NIX_LDFLAGS records that directory at link time.
-            # installCheck execs the installed binary and exits 127 when
-            # that directory is not on RUNPATH.
-            if [ -e "$out/bin/udevadm" ]; then
-              udev=$(resolve_elf "$out/bin/udevadm") || {
-                echo "udevadm is not an ELF" >&2
-                exit 1
-              }
-              add_rpath "$udev" "$out/lib/systemd"
-              udev_rpath=$(patchelf --print-rpath "$udev")
-              case ":$udev_rpath:" in
-                *":$mount_lib:"*) ;;
-                *)
-                  echo "udevadm RUNPATH is missing libmount" >&2
-                  exit 1
-                  ;;
-              esac
-              case ":$udev_rpath:" in
-                *":$out/lib/systemd:"*) ;;
-                *)
-                  echo "udevadm RUNPATH is missing lib/systemd" >&2
-                  exit 1
-                  ;;
-              esac
-            fi
-            if [ -e "$out/lib/systemd/systemd-oomd" ]; then
-              oomd=$(resolve_elf "$out/lib/systemd/systemd-oomd") || {
-                echo "systemd-oomd is not an ELF" >&2
-                exit 1
-              }
-              if patchelf --print-needed "$oomd" | grep -F -x -q libatomic.so.1; then
-                oomd_rpath=$(patchelf --print-rpath "$oomd")
-                case ":$oomd_rpath:" in
-                  *":$atomic_lib:"*) ;;
-                  *)
-                    echo "systemd-oomd RUNPATH is missing libatomic" >&2
-                    exit 1
-                    ;;
-                esac
-              fi
-            fi
-          '';
-          # switch-to-configuration build.rs reads
-          # share/dbus-1/interfaces/org.freedesktop.systemd1.Manager.xml.
-          # -Ddbus-interfaces-dir=no skipped that install. Keep a real
-          # interfaces directory from upstream, or set this output when
-          # upstream did not. The exporter stub does not write the XML.
-          # postInstall writes it from the built systemd binary.
-          # The mail host does not need systemd PKCS#11. p11-kit-1
-          # requires libffi.pc, and that file is not in this build.
-          # The bootloader option name is bootloader. enabled makes
-          # meson.build:1890 require the python module elftools, so
-          # this build keeps -Dbootloader=disabled. The real
-          # systemd-tpm2-setup binary is built by dropping that gate
-          # in src/tpm2-setup/meson.build. openssl and tpm2 stay on so
-          # HAVE_OPENSSL and HAVE_TPM2 are 1.
-          mesonFlags =
-            let
-              kept = builtins.filter (
-                flag:
-                flag != "-Dp11kit=enabled"
-                && flag != "-Dbootloader=enabled"
-                && flag != "-Dbootloader=disabled"
-                && flag != "-Ddbus-interfaces-dir=no"
-                && flag != "-Dopenssl=enabled"
-                && flag != "-Dopenssl=disabled"
-                && flag != "-Dtpm2=enabled"
-                && flag != "-Dtpm2=disabled"
-                && flag != "-Dlibmount=enabled"
-                && flag != "-Dlibmount=disabled"
-                && flag != "-Dlibmount=auto"
-                && flag != "-Dseccomp=enabled"
-                && flag != "-Dseccomp=disabled"
-                && flag != "-Dseccomp=auto"
-              ) (old.mesonFlags or [ ]);
-              hasDbusInterfaces = builtins.any (flag: prev.lib.hasPrefix "-Ddbus-interfaces-dir=" flag) kept;
-            in
-            kept
-            ++ [
-              "-Dp11kit=disabled"
-              "-Dbootloader=disabled"
-              "-Dopenssl=enabled"
-              "-Dtpm2=enabled"
-              # Feature name is libmount. enabled requires mount.pc.
-              "-Dlibmount=enabled"
-              # Feature name is seccomp. That option links libseccomp.
-              # There is no -Dlibseccomp option in systemd 260.
-              "-Dseccomp=enabled"
-              # udevadm install_rpath is pkglibdir ($out/lib/systemd) when
-              # this is true. Meson keeps that path and drops other -rpath
-              # words. false clears install_rpath. This is an existing
-              # meson option, not a meson.build body.
-              "-Dlink-udev-shared=true"
-            ]
-            ++ prev.lib.optionals (!hasDbusInterfaces) [
-              "-Ddbus-interfaces-dir=${placeholder "out"}/share/dbus-1/interfaces"
-            ];
-          # initrd-units copies this example unit and fails if it is absent.
-          # The mail host does not start TPM2 setup from the initrd.
-          postInstall = (old.postInstall or "") + ''
-                        tpm2_unit="$out/example/systemd/system/systemd-tpm2-setup-early.service"
-                        if [ ! -e "$tpm2_unit" ]; then
-                          mkdir -p "$(dirname "$tpm2_unit")"
-                          cat > "$tpm2_unit" << 'EOF'
-            [Unit]
-            Description=Early TPM2 setup is not installed on this host
-            DefaultDependencies=no
-
-            [Service]
-            Type=oneshot
-            RemainAfterExit=yes
-            ExecStart=/bin/sh -c "exit 0"
-            EOF
-                        fi
-                        # withBootloader is false, so system-units does not
-                        # copy systemd-boot example units. withTpm2Units stays
-                        # the value this package already computed, so these
-                        # four files are still required. Meson skips them when
-                        # ENABLE_BOOTLOADER is 0. Copy the existing source
-                        # units. Do not pass -Dbootloader=enabled.
-                        # Do not assign src. separateDebugInfo indexes that
-                        # Nix path as the debug source. A relative .in path
-                        # becomes a dangling .source link. The rendered
-                        # unit name is dest_name. The .in template is not
-                        # installed.
-                        copy_skipped_unit() {
-                          src_name=$1
-                          dest_name=$2
-                          dest="$out/example/systemd/system/$dest_name"
-                          if [ -e "$dest" ]; then
-                            return 0
-                          fi
-                          unit_src=
-                          for dir in units ../units; do
-                            if [ -f "$dir/$src_name" ]; then
-                              unit_src=$dir/$src_name
-                              break
-                            fi
-                          done
-                          if [ -z "$unit_src" ]; then
-                            echo "unit source $src_name is missing" >&2
-                            exit 1
-                          fi
-                          mkdir -p "$(dirname "$dest")"
-                          sed "s|{{LIBEXECDIR}}|$out/lib/systemd|g" "$unit_src" > "$dest"
-                          if [ ! -s "$dest" ]; then
-                            echo "unit $dest_name was not written" >&2
-                            exit 1
-                          fi
-                          if grep -F -q '{{LIBEXECDIR}}' "$dest"; then
-                            echo "unit $dest_name still has a libexec template" >&2
-                            exit 1
-                          fi
-                        }
-                        copy_skipped_unit "systemd-pcrlock@.service.in" "systemd-pcrlock@.service"
-                        copy_skipped_unit "systemd-pcrlock.socket" "systemd-pcrlock.socket"
-                        copy_skipped_unit "systemd-tpm2-clear.service.in" "systemd-tpm2-clear.service"
-                        copy_skipped_unit "systemd-tpm2-setup.service.in" "systemd-tpm2-setup.service"
-                        # Do not copy systemd-boot-random-seed.service.
-                        # The mail host uses grub. That unit is not installed
-                        # when the bootloader option is disabled, and a debug
-                        # .source link for it points at a missing file.
-                        # The bootloader option stays disabled. tpm2-setup is built
-                        # without that gate, so this path is the real binary.
-                        # A symlink whose target is missing makes initrd copy fail.
-                        # Copy through a symlink that has a real target. Do not write
-                        # a fake helper and do not delete the helper.
-                        make_real() {
-                          path=$1
-                          label=$2
-                          if [ ! -e "$path" ] && [ ! -L "$path" ]; then
-                            echo "$label is not installed" >&2
-                            exit 1
-                          fi
-                          if [ -L "$path" ]; then
-                            if [ ! -f "$path" ]; then
-                              echo "$label symlink has no target" >&2
-                              exit 1
-                            fi
-                            cp -L "$path" "$path.real"
-                            rm -f "$path"
-                            mv "$path.real" "$path"
-                            chmod 755 "$path"
-                          fi
-                          if [ ! -f "$path" ] || [ -L "$path" ]; then
-                            echo "$label is not a regular file" >&2
-                            exit 1
-                          fi
-                        }
-                        if [ -e "$out/lib/systemd/systemd" ]; then
-                          make_real "$out/lib/systemd/systemd-tpm2-setup" "systemd-tpm2-setup"
-                          make_real "$out/lib/systemd/system-generators/systemd-tpm2-generator" "systemd-tpm2-generator"
-                          intf="$out/share/dbus-1/interfaces"
-                          mkdir -p "$intf"
-                          extract_bus_xml() {
-                            exe=$1
-                            if [ ! -e "$exe" ]; then
-                              return 0
-                            fi
-                            LD_LIBRARY_PATH="$out/lib:$out/lib/systemd''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-                              "$exe" --bus-introspect list \
-                              | awk 'NF >= 2 { print $2 }' > "$NIX_BUILD_TOP/bus-names"
-                            while IFS= read -r name; do
-                              if [ -z "$name" ]; then
-                                continue
-                              fi
-                              LD_LIBRARY_PATH="$out/lib:$out/lib/systemd''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-                                "$exe" --bus-introspect "$name" > "$intf/$name.xml"
-                              if [ ! -s "$intf/$name.xml" ]; then
-                                echo "empty dbus interface $name" >&2
+                            # udev_parse_config and log_assert_failed already live in
+                            # libsystemd-shared. Do not copy those .c files into
+                            # ata_id. Meson compiles them -fvisibility=hidden, so
+                            # the shared library keeps the names local. The gcc
+                            # wrapper below appends -fvisibility=default on -c
+                            # lines. The version script is already global:*.
+                            # bpf-devices.c fails with an implicit declaration of
+                            # BPF_JMP_A. The vendored uapi header is the first
+                            # -isystem match and does not define BPF_JMP_A. The
+                            # upstream override header does, then include_next
+                            # looks for linux/bpf_insn.h. Moving the vendored
+                            # file aside with no later directory makes that
+                            # include_next fail. Copy the upstream file to a
+                            # directory meson does not put on -isystem, then
+                            # move the vendored name aside. -idirafter points
+                            # at the copy. Do not write a header. Do not
+                            # -include linux/bpf_insn.h.
+                            if [ -f src/include/uapi/linux/bpf_insn.h ]; then
+                              mkdir -p src/include/bpf-insn-next/linux
+                              cp src/include/uapi/linux/bpf_insn.h \
+                                src/include/bpf-insn-next/linux/bpf_insn.h
+                              if [ ! -s src/include/bpf-insn-next/linux/bpf_insn.h ]; then
+                                echo "bpf_insn.h copy is empty" >&2
                                 exit 1
                               fi
-                            done < "$NIX_BUILD_TOP/bus-names"
+                              mv src/include/uapi/linux/bpf_insn.h \
+                                src/include/uapi/linux/bpf_insn.h.vendored
+                            fi
+                            # Meson passes src/include/override as -isystem, and the
+                            # same path is also -I. GCC ignores -I for a directory
+                            # that is also -isystem, then searches uapi first. uapi
+                            # linux/fs.h and linux/magic.h do not define
+                            # FILEID_KERNFS or GFS2_MAGIC. uapi linux/nsfs.h does
+                            # not define FILEID_NSFS. uapi linux/keyctl.h does
+                            # not define key_serial_t. The upstream override
+                            # linux/nsfs.h defines FILEID_NSFS. The upstream
+                            # override linux/keyctl.h defines key_serial_t when
+                            # KEY_POS_VIEW is unset.
+                            # Copy those existing headers to a directory meson does
+                            # not pass as -isystem so -I is not ignored. uapi stays
+                            # the first -isystem linux directory, so include_next
+                            # from the copied header reaches uapi before the
+                            # original override. Do not -D KEY_POS_VIEW. Do not
+                            # -D FILEID_NSFS. Do not write a header. Do not add
+                            # a typedef.
+                            if [ ! -f src/include/override/linux/fs.h ] \
+                              || [ ! -f src/include/override/linux/magic.h ] \
+                              || [ ! -f src/include/override/linux/keyctl.h ] \
+                              || [ ! -f src/include/override/linux/nsfs.h ]; then
+                              echo "systemd override headers are missing" >&2
+                              exit 1
+                            fi
+                            mkdir -p src/include/override-first/linux
+                            cp src/include/override/linux/fs.h \
+                              src/include/override-first/linux/fs.h
+                            cp src/include/override/linux/magic.h \
+                              src/include/override-first/linux/magic.h
+                            cp src/include/override/linux/keyctl.h \
+                              src/include/override-first/linux/keyctl.h
+                            cp src/include/override/linux/nsfs.h \
+                              src/include/override-first/linux/nsfs.h
+                            if ! grep -F -q FILEID_KERNFS src/include/override-first/linux/fs.h; then
+                              echo "copied fs.h does not define FILEID_KERNFS" >&2
+                              exit 1
+                            fi
+                            if ! grep -F -q '#define FILEID_NSFS 0xf1' src/include/override-first/linux/nsfs.h; then
+                              echo "copied nsfs.h does not define FILEID_NSFS" >&2
+                              exit 1
+                            fi
+                            if ! grep -F -q GFS2_MAGIC src/include/override-first/linux/magic.h; then
+                              echo "copied magic.h does not define GFS2_MAGIC" >&2
+                              exit 1
+                            fi
+                            if ! grep -F -q key_serial_t src/include/override-first/linux/keyctl.h; then
+                              echo "copied keyctl.h does not name key_serial_t" >&2
+                              exit 1
+                            fi
+                            # systemd-tpm2-setup, systemd-tpm2-clear, and
+                            # systemd-tpm2-generator are userspace programs.
+                            # Upstream puts ENABLE_BOOTLOADER in the conditions
+                            # list and again on the nvpcr if, which uses and
+                            # rather than &&. -Dbootloader=enabled makes
+                            # meson.build require the python module elftools,
+                            # so that option stays disabled. Drop that
+                            # conditions entry and the whole nvpcr if. Leave
+                            # the openssl and tpm2 conditions. Do not add a
+                            # C file.
+                            if [ -f src/tpm2-setup/meson.build ]; then
+                              awk '
+                                BEGIN { skip = 0 }
+                                {
+                                  stripped = $0
+                                  gsub(/[[:space:]]/, "", stripped)
+                                  if (stripped == "\047ENABLE_BOOTLOADER\047,") next
+                                  if (skip == 1) {
+                                    if (stripped == "endif") skip = 0
+                                    next
+                                  }
+                                  if (stripped == "ifconf.get(\047ENABLE_BOOTLOADER\047)!=1" || stripped == "ifconf.get(\047ENABLE_BOOTLOADER\047)==0" || stripped == "ifconf.get(\047ENABLE_BOOTLOADER\047)==1andconf.get(\047HAVE_OPENSSL\047)==1andconf.get(\047HAVE_TPM2\047)==1") {
+                                    skip = 1
+                                    next
+                                  }
+                                  line = $0
+                                  sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1 *&& */, "", line)
+                                  sub(/ *&& *conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1/, "", line)
+                                  sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *!= *1 *&& */, "", line)
+                                  sub(/ *&& *conf\.get\(\047ENABLE_BOOTLOADER\047\) *!= *1/, "", line)
+                                  sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *!= *1 *or */, "", line)
+                                  sub(/ *or *conf\.get\(\047ENABLE_BOOTLOADER\047\) *!= *1/, "", line)
+                                  sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1 *or */, "", line)
+                                  sub(/ *or *conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1/, "", line)
+                                  sub(/conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1 *and */, "", line)
+                                  sub(/ *and *conf\.get\(\047ENABLE_BOOTLOADER\047\) *== *1/, "", line)
+                                  if (line ~ /^[[:space:]]*if[[:space:]]*$/) next
+                                  print line
+                                }
+                              ' src/tpm2-setup/meson.build > src/tpm2-setup/meson.build.userspace
+                              mv src/tpm2-setup/meson.build.userspace src/tpm2-setup/meson.build
+                              if ! grep -F -q "systemd-tpm2-setup" src/tpm2-setup/meson.build; then
+                                echo "tpm2-setup meson.build lost systemd-tpm2-setup" >&2
+                                exit 1
+                              fi
+                              if ! grep -F -q "HAVE_TPM2" src/tpm2-setup/meson.build; then
+                                echo "tpm2-setup meson.build lost HAVE_TPM2" >&2
+                                exit 1
+                              fi
+                              if grep -F -q "'ENABLE_BOOTLOADER'" src/tpm2-setup/meson.build; then
+                                echo "tpm2-setup meson.build still gates on ENABLE_BOOTLOADER" >&2
+                                exit 1
+                              fi
+                            fi
+                            # sd-id128.c does not include linux/keyctl.h. The six
+                            # KEY_ names it uses are -D flags on that one gcc
+                            # command, not in NIX_CFLAGS_COMPILE. A global -D
+                            # collides with the keyboard gperf table.
+            '';
+            # tools/meson.build files('gperf-protocol-names') is evaluated
+            # at meson setup. systemd-minimal and systemd-minimal-libs
+            # share this hook. Write the file here, after postPatch, so
+            # setup sees it. Later subdir() misses are not this hook.
+            preConfigure = (old.preConfigure or "") + ''
+                            mkdir -p tools
+                            # Meson runs this file as the gperf generator. A name list
+                            # has no shebang, so the builder stops with missing #!.
+                            cat > tools/gperf-protocol-names << 'GPERFNAMES'
+              #!/bin/sh
+              set -eu
+              if [ "$#" -lt 3 ]; then
+                echo "gperf-protocol-names: usage name prefix file" >&2
+                exit 1
+              fi
+              name=$1
+              prefix=$2
+              file=$3
+              shift 3
+              printf '%s\n' '%{'
+              printf '%s\n' '_Pragma("GCC diagnostic ignored \"-Wimplicit-fallthrough\"")'
+              printf '%s\n' '#if __GNUC__ >= 15'
+              printf '%s\n' '_Pragma("GCC diagnostic ignored \"-Wzero-as-null-pointer-constant\"")'
+              printf '%s\n' '#endif'
+              for inc in "$@"; do
+                printf '#include %s\n' "$inc"
+              done
+              printf '%s\n' '%}'
+              ${filesystemSetsGen}/bin/filesystem-sets-gen gperf-name-id "$name"
+              printf '%s\n' '%null-strings'
+              printf '%s\n' '%%'
+              while IFS= read -r line || [ -n "$line" ]; do
+                case "$line" in
+                  *[![:space:]]*) ;;
+                  *) continue ;;
+                esac
+                printf '%s, %s%s\n' "$line" "$prefix" "$line"
+              done < "$file"
+              GPERFNAMES
+                            chmod 755 tools/gperf-protocol-names
+                            if [ ! -s tools/gperf-protocol-names ]; then
+                              echo "tools/gperf-protocol-names was not written" >&2
+                              exit 1
+                            fi
+                            if ! head -n 1 tools/gperf-protocol-names | grep -q '^#!'; then
+                              echo "gperf-protocol-names has no shebang" >&2
+                              exit 1
+                            fi
+                            # src/shared/ethtool-link-modes is the generator meson files()
+                            # reads. The release tarball does not contain that path.
+                            # Install the shell generator. It calls the C preprocessor.
+                            # Do not copy a script whose shebang is an interpreter.
+                            mb=src/shared/meson.build
+                            if [ -f "$mb" ]; then
+                              mkdir -p src/shared
+                              rm -f src/shared/ethtool-link-modes
+                              cp ${ethtoolLinkModesSh} src/shared/ethtool-link-modes
+                              chmod 755 src/shared/ethtool-link-modes
+                            fi
+                            # load-fragment-gperf.gperf is rendered from the upstream
+                            # .gperf.in. gperf 3.3 rejects a blank keyword line that
+                            # the renderer leaves. tools/gperf-no-empty-keyword already
+                            # drops those lines and calls the real gperf. Meson finds
+                            # gperf on PATH at setup, so the wrapper has to be the
+                            # gperf on PATH before setup. There is no empty-file stub
+                            # for this input.
+                            if [ ! -x tools/gperf-no-empty-keyword ]; then
+                              echo "gperf-no-empty-keyword is missing" >&2
+                              exit 1
+                            fi
+                            mkdir -p "$NIX_BUILD_TOP/bin"
+                            cp tools/gperf-no-empty-keyword "$NIX_BUILD_TOP/bin/gperf"
+                            chmod 755 "$NIX_BUILD_TOP/bin/gperf"
+                            # uapi is the first -isystem linux/ directory. The copy in
+                            # override-first is the linux/keyctl.h these files see.
+                            # sd-id128.c does not include linux/keyctl.h.
+                            # exec-invoke.c includes sys/keyctl.h and uses the same
+                            # six names. Match those two source paths only. Do not
+                            # define these names for udev-builtin-keyboard.c. Do not
+                            # put them in NIX_CFLAGS_COMPILE. Shell, not a C program.
+                            # Skip $NIX_BUILD_TOP/bin. This hook is concatenated more
+                            # than once, and a later pass would otherwise
+                            # resolve gcc to the script written below.
+                            real_gcc=
+                            saved_ifs=$IFS
+                            IFS=:
+                            for dir in $PATH; do
+                              case "$dir" in
+                                "$NIX_BUILD_TOP"/bin) continue ;;
+                              esac
+                              if [ -n "$dir" ] && [ -x "$dir/gcc" ]; then
+                                real_gcc=$dir/gcc
+                                break
+                              fi
+                            done
+                            IFS=$saved_ifs
+                            if [ -z "$real_gcc" ]; then
+                              echo "store gcc was not on PATH" >&2
+                              exit 1
+                            fi
+                            case "$real_gcc" in
+                              "$NIX_BUILD_TOP"/bin/*)
+                                echo "gcc wrapper would exec the script" >&2
+                                exit 1
+                                ;;
+                            esac
+                            # Do not -D KEY_POS_* or key_serial_t. The copied
+                            # override-first/linux/keyctl.h defines the typedef and
+                            # the KEY_* macros. Predefining KEY_POS_VIEW takes
+                            # the #else branch, which needs KEY_OTH_ALL from
+                            # uapi, and uapi does not declare it. The exec
+                            # target is the store gcc, never this script.
+                            # ata_id links libsystemd-shared-260.so. systemd-analyze
+                            # links that .so and libsystemd-core-260.so. Meson
+                            # puts -fvisibility=hidden on the compile line, so
+                            # those .so files keep parse_boolean, log_internal,
+                            # and the other names local. The version script is
+                            # already global:*. The last -fvisibility flag wins.
+                            # Append -fvisibility=default only on -c lines.
+                            # Do not append static archives. Do not drop
+                            # -Wl,--no-undefined. No new C.
+                            cat > "$NIX_BUILD_TOP/bin/gcc" << 'SDID128GCC'
+              #!/bin/sh
+              compile=0
+              for arg in "$@"; do
+                if [ "$arg" = "-c" ]; then
+                  compile=1
+                fi
+              done
+              if [ "$compile" -eq 1 ]; then
+                set -- "$@" -fvisibility=default
+              fi
+              exec REAL_GCC "$@"
+              SDID128GCC
+                            awk -v real="$real_gcc" '{ gsub(/REAL_GCC/, real); print }' \
+                              "$NIX_BUILD_TOP/bin/gcc" > "$NIX_BUILD_TOP/bin/gcc.path"
+                            mv "$NIX_BUILD_TOP/bin/gcc.path" "$NIX_BUILD_TOP/bin/gcc"
+                            chmod 755 "$NIX_BUILD_TOP/bin/gcc"
+                            if ! head -n 1 "$NIX_BUILD_TOP/bin/gcc" | grep -q '^#!'; then
+                              echo "sd-id128 gcc wrapper has no shebang" >&2
+                              exit 1
+                            fi
+                            if ! grep -F -q "exec $real_gcc" "$NIX_BUILD_TOP/bin/gcc"; then
+                              echo "gcc wrapper does not exec the store gcc" >&2
+                              exit 1
+                            fi
+                            if grep -F -q "exec $NIX_BUILD_TOP/bin/gcc" "$NIX_BUILD_TOP/bin/gcc"; then
+                              echo "gcc wrapper exec target is the script" >&2
+                              exit 1
+                            fi
+                            if ! grep -F -q -- -fvisibility=default "$NIX_BUILD_TOP/bin/gcc"; then
+                              echo "gcc wrapper does not append -fvisibility=default" >&2
+                              exit 1
+                            fi
+                            case ":$PATH:" in
+                              *":$NIX_BUILD_TOP/bin:"*) ;;
+                              *) export PATH="$NIX_BUILD_TOP/bin:$PATH" ;;
+                            esac
+                            # systemd 260 dlopens these and the link uses --as-needed, so a
+                            # plain buildInput never becomes DT_NEEDED. --no-as-needed
+                            # keeps -lmount and -lseccomp on the link line. -rpath is
+                            # the runtime search path for those sonames.
+                            # libsystemd-shared-260.so is installed in $out/lib/systemd.
+                            # systemd-cgtop needs that directory on RUNPATH. The same
+                            # -rpath flag records it at link time.
+                            # cc-wrapper prefixes -Wl, on each NIX_LDFLAGS word that
+                            # is not -L/. A -Wl, word becomes -Wl,-Wl, and meson
+                            # link tests fail. Write the linker flags bare.
+                            mount_lib="${prev.lib.getLib prev.util-linuxMinimal}/lib"
+                            seccomp_lib="${prev.lib.getLib prev.libseccomp}/lib"
+                            if [ ! -e "$mount_lib/libmount.so.1" ]; then
+                              echo "libmount.so.1 is missing" >&2
+                              exit 1
+                            fi
+                            if [ ! -e "$seccomp_lib/libseccomp.so.2" ]; then
+                              echo "libseccomp.so.2 is missing" >&2
+                              exit 1
+                            fi
+                            export NIX_LDFLAGS="''${NIX_LDFLAGS:+$NIX_LDFLAGS }-L$mount_lib -L$seccomp_lib --no-as-needed -lmount -lseccomp --as-needed -rpath $mount_lib -rpath $seccomp_lib -rpath $out/lib/systemd"
+            '';
+            env = (old.env or { }) // {
+              # libsystemd-shared-*.so is installed in $out/lib/systemd.
+              # systemd uses __structuredAttrs, so this flag is exported
+              # only from env. Append. Do not replace an existing value.
+              # preConfigure adds the same -rpath again with mount and seccomp.
+              NIX_LDFLAGS =
+                (toString (old.env.NIX_LDFLAGS or old.NIX_LDFLAGS or ""))
+                + " -rpath ${placeholder "out"}/lib/systemd";
+              # Do not -D any KEY_ name here. Those are keyboard gperf
+              # identifiers stored in an unsigned short, and a global
+              # -D fails -Werror=overflow. The copied
+              # override-first/linux/keyctl.h defines key_serial_t and the
+              # KEY_* permission macros. Do not add a C function.
+              NIX_CFLAGS_COMPILE_BEFORE =
+                (toString (old.env.NIX_CFLAGS_COMPILE_BEFORE or old.NIX_CFLAGS_COMPILE_BEFORE or ""))
+                + " -I ../src/include/override-first"
+                + " -I ../src/include/override";
+              NIX_CFLAGS_COMPILE =
+                (toString (old.env.NIX_CFLAGS_COMPILE or old.NIX_CFLAGS_COMPILE or ""))
+                + " -D_FILE_OFFSET_BITS=64"
+                + " -DPROC_CGROUP_INIT_INO=CGROUP_NS_INIT_INO"
+                + " -DPROC_PID_INIT_INO=PID_NS_INIT_INO"
+                + " -DPROC_USER_INIT_INO=USER_NS_INIT_INO"
+                + " -DPROC_UTS_INIT_INO=UTS_NS_INIT_INO"
+                + " -DPROC_IPC_INIT_INO=IPC_NS_INIT_INO"
+                + " -DPROC_TIME_INIT_INO=TIME_NS_INIT_INO"
+                # -I is searched before -isystem. uapi linux/bpf_insn.h does
+                # not define BPF_JMP_A. The override header does. A forced
+                # -include of that header breaks meson compute_int. The
+                # vendored header is copied to bpf-insn-next so include_next
+                # finds it after the override directory. Do not -include
+                # linux/bpf_insn.h. Do not -include linux/keyctl.h.
+                # Do not add a C function.
+                # override-first is not a meson -isystem directory, so this
+                # -I is not dropped. It is the upstream fs.h, magic.h,
+                # nsfs.h, and keyctl.h that define FILEID_KERNFS, GFS2_MAGIC,
+                # FILEID_NSFS, and key_serial_t.
+                + " -I ../src/include/override-first"
+                + " -I ../src/include/override"
+                + " -idirafter ../src/include/bpf-insn-next";
+            };
+            # systemd-minimal turns openssl and tpm2 off. The tpm2-setup
+            # executable still lists HAVE_OPENSSL and HAVE_TPM2, so those
+            # libraries have to be found or meson does not install the
+            # binary. Bootloader stays disabled.
+            # libmount and libseccomp are runtime inputs. systemd dlopens
+            # libmount.so.1 and libseccomp.so.2. The dev outputs above are
+            # only so meson can find the libraries when the features are enabled.
+            buildInputs = (old.buildInputs or [ ]) ++ [
+              prev.stdenv.cc.cc.lib
+              final.openssl
+              final.tpm2-tss
+              (prev.lib.getLib prev.util-linuxMinimal)
+              (prev.lib.getLib prev.libseccomp)
+              (prev.lib.getLib final.kmod)
+            ];
+            # Meson install runs the installed systemd before postFixup.
+            # That binary needs libmount.so.1. The loader does not search
+            # the util-linux lib yet. LD_LIBRARY_PATH covers that script.
+            # postFixup writes the permanent rpath.
+            preInstall = (old.preInstall or "") + ''
+              mount_lib="${prev.lib.getLib prev.util-linuxMinimal}/lib"
+              seccomp_lib="${prev.lib.getLib prev.libseccomp}/lib"
+              export LD_LIBRARY_PATH="$mount_lib:$seccomp_lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            '';
+            # Compile still needs the three relative include flags above.
+            # Fixup runs another compiler after the build directory is done.
+            # That compiler treats override/unistd.h include_next as an error
+            # under -Werror=pedantic. Drop only those three flags here.
+            # lib/systemd is on the link line above. Do not pass it through
+            # appendRunpaths. Mount and seccomp rpaths stay in postFixup.
+            preFixup = (old.preFixup or "") + ''
+              strip_systemd_inc() {
+                printf '%s\n' "$1" | sed \
+                  -e 's/-I \.\.\/src\/include\/override-first//g' \
+                  -e 's/-I \.\.\/src\/include\/override//g' \
+                  -e 's/-idirafter \.\.\/src\/include\/bpf-insn-next//g'
+              }
+              export NIX_CFLAGS_COMPILE="$(strip_systemd_inc "$NIX_CFLAGS_COMPILE")"
+              export NIX_CFLAGS_COMPILE_BEFORE="$(strip_systemd_inc "$NIX_CFLAGS_COMPILE_BEFORE")"
+              # separateDebugInfo writes lib/debug/.build-id/*/*.source
+              # during fixupOutput, after preFixup and before
+              # noBrokenSymlinks. -e follows the link. Delete the link
+              # when that target is missing. Keep it when the target
+              # exists. Do not match a target basename.
+              drop_dangling_debug_source() {
+                root=$1
+                if [ -z "$root" ] || [ ! -d "$root" ]; then
+                  return 0
+                fi
+                find "$root" -type l -name '*.source' -print | while IFS= read -r link; do
+                  case "$link" in
+                    */lib/debug/*) ;;
+                    *) continue ;;
+                  esac
+                  if [ -e "$link" ]; then
+                    continue
+                  fi
+                  rm -f "$link"
+                done
+              }
+              drop_dangling_debug_source_outputs() {
+                name=
+                root=
+                for name in $(getAllOutputNames); do
+                  root=''${!name}
+                  drop_dangling_debug_source "$root"
+                done
+              }
+              drop_dangling_debug_source_outputs
+              fixupOutputHooks+=(drop_dangling_debug_source_outputs)
+            '';
+            # Link line above asks for DT_NEEDED. patchelf writes it again if
+            # meson dropped --no-as-needed. The libs-only output has no pid1.
+            postFixup = (old.postFixup or "") + ''
+              mount_lib="${prev.lib.getLib prev.util-linuxMinimal}/lib"
+              seccomp_lib="${prev.lib.getLib prev.libseccomp}/lib"
+              if [ ! -e "$mount_lib/libmount.so.1" ]; then
+                echo "libmount.so.1 is missing" >&2
+                exit 1
+              fi
+              if [ ! -e "$seccomp_lib/libseccomp.so.2" ]; then
+                echo "libseccomp.so.2 is missing" >&2
+                exit 1
+              fi
+              # systemd-oomd NEEDs libatomic.so.1. Meson install_rpath does
+              # not record the gcc lib directory, so the loader exits 127.
+              atomic_lib="${prev.stdenv.cc.cc.lib}/lib"
+              if [ ! -e "$atomic_lib/libatomic.so.1" ]; then
+                echo "libatomic.so.1 is missing" >&2
+                exit 1
+              fi
+              # stdenv already ran patchelf --shrink-rpath. This helper
+              # sets RUNPATH for FDO dlopen notes and DT_NEEDED. It never
+              # uses --add-rpath.
+              surmount-systemd-dlopen-runpath \
+                --root "$out" \
+                --lib-dir "$out/lib" \
+                --lib-dir "$out/lib/systemd" \
+                ${libDirFlags} \
+                --add-needed libmount.so.1 \
+                --add-needed libseccomp.so.2 \
+                --require-soname libkmod.so.2 \
+                ${pamRequire}
+            '';
+            # switch-to-configuration build.rs reads
+            # share/dbus-1/interfaces/org.freedesktop.systemd1.Manager.xml.
+            # -Ddbus-interfaces-dir=no skipped that install. Keep a real
+            # interfaces directory from upstream, or set this output when
+            # upstream did not. The exporter stub does not write the XML.
+            # postInstall writes it from the built systemd binary.
+            # The mail host does not need systemd PKCS#11. p11-kit-1
+            # requires libffi.pc, and that file is not in this build.
+            # The bootloader option name is bootloader. enabled makes
+            # meson.build:1890 require the python module elftools, so
+            # this build keeps -Dbootloader=disabled. The real
+            # systemd-tpm2-setup binary is built by dropping that gate
+            # in src/tpm2-setup/meson.build. openssl and tpm2 stay on so
+            # HAVE_OPENSSL and HAVE_TPM2 are 1.
+            mesonFlags =
+              let
+                kept = builtins.filter (
+                  flag:
+                  flag != "-Dp11kit=enabled"
+                  && flag != "-Dbootloader=enabled"
+                  && flag != "-Dbootloader=disabled"
+                  && flag != "-Ddbus-interfaces-dir=no"
+                  && flag != "-Dopenssl=enabled"
+                  && flag != "-Dopenssl=disabled"
+                  && flag != "-Dtpm2=enabled"
+                  && flag != "-Dtpm2=disabled"
+                  && flag != "-Dlibmount=enabled"
+                  && flag != "-Dlibmount=disabled"
+                  && flag != "-Dlibmount=auto"
+                  && flag != "-Dseccomp=enabled"
+                  && flag != "-Dseccomp=disabled"
+                  && flag != "-Dseccomp=auto"
+                ) (old.mesonFlags or [ ]);
+                hasDbusInterfaces = builtins.any (flag: prev.lib.hasPrefix "-Ddbus-interfaces-dir=" flag) kept;
+              in
+              kept
+              ++ [
+                "-Dp11kit=disabled"
+                "-Dbootloader=disabled"
+                "-Dopenssl=enabled"
+                "-Dtpm2=enabled"
+                # Feature name is libmount. enabled requires mount.pc.
+                "-Dlibmount=enabled"
+                # Feature name is seccomp. That option links libseccomp.
+                # There is no -Dlibseccomp option in systemd 260.
+                "-Dseccomp=enabled"
+                # udevadm install_rpath is pkglibdir ($out/lib/systemd) when
+                # this is true. Meson keeps that path and drops other -rpath
+                # words. false clears install_rpath. This is an existing
+                # meson option, not a meson.build body.
+                "-Dlink-udev-shared=true"
+              ]
+              ++ prev.lib.optionals (!hasDbusInterfaces) [
+                "-Ddbus-interfaces-dir=${placeholder "out"}/share/dbus-1/interfaces"
+              ];
+            # initrd-units copies this example unit and fails if it is absent.
+            # The mail host does not start TPM2 setup from the initrd.
+            postInstall = (old.postInstall or "") + ''
+                          tpm2_unit="$out/example/systemd/system/systemd-tpm2-setup-early.service"
+                          if [ ! -e "$tpm2_unit" ]; then
+                            mkdir -p "$(dirname "$tpm2_unit")"
+                            cat > "$tpm2_unit" << 'EOF'
+              [Unit]
+              Description=Early TPM2 setup is not installed on this host
+              DefaultDependencies=no
+
+              [Service]
+              Type=oneshot
+              RemainAfterExit=yes
+              ExecStart=/bin/sh -c "exit 0"
+              EOF
+                          fi
+                          # withBootloader is false, so system-units does not
+                          # copy systemd-boot example units. withTpm2Units stays
+                          # the value this package already computed, so these
+                          # four files are still required. Meson skips them when
+                          # ENABLE_BOOTLOADER is 0. Copy the existing source
+                          # units. Do not pass -Dbootloader=enabled.
+                          # Do not assign src. separateDebugInfo indexes that
+                          # Nix path as the debug source. A relative .in path
+                          # becomes a dangling .source link. The rendered
+                          # unit name is dest_name. The .in template is not
+                          # installed.
+                          copy_skipped_unit() {
+                            src_name=$1
+                            dest_name=$2
+                            dest="$out/example/systemd/system/$dest_name"
+                            if [ -e "$dest" ]; then
+                              return 0
+                            fi
+                            unit_src=
+                            for dir in units ../units; do
+                              if [ -f "$dir/$src_name" ]; then
+                                unit_src=$dir/$src_name
+                                break
+                              fi
+                            done
+                            if [ -z "$unit_src" ]; then
+                              echo "unit source $src_name is missing" >&2
+                              exit 1
+                            fi
+                            mkdir -p "$(dirname "$dest")"
+                            sed "s|{{LIBEXECDIR}}|$out/lib/systemd|g" "$unit_src" > "$dest"
+                            if [ ! -s "$dest" ]; then
+                              echo "unit $dest_name was not written" >&2
+                              exit 1
+                            fi
+                            if grep -F -q '{{LIBEXECDIR}}' "$dest"; then
+                              echo "unit $dest_name still has a libexec template" >&2
+                              exit 1
+                            fi
                           }
-                          extract_bus_xml "$out/lib/systemd/systemd"
-                          extract_bus_xml "$out/lib/systemd/systemd-logind"
-                          if [ ! -s "$intf/org.freedesktop.systemd1.Manager.xml" ]; then
-                            echo "org.freedesktop.systemd1.Manager.xml was not written" >&2
-                            exit 1
+                          copy_skipped_unit "systemd-pcrlock@.service.in" "systemd-pcrlock@.service"
+                          copy_skipped_unit "systemd-pcrlock.socket" "systemd-pcrlock.socket"
+                          copy_skipped_unit "systemd-tpm2-clear.service.in" "systemd-tpm2-clear.service"
+                          copy_skipped_unit "systemd-tpm2-setup.service.in" "systemd-tpm2-setup.service"
+                          # Do not copy systemd-boot-random-seed.service.
+                          # The mail host uses grub. That unit is not installed
+                          # when the bootloader option is disabled, and a debug
+                          # .source link for it points at a missing file.
+                          # The bootloader option stays disabled. tpm2-setup is built
+                          # without that gate, so this path is the real binary.
+                          # A symlink whose target is missing makes initrd copy fail.
+                          # Copy through a symlink that has a real target. Do not write
+                          # a fake helper and do not delete the helper.
+                          make_real() {
+                            path=$1
+                            label=$2
+                            if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+                              echo "$label is not installed" >&2
+                              exit 1
+                            fi
+                            if [ -L "$path" ]; then
+                              if [ ! -f "$path" ]; then
+                                echo "$label symlink has no target" >&2
+                                exit 1
+                              fi
+                              cp -L "$path" "$path.real"
+                              rm -f "$path"
+                              mv "$path.real" "$path"
+                              chmod 755 "$path"
+                            fi
+                            if [ ! -f "$path" ] || [ -L "$path" ]; then
+                              echo "$label is not a regular file" >&2
+                              exit 1
+                            fi
+                          }
+                          if [ -e "$out/lib/systemd/systemd" ]; then
+                            make_real "$out/lib/systemd/systemd-tpm2-setup" "systemd-tpm2-setup"
+                            make_real "$out/lib/systemd/system-generators/systemd-tpm2-generator" "systemd-tpm2-generator"
+                            intf="$out/share/dbus-1/interfaces"
+                            mkdir -p "$intf"
+                            extract_bus_xml() {
+                              exe=$1
+                              if [ ! -e "$exe" ]; then
+                                return 0
+                              fi
+                              LD_LIBRARY_PATH="$out/lib:$out/lib/systemd''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+                                "$exe" --bus-introspect list \
+                                | awk 'NF >= 2 { print $2 }' > "$NIX_BUILD_TOP/bus-names"
+                              while IFS= read -r name; do
+                                if [ -z "$name" ]; then
+                                  continue
+                                fi
+                                LD_LIBRARY_PATH="$out/lib:$out/lib/systemd''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+                                  "$exe" --bus-introspect "$name" > "$intf/$name.xml"
+                                if [ ! -s "$intf/$name.xml" ]; then
+                                  echo "empty dbus interface $name" >&2
+                                  exit 1
+                                fi
+                              done < "$NIX_BUILD_TOP/bus-names"
+                            }
+                            extract_bus_xml "$out/lib/systemd/systemd"
+                            extract_bus_xml "$out/lib/systemd/systemd-logind"
+                            if [ ! -s "$intf/org.freedesktop.systemd1.Manager.xml" ]; then
+                              echo "org.freedesktop.systemd1.Manager.xml was not written" >&2
+                              exit 1
+                            fi
+                            if [ -e "$out/lib/systemd/systemd-logind" ] \
+                              && [ ! -s "$intf/org.freedesktop.login1.Manager.xml" ]; then
+                              echo "org.freedesktop.login1.Manager.xml was not written" >&2
+                              exit 1
+                            fi
                           fi
-                          if [ -e "$out/lib/systemd/systemd-logind" ] \
-                            && [ ! -s "$intf/org.freedesktop.login1.Manager.xml" ]; then
-                            echo "org.freedesktop.login1.Manager.xml was not written" >&2
-                            exit 1
-                          fi
-                        fi
-          '';
-          # -Dbootloader=disabled does not install systemd-boot example
-          # units. NixOS copies systemd-boot-random-seed.service when
-          # passthru.withBootloader stays true. The mail host uses grub.
-          # Keep withTpm2Units as this package already computed it.
-          # Do not pass -Dbootloader=enabled.
-          passthru = (old.passthru or { }) // {
-            withBootloader = false;
-          };
-        });
+            '';
+            # -Dbootloader=disabled does not install systemd-boot example
+            # units. NixOS copies systemd-boot-random-seed.service when
+            # passthru.withBootloader stays true. The mail host uses grub.
+            # Keep withTpm2Units as this package already computed it.
+            # Do not pass -Dbootloader=enabled.
+            passthru = (old.passthru or { }) // {
+              withBootloader = false;
+            };
+          }
+        );
 
       # Upstream minijinja-cli release tarball (static PIE), so the
       # derivation lists no cargo and no patchelf hook. nixpkgs builds the
@@ -1937,11 +1810,24 @@ let
       lib = prev.lib;
       # Same nixpkgs-rust pin as flake.nix (rev 90fcc98f,
       # rustcVersion = "1.100.1"). Not a second compiler. The mail-host
-      # channel stays release-26.11. The mail host must not compile that
-      # channel's rustc 1.99.1.
+      # channel stays nixos-unstable-small. The mail host must not compile
+      # that channel's rustc 1.99.1. Do not import
+      # nix/horizon-substitutable-cargo.nix or nix/crane-rust.nix here.
       mailHostRust = import ./mail-host-rust.nix {
         system = prev.stdenv.hostPlatform.system;
       };
+      # rust-lang/mdBook 7a8d704 (Fix new cargo/clippy lints): workspace
+      # member inherit of [lints]. cargo 1.100.1 missing_lints_inheritance
+      # otherwise pollutes failing_preprocessor and nop_preprocessor stderr.
+      mdbook =
+        (prev.mdbook.override {
+          rustPlatform = mailHostRust.rustPlatform;
+        }).overrideAttrs
+          (old: {
+            patches = (old.patches or [ ]) ++ [
+              ./patches/mdbook-remove-emphasis-workspace-lints.patch
+            ];
+          });
       # Empty store path for the shellcheck compiler flag only.
       # docutils, sphinx, itstool, xonsh, and systemtap do not
       # receive it. It is not a Python interpreter and it is not a
@@ -2115,12 +2001,37 @@ let
     {
       # Top-level names. callPackage looks these up on final, so
       # overriding rustc alone would leave rustPlatform on 1.99.1.
+      # rustc is wrapRustcWith (derivation name rustc-wrapper-1.100.1).
+      # nixpkgs has no rustc-wrapper attr; assign it so lookups get
+      # 1.100.1. Do not overwrite wrapRustcWith (the wrapper function).
       rustc = mailHostRust.rustc;
       cargo = mailHostRust.cargo;
       rustc-unwrapped = mailHostRust.rustc-unwrapped;
+      rustc-wrapper = mailHostRust.rustc;
       rustPlatform = mailHostRust.rustPlatform;
+      rustPackages = prev.rustPackages // {
+        rustc = mailHostRust.rustc;
+        cargo = mailHostRust.cargo;
+        rustc-unwrapped = mailHostRust.rustc-unwrapped;
+        rustc-wrapper = mailHostRust.rustc;
+        rustPlatform = mailHostRust.rustPlatform;
+        rustfmt = mailHostRust.rustfmt;
+        clippy = mailHostRust.clippy;
+      };
       rustfmt = mailHostRust.rustfmt;
       clippy = mailHostRust.clippy;
+      # NativeBuildInputs look up rustc on buildPackages. Shallow merge
+      # rust 1.100.1 only. Do not replace the rest of buildPackages.
+      buildPackages = prev.buildPackages // {
+        rustc = mailHostRust.rustc;
+        cargo = mailHostRust.cargo;
+        rustc-unwrapped = mailHostRust.rustc-unwrapped;
+        rustc-wrapper = mailHostRust.rustc;
+        rustPlatform = mailHostRust.rustPlatform;
+        inherit mdbook;
+      };
+      # mdbook builds with overlay rustc 1.100.1. Do not set doCheck=false.
+      inherit mdbook;
 
       libpsl = prev.libpsl.overrideAttrs (
         old:
@@ -2559,10 +2470,13 @@ let
       python3Minimal = refuse "python3";
       python3Packages = refuse "pythonPackages";
       pythonPackages = refuse "pythonPackages";
-      # qemu-ga is not defined here. modules/hardening.nix sets
-      # services.qemuGuest.package to the stored ga output.
-      # Do not import a second nixpkgs. Do not call
-      # nix/packages/qemu-guest-agent.nix. That file is a stub.
+      # qemu-ga wrap is surmountQemuGa below. modules/hardening.nix
+      # sets services.qemuGuest.package to that wrap. Copy channel
+      # qemu.ga from prev.surmountQemuGaSrc (a package set without
+      # the python3 throw: flake mkPkgsBare / module-eval pkgs).
+      # Do not interpolate prev.qemu.ga or prev.glibc: nixpkgs
+      # callPackage uses final.python3 (the throw). Do not import a
+      # second nixpkgs here. Do not call qemu-guest-agent.nix.
       pandas = refuse "pandas";
       pip = refuse "pip";
       dbus-python = refuse "dbus-python";
@@ -3898,7 +3812,9 @@ let
       # timeout flag does not stay: muon places -t before test.
       meson =
         let
-          # nixos-26.05 muon is 0.5.0 (compat 1.7.99). nix libutil
+          # Channel meson 1.12.1 is still python3.pkgs.buildPythonApplication
+          # (quoted a349d4b3 pkgs/by-name/me/meson/package.nix). Keep muon.
+          # Channel muon is 0.5.0 (compat 1.7.99). nix libutil
           # requires >= 1.8. nix/packages/muon.nix is upstream 0.7.1,
           # which reports 1.11.99. libpkgconf stays disabled there.
           # Docs and tests stay off. No interpreter formal.
@@ -3911,6 +3827,19 @@ let
           muonNoDocs = prev.callPackage ./packages/muon.nix {
             curl = final.curlMinimal;
             pkgconf = final.pkg-config;
+          };
+          mesonSetupHookGen = prev.stdenv.mkDerivation {
+            name = "meson-setup-hook-gen";
+            nativeBuildInputs = [ final.rustc ];
+            dontUnpack = true;
+            dontConfigure = true;
+            buildPhase = ''
+              rustc --edition 2021 -C opt-level=2 \
+                -o meson-setup-hook-gen ${./packages/meson-setup-hook/main.rs}
+            '';
+            installPhase = ''
+              install -Dm555 meson-setup-hook-gen "$out/bin/meson-setup-hook-gen"
+            '';
           };
         in
         prev.stdenvNoCC.mkDerivation {
@@ -3931,14 +3860,8 @@ let
               'exec -a meson ${muonNoDocs}/bin/muon "$@"' \
               > "$out/bin/meson"
             chmod 555 "$out/bin/meson"
-            cp ${./packages/meson-setup-hook.sh} "$out/nix-support/setup-hook"
-            # Drop the single-token -jN. Muon 0.5.0 test translation
-            # has num-processes, not j. --max-lines is also absent
-            # from that table, so leave it off this line. When jobs
-            # is unset, muon uses os_parallel_job_count.
-            sed -i \
-              -e 's|meson test -j"$testCores" --no-rebuild --print-errorlogs --max-lines=1000000 |meson test --no-rebuild --print-errorlogs |' \
-              "$out/nix-support/setup-hook"
+            ${mesonSetupHookGen}/bin/meson-setup-hook-gen > "$out/nix-support/setup-hook"
+            chmod 444 "$out/nix-support/setup-hook"
             grep -F -q 'meson test --no-rebuild --print-errorlogs' "$out/nix-support/setup-hook"
             grep -F -q 'ninja -j"$buildCores"' "$out/nix-support/setup-hook"
             if grep -F -q 'timeout-multiplier' "$out/nix-support/setup-hook"; then
@@ -3955,6 +3878,43 @@ let
             fi
           '';
         };
+
+      # Stock qemu.ga 11.1.2 nativeBuildInputs include python3 (quoted
+      # a349d4b3). final.python3 throws. prev.qemu.ga is still
+      # self.callPackage, so interpolating it evaluates the throw.
+      # Copy channel qemu.ga from prev.surmountQemuGaSrc (a package set
+      # without the python3 throw). prev.runCommand uses prev.stdenv
+      # which still evaluates unfixed glibc. Use the src set's
+      # runCommand, patchelf, and runtime libs. Wrap so t73b walks
+      # those, not qemu's python3. Do not use autoPatchelfHook.
+      surmountQemuGa =
+        let
+          srcPkgs =
+            prev.surmountQemuGaSrc
+              or (throw "surmountQemuGaSrc is missing; set it to mkPkgsBare / a package set that does not throw python3");
+          qemuGa = srcPkgs.qemu.ga;
+          qemuGaLibs = [
+            srcPkgs.glibc
+            srcPkgs.glib
+            srcPkgs.systemdLibs
+            srcPkgs.numactl
+            srcPkgs.liburing
+          ];
+        in
+        srcPkgs.runCommand "qemu-ga-11.1.2"
+          {
+            nativeBuildInputs = [ srcPkgs.patchelf ];
+            buildInputs = qemuGaLibs;
+          }
+          ''
+            mkdir -p "$out/bin"
+            cp ${qemuGa}/bin/qemu-ga "$out/bin/qemu-ga"
+            chmod u+w "$out/bin/qemu-ga"
+            patchelf --set-interpreter ${srcPkgs.glibc}/lib/ld-linux-x86-64.so.2 \
+              --set-rpath ${srcPkgs.lib.makeLibraryPath qemuGaLibs} \
+              "$out/bin/qemu-ga"
+            chmod 555 "$out/bin/qemu-ga"
+          '';
 
       # kmod declares a devdoc output when the host matches the build
       # platform. gtk-doc is scrubbed, the build exits 0, and the

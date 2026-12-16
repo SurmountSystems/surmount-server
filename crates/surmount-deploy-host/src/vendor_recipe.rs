@@ -237,9 +237,37 @@ pub fn run() -> Result<(), ToolError> {
     let input_count = export_inputs(&ctx, &prev, &plan)?;
     eprintln!("just vendor: {input_count} flake inputs are real directories under vendor/inputs.");
     if try_early_exit(&ctx, &prev, &plan, &stamp)? {
+        scan_after_fods(&ctx)?;
         return Ok(());
     }
-    realise_fixed_outputs(&ctx, &prev, &stamp, input_count)
+    realise_fixed_outputs(&ctx, &prev, &stamp, input_count)?;
+    scan_after_fods(&ctx)
+}
+
+fn scan_after_fods(ctx: &Ctx) -> Result<(), ToolError> {
+    let repo = ctx.root.clone();
+    let vendor_root = ctx.vendor.clone();
+    let lockfile = repo.join("Cargo.lock");
+    let crate_tree = vendor_root.join("crates");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let evidence = repo.join(surmount_vendor_store::scan::ALLOW_EVIDENCE_PATH);
+    let publish = vendor_root.join("crate-publish-times.json");
+    surmount_vendor_store::scan::fetch_publish_index(&lockfile, &publish)
+        .map_err(|e| ToolError::fail(e.to_string()))?;
+    let report =
+        surmount_vendor_store::scan::scan_vendor_tree(surmount_vendor_store::scan::ScanConfig {
+            crate_tree: &crate_tree,
+            allow_evidence: &evidence,
+            publish_index: &publish,
+            now_unix: now,
+        })
+        .map_err(|e| ToolError::fail(e.to_string()))?;
+    surmount_vendor_store::scan::fail_closed(&report)
+        .map_err(|e| ToolError::fail(e.to_string()))?;
+    Ok(())
 }
 
 fn ensure_niced() -> Result<(), ToolError> {

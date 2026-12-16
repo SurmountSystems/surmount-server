@@ -1,23 +1,58 @@
 # Host package set with nixpkgs-rust compilers for crane.mkLib.
 #
 # crane-utils is rustPlatform.buildRustPackage from the mkLib pkgs, not
-# from overrideToolchain. Host release-26.11 rustc is 1.99.1. Overlay
-# the nixpkgs-rust rustc 1.100.1 compilers so crane-utils does not take
-# that 1.99.1. C libraries stay the caller pkgs. overrideToolchain still
-# supplies the joined toolchain for crate builds.
+# from overrideToolchain. Host nixos-unstable rustc is 1.99.1. Overlay
+# the nixpkgs-rust rustc 1.100.1 so crane-utils does not take that
+# 1.99.1 rustc. Cargo is official-dist 1.100.1 through
+# nix/horizon-substitutable-cargo.nix. nixpkgs-rust cargo 4w7i8bjh is
+# hydra 404; a from-source cargo-1.100.1 rebuild is dzcqnhga class and
+# pulls python3-*-env. Host-channel cargo 1.99.1 leaked
+# rustc-wrapper-1.99.1 into the mail-host wrap PATH. cargo-auditable
+# stays host-channel (narinfo 200). C libraries stay the caller pkgs.
+# overrideToolchain still supplies the joined toolchain for crate
+# builds. Mail-host overlay does not import this file.
 #
 # Call as: import ./crane-rust.nix { inherit pkgs pkgsRust; }
 { pkgs, pkgsRust }:
+let
+  cargo = import ./horizon-substitutable-cargo.nix {
+    cargo = pkgs.callPackage ./official-dist-cargo-1.100.1.nix { };
+  };
+in
 pkgs.extend (
-  _final: prev: {
+  _final: prev:
+  let
     rustc = pkgsRust.rustc;
-    cargo = pkgsRust.cargo;
     rustc-unwrapped = pkgsRust.rustc-unwrapped;
-    rustfmt = pkgsRust.rustfmt;
-    clippy = pkgsRust.clippy;
-    cargo-auditable = pkgsRust.cargo-auditable;
+    rustc-wrapper = rustc;
     rustPlatform = prev.makeRustPlatform {
-      inherit (pkgsRust) rustc cargo;
+      inherit rustc cargo;
     };
+    rustPackages = prev.rustPackages // {
+      inherit
+        rustc
+        cargo
+        rustc-unwrapped
+        rustc-wrapper
+        rustPlatform
+        ;
+    };
+    rustAttrs = {
+      inherit
+        rustc
+        cargo
+        rustc-unwrapped
+        rustc-wrapper
+        rustPlatform
+        rustPackages
+        ;
+    };
+  in
+  rustAttrs
+  // {
+    rustfmt = pkgs.rustfmt;
+    clippy = pkgs.clippy;
+    cargo-auditable = pkgs.cargo-auditable;
+    buildPackages = prev.buildPackages // rustAttrs;
   }
 )

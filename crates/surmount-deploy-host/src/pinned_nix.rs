@@ -96,25 +96,41 @@ fn is_exec_file(path: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// Write an executable fixture from a child sh, not from this process.
+    /// Tests run in parallel threads: if this process held the write fd, a
+    /// sibling test's fork could inherit it and the exec of the fixture would
+    /// fail with ETXTBSY (Text file busy). The child sh exits before this
+    /// returns, so no fd to the fixture is left in any process that forks.
+    fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+        let path = path.as_ref();
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+            .arg("sh")
+            .arg(path)
+            .arg(body.as_ref())
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "writing {} failed: {status}",
+            path.display()
+        );
+    }
+
     fn write_version_nix(dir: &Path, line: &str) {
         let bin = dir.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let nix = bin.join("nix");
         let body = format!("#!/bin/sh\nprintf '%s\\n' '{line}'\n");
-        fs::write(&nix, body).unwrap();
-        let mut perms = fs::metadata(&nix).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&nix, perms).unwrap();
+        write_exec_via_child_sh(&nix, body);
     }
 
     fn write_fail_nix(dir: &Path) {
         let bin = dir.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let nix = bin.join("nix");
-        fs::write(&nix, "#!/bin/sh\nexit 1\n").unwrap();
-        let mut perms = fs::metadata(&nix).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&nix, perms).unwrap();
+        write_exec_via_child_sh(&nix, "#!/bin/sh\nexit 1\n");
     }
 
     #[test]

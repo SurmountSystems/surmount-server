@@ -8,6 +8,7 @@
 //! argument is re-split by ssh.
 
 use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -133,6 +134,179 @@ pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// Bash body that stages a 0700 path: flake. Horizon and the remote vendor
+/// build run this via bash so Fake Exec can still no-op it.
+pub fn stage_path_flake_script(
+    checkout: &Path,
+    staging: &Path,
+    host_local: &Path,
+    excludes: &Path,
+) -> String {
+    let mut s = String::new();
+    s.push_str("set -eu\n");
+    s.push_str("checkout=");
+    s.push_str(&sh_quote(&checkout.to_string_lossy()));
+    s.push('\n');
+    s.push_str("staging=");
+    s.push_str(&sh_quote(&staging.to_string_lossy()));
+    s.push('\n');
+    s.push_str("host_local=");
+    s.push_str(&sh_quote(&host_local.to_string_lossy()));
+    s.push('\n');
+    s.push_str("excludes=");
+    s.push_str(&sh_quote(&excludes.to_string_lossy()));
+    s.push('\n');
+    // Brace regex is not a format! placeholder.
+    s.push_str(
+        r#"if [ ! -d "$checkout" ]; then
+  echo "vendor checkout is not a directory: $checkout" >&2
+  exit 1
+fi
+if [ ! -r "$excludes" ]; then
+  echo "rsync exclude list is not readable: $excludes" >&2
+  exit 1
+fi
+if [ ! -d "$host_local" ]; then
+  echo "host-local dir missing or not a directory: $host_local" >&2
+  exit 1
+fi
+if [ ! -f "$host_local/authorized_keys" ]; then
+  echo "lockout risk: no usable SSH authorized key under $host_local" >&2
+  exit 1
+fi
+if ! grep -E -q '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) ' "$host_local/authorized_keys"; then
+  echo "lockout risk: no usable SSH authorized key under $host_local" >&2
+  exit 1
+fi
+umask 077
+mkdir -p -- "$staging"
+chmod 0700 -- "$staging"
+rsync -a --no-owner --no-group --delete --delete-excluded \
+  --exclude-from="$excludes" \
+  --exclude /host-local/ \
+  "$checkout"/ "$staging"/
+chmod 0700 -- "$staging"
+rm -rf -- "$staging/host-local"
+cp -a --no-preserve=ownership "$host_local" "$staging/host-local"
+for p in vendor .git target crates/target; do
+  if [ -e "$staging/$p" ]; then
+    echo "staged path: flake still contains $p" >&2
+    exit 1
+  fi
+done
+if find "$staging" -maxdepth 1 -name 'result*' -print -quit | grep -q .; then
+  echo "staged path: flake still contains a result* leftover" >&2
+  exit 1
+fi
+"#,
+    );
+    s
+}
+
+fn bash_stdin(script: &str) -> Cmd {
+    Cmd {
+        program: "bash".into(),
+        args: vec!["-s".into()],
+        stdin: Some(script.to_string()),
+        ..Cmd::default()
+    }
+}
+
+/// Stage a 0700 path: flake using rsync. Same contract as
+/// [`stage_path_flake_script`]. Tests call this; the pipeline uses the bash
+/// body through Exec so Fake tests stay on Exec.
+pub fn stage_path_flake(
+    checkout: &Path,
+    staging: &Path,
+    host_local: &Path,
+    excludes: &Path,
+) -> Result<(), ToolError> {
+    if !checkout.is_dir() {
+        return Err(ToolError::fail(format!(
+            "vendor checkout is not a directory: {}",
+            checkout.display()
+        )));
+    }
+    if std::fs::File::open(excludes).is_err() {
+        return Err(ToolError::fail(format!(
+            "rsync exclude list is not readable: {}",
+            excludes.display()
+        )));
+    }
+    crate::keys::check_host_local(host_local, &mut std::io::stderr())?;
+
+    std::fs::create_dir_all(staging)?;
+    std::fs::set_permissions(staging, std::fs::Permissions::from_mode(0o700))?;
+
+    let checkout_slash = format!("{}/", checkout.display());
+    let staging_slash = format!("{}/", staging.display());
+    let excludes_arg = format!("--exclude-from={}", excludes.display());
+    let status = Command::new("rsync")
+        .args([
+            "-a",
+            "--no-owner",
+            "--no-group",
+            "--delete",
+            "--delete-excluded",
+            excludes_arg.as_str(),
+            "--exclude",
+            "/host-local/",
+            checkout_slash.as_str(),
+            staging_slash.as_str(),
+        ])
+        .status()
+        .map_err(|e| ToolError::fail(format!("could not run rsync: {e}")))?;
+    if !status.success() {
+        return Err(ToolError::fail(format!(
+            "rsync failed (exit {})",
+            status.code().unwrap_or(1)
+        )));
+    }
+    std::fs::set_permissions(staging, std::fs::Permissions::from_mode(0o700))?;
+
+    let staged_hl = staging.join("host-local");
+    match std::fs::symlink_metadata(&staged_hl) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&staged_hl)?,
+        Ok(_) => std::fs::remove_file(&staged_hl)?,
+        Err(_) => {}
+    }
+    let host_local_s = host_local
+        .to_str()
+        .ok_or_else(|| ToolError::fail("host-local path is not UTF-8"))?;
+    let staged_hl_s = staged_hl
+        .to_str()
+        .ok_or_else(|| ToolError::fail("staged host-local path is not UTF-8"))?;
+    let cp = Command::new("cp")
+        .args(["-a", "--no-preserve=ownership", host_local_s, staged_hl_s])
+        .status()
+        .map_err(|e| ToolError::fail(format!("could not run cp: {e}")))?;
+    if !cp.success() {
+        return Err(ToolError::fail(format!(
+            "cp host-local failed (exit {})",
+            cp.code().unwrap_or(1)
+        )));
+    }
+
+    for p in ["vendor", ".git", "target", "crates/target"] {
+        if std::fs::symlink_metadata(staging.join(p)).is_ok() {
+            return Err(ToolError::fail(format!(
+                "staged path: flake still contains {p}"
+            )));
+        }
+    }
+    if let Ok(rd) = std::fs::read_dir(staging) {
+        for ent in rd.flatten() {
+            let name = ent.file_name();
+            if name.to_string_lossy().starts_with("result") {
+                return Err(ToolError::fail(
+                    "staged path: flake still contains a result* leftover",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The deploy target and how to reach it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -189,15 +363,33 @@ impl Target {
     }
 }
 
+/// Keep stderr (or stdout if stderr is empty) in the error. Never last-line
+/// truncation. Cap only a pathologically huge stream.
+const CHECKED_STREAM_CAP: usize = 64 * 1024;
+
+fn cap_stream(s: &str) -> String {
+    if s.len() <= CHECKED_STREAM_CAP {
+        return s.to_string();
+    }
+    let mut end = CHECKED_STREAM_CAP;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...[truncated, {} bytes total]", &s[..end], s.len())
+}
+
 fn checked(exec: &mut dyn Exec, cmd: &Cmd, what: &str) -> Result<String, ToolError> {
     let out = exec.run(cmd)?;
     if out.code != 0 {
-        let reason = out
-            .stderr
-            .lines()
-            .map(str::trim)
-            .rfind(|l| !l.is_empty())
-            .unwrap_or("no error text");
+        let mut reason = out.stderr.trim_end().to_string();
+        if reason.is_empty() {
+            reason = out.stdout.trim_end().to_string();
+        }
+        if reason.is_empty() {
+            reason = "no error text".into();
+        } else {
+            reason = cap_stream(&reason);
+        }
         return Err(ToolError::fail(format!(
             "deploy: {what} failed (exit {}): {reason}",
             out.code
@@ -220,23 +412,20 @@ pub enum VendorSync {
     FastForwarded { from: String, to: String },
 }
 
-/// Local horizon checks: no tracked changes, HEAD on a branch. Runs before
-/// any remote step so a dirty or detached tree touches nothing on the host.
+/// Local horizon checks: no tracked changes and no untracked files, HEAD on a
+/// branch. Runs before any remote step so a dirty or detached tree touches
+/// nothing on the host.
 pub fn require_clean_branch(exec: &mut dyn Exec, repo: &Path) -> Result<String, ToolError> {
     let git = |args: &[&str]| {
         let mut cmd = Cmd::new("git", args);
         cmd.dir = Some(repo.to_path_buf());
         cmd
     };
-    let dirty = checked(
-        exec,
-        &git(&["status", "--porcelain", "--untracked-files=no"]),
-        "git status",
-    )?;
+    let dirty = checked(exec, &git(&["status", "--porcelain"]), "git status")?;
     if !dirty.trim().is_empty() {
-        return Err(ToolError::fail(
-            "deploy: this repo has uncommitted tracked changes; commit them first (nothing is deployed from a dirty tree)",
-        ));
+        return Err(ToolError::fail(format!(
+            "deploy: this repo has uncommitted tracked changes or untracked files; commit or add them first (nothing is deployed from a dirty tree)\n{dirty}"
+        )));
     }
     let head = checked(exec, &git(&["rev-parse", "HEAD"]), "git rev-parse HEAD")?
         .trim()
@@ -252,10 +441,11 @@ pub fn require_clean_branch(exec: &mut dyn Exec, repo: &Path) -> Result<String, 
 
 /// Bring the target's vendor checkout to this repo's HEAD.
 ///
-/// Fails closed on: tracked changes here, detached HEAD, tracked changes
-/// in the vendor checkout, a vendor commit this repo does not have, a
-/// non-fast-forward, a post-merge rev that is not HEAD, or any file under
-/// the vendor `.git` not owned by nixbuilder.
+/// Fails closed on: tracked changes or untracked files here, detached HEAD,
+/// tracked changes or untracked files in the vendor checkout, a vendor
+/// commit this repo does not have, a non-fast-forward, a post-merge rev
+/// that is not HEAD, or any file under the vendor `.git` not owned by
+/// nixbuilder.
 pub fn sync_vendor_checkout(
     exec: &mut dyn Exec,
     repo: &Path,
@@ -271,12 +461,12 @@ pub fn sync_vendor_checkout(
 
     let vendor_dirty = checked(
         exec,
-        &target.bash(&nixbuilder_git("status --porcelain --untracked-files=no")),
+        &target.bash(&nixbuilder_git("status --porcelain")),
         "vendor git status",
     )?;
     if !vendor_dirty.trim().is_empty() {
         return Err(ToolError::fail(format!(
-            "deploy: vendor checkout {}:{VENDOR_CHECKOUT} has tracked changes",
+            "deploy: vendor checkout {}:{VENDOR_CHECKOUT} has tracked changes or untracked files\n{vendor_dirty}",
             target.host
         )));
     }
@@ -925,13 +1115,23 @@ fn sync_host_local(exec: &mut dyn Exec, cfg: &PipelineConfig) -> Result<(), Tool
 
 /// Step 5: stage the path flake on the host and build in the vendor store.
 fn vendor_build(exec: &mut dyn Exec, t: &Target) -> Result<String, ToolError> {
-    let script = format!(
-        "cd {vc}\nunset NIX_STORE\nexport MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32\nexport SURMOUNT_HOST_LOCAL_DIR={hl}\nbash nix/deploy-rs-stage-path-flake.sh {vc} {pf} {hl} nix/path-flake-rsync-excludes.txt\nionice -c 3 nice -n 19 nix {VENDOR_STORE_FLAG} --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 build --no-link --print-out-paths {attr}",
+    let excludes = format!("{VENDOR_CHECKOUT}/nix/path-flake-rsync-excludes.txt");
+    let stage = stage_path_flake_script(
+        Path::new(VENDOR_CHECKOUT),
+        Path::new(PATH_FLAKE),
+        Path::new(HOST_LOCAL_DST),
+        Path::new(&excludes),
+    );
+    let mut script = format!(
+        "cd {vc}\nunset NIX_STORE\nexport MAKEFLAGS=-j32 NIX_BUILD_CORES=32 CARGO_BUILD_JOBS=32\nexport SURMOUNT_HOST_LOCAL_DIR={hl}\n",
         vc = sh_quote(VENDOR_CHECKOUT),
         hl = sh_quote(HOST_LOCAL_DST),
-        pf = sh_quote(PATH_FLAKE),
-        attr = sh_quote(STAGED_PROFILE),
     );
+    script.push_str(&stage);
+    script.push_str(&format!(
+        "\nionice -c 3 nice -n 19 nix {VENDOR_STORE_FLAG} --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 build --no-link --print-out-paths {attr}",
+        attr = sh_quote(STAGED_PROFILE),
+    ));
     let out = checked(exec, &t.bash(&script), "vendor-store build")?;
     let path = out
         .lines()
@@ -1096,8 +1296,8 @@ pub fn run_pipeline(
     let vendor_rev = checked(
         exec,
         &t.bash(&format!(
-            "if [ -n \"$({st})\" ]; then echo 'deploy: vendor checkout has tracked changes' >&2; exit 1; fi\n{rp}",
-            st = nixbuilder_git("status --porcelain --untracked-files=no"),
+            "st_out=$({st})\nif [ -n \"$st_out\" ]; then echo 'deploy: vendor checkout has tracked changes or untracked files' >&2; echo \"$st_out\" >&2; exit 1; fi\n{rp}",
+            st = nixbuilder_git("status --porcelain"),
             rp = nixbuilder_git("rev-parse HEAD")
         )),
         "vendor rev",
@@ -1139,19 +1339,11 @@ pub fn run_pipeline(
         &Cmd::new("tar", &["-xf", &tar_s, "-C", &src_s]),
         "tar -x",
     )?;
-    let hl = cfg.host_local_src.display().to_string();
+    let excludes = src.join("nix/path-flake-rsync-excludes.txt");
+    let stage_script = stage_path_flake_script(&src, &stage, &cfg.host_local_src, &excludes);
     checked(
         exec,
-        &Cmd::new(
-            "bash",
-            &[
-                &format!("{src_s}/nix/deploy-rs-stage-path-flake.sh"),
-                &src_s,
-                &stage_s,
-                &hl,
-                &format!("{src_s}/nix/path-flake-rsync-excludes.txt"),
-            ],
-        ),
+        &bash_stdin(&stage_script),
         "stage path flake on horizon",
     )?;
     let nixf = ["--extra-experimental-features", "nix-command flakes"];
@@ -1268,7 +1460,43 @@ mod tests {
         let mut fake = Fake::new(vec![("status --porcelain", CmdOutput::ok(" M justfile\n"))]);
         let err = sync(&mut fake).unwrap_err();
         assert!(err.message.contains("uncommitted tracked changes"), "{err}");
+        assert!(err.message.contains("untracked files"), "{err}");
         assert!(fake.seen.iter().all(|c| c.program == "git"));
+    }
+
+    #[test]
+    fn untracked_porcelain_fails_closed() {
+        let mut fake = Fake::new(vec![(
+            "status --porcelain",
+            CmdOutput::ok("?? crates/new.rs\n"),
+        )]);
+        let err = require_clean_branch(&mut fake, Path::new("/repo")).unwrap_err();
+        assert!(err.message.contains("untracked files"), "{err}");
+        assert!(err.message.contains("?? crates/new.rs"), "{err}");
+        assert!(
+            !fake
+                .seen
+                .iter()
+                .any(|c| c.args.iter().any(|a| a == "--untracked-files=no"))
+        );
+    }
+
+    #[test]
+    fn checked_keeps_two_line_stderr() {
+        let mut fake = Fake::new(vec![(
+            "status --porcelain",
+            CmdOutput {
+                code: 1,
+                stdout: String::new(),
+                stderr: "first line of git error\nsecond line of git error\n".into(),
+            },
+        )]);
+        let err = require_clean_branch(&mut fake, Path::new("/repo")).unwrap_err();
+        assert!(
+            err.message.contains("first line of git error")
+                && err.message.contains("second line of git error"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1312,7 +1540,7 @@ mod tests {
             ("rev-parse HEAD", CmdOutput::ok(HEAD)),
             ("symbolic-ref", CmdOutput::ok("HB-1\n")),
             (
-                "nixbuilder -- git -C '/mnt/hdd/projects/server' status --porcelain --untracked-files=no",
+                "nixbuilder -- git -C '/mnt/hdd/projects/server' status --porcelain",
                 CmdOutput::ok(""),
             ),
             (
@@ -1361,7 +1589,7 @@ mod tests {
             sync(&mut fake)
                 .unwrap_err()
                 .message
-                .contains("has tracked changes")
+                .contains("has tracked changes or untracked files")
         );
     }
 
@@ -1673,7 +1901,7 @@ mod tests {
             "ps -eo comm,args",
             "rsync -a --delete",
             "runuser -u nixbuilder -- git -C",
-            "deploy-rs-stage-path-flake.sh",
+            "rsync -a --no-owner --no-group",
             "--json-format 2",
             "path-info -S",
             "store sign -r",
@@ -1704,7 +1932,8 @@ mod tests {
         let err = run_pipeline(&mut fake, &cfg, DeployMode::DryRun).unwrap_err();
         std::fs::remove_dir_all(&home).unwrap();
         assert!(
-            err.to_string().contains("uncommitted tracked changes"),
+            err.to_string().contains("uncommitted tracked changes")
+                && err.to_string().contains("untracked files"),
             "{err}"
         );
         assert_eq!(fake.seen.len(), 1);

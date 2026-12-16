@@ -18,11 +18,10 @@
 {
   description = "Surmount mail + web NixOS foundation (Stalwart, HTTPS edge, management UI)";
 
-  # Host channel: release-26.11. Deploy: just deploy-host /
-  # nix run .#surmount-deploy-host (public rsync + private host-local +
-  # path: flake rebuild). See docs/deploy-host-local.md. Host-local under
-  # ./host-local is auto-imported when present (path flake / remote rsync
-  # without .git); never committed.
+  # Host channel: nixos-unstable-small. Deploy: just deploy / just deploy-dry-run
+  # four-step pipeline (see docs/TEST-AND-DEPLOY.md). Laptop nix run .#deploy
+  # is the old miss. Host-local under ./host-local is auto-imported when
+  # present (path flake / remote rsync without .git); never committed.
 
   # Do not set nixConfig extra-substituters here. cache.nixos.org is already
   # the default cache. Guest nixos-rebuild is not a trusted flake-config
@@ -30,33 +29,41 @@
   # "ignoring untrusted flake configuration" on the switch (2026-09-20).
 
   inputs = {
-    # Prefer stable for a mail host. Bump deliberately after reading release notes.
-    # Host channel: release-26.11 (operator direction 2026-11-25).
-    # Stalwart engine is NOT taken from this channel. See
-    # nix/packages/stalwart-mail.nix and modules/stalwart-service.nix.
-    # Arti engine is NOT taken from this channel. See
-    # nix/packages/arti-onion-service.nix (Surmount-owned 2.9.0 source build;
-    # cargoHash is set to sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=).
-    # Builder-login Lean is NOT pkgs.lean4 from this channel (4.29.1).
+    # Host channel: nixos-unstable-small. Bump deliberately after reading
+    # release notes. Newest refs/heads/nixos-unstable-small quoted 2026-12-14
+    # via git ls-remote and GitHub API is
+    # f56b7191d809249788d7f197f635b2526b860bca (gdal: 3.11.5 -> 3.12.1,
+    # committer date 2026-12-14T04:46:15Z). Hydra eval 1832825 uses that
+    # revision. Do not use master as the host channel. Default rust on
+    # this rev is rust_1_99 (all-packages.nix rust = rust_1_99), so
+    # pkgs.rustc.version is 1.99.1. Do not unify this input with
+    # nixpkgs-rust: that would drop mail-host rustc from 1.100.1 to 1.99.1.
+    # sqlite.version on this rev is 3.54.1. Stalwart engine is NOT taken
+    # from this channel. See nix/packages/stalwart-mail.nix and
+    # modules/stalwart-service.nix. Arti engine is NOT taken from this
+    # channel. See nix/packages/arti-onion-service.nix (Surmount-owned
+    # 2.9.0 source build; cargoHash is set to
+    # sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=).
+    # Builder-login Lean is NOT pkgs.lean4 from this channel.
     # See nix/packages/lean4.nix (official release v4.35.0).
-    nixpkgs.url = "github:NixOS/nixpkgs/release-26.11";
+    # Inner deploy Nix stays 2.36.0.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable-small";
 
     # rustc/cargo for crane packages, Arti, Stalwart, wasm-bindgen, and
     # the mail-host rustc overlay. Not the mail-host channel
-    # release-26.11. Not nixos-unstable.
-    # Proven: nix eval --raw --option builders ''
+    # nixos-unstable-small. Host channel rustc.version on f56b7191 is
+    # 1.99.1 (rust = rust_1_99). Proven: nix eval --raw --option builders ''
     # github:NixOS/nixpkgs/90fcc98f209dfeaaa598e945beb07f767fb5a383#rustc.version
     # prints 1.100.1. 1_100.nix there sets rustcVersion = "1.100.1" and
-    # bootstrapVersion = "1.100.1".
-    # Live eval of f0a05442b535f5273e2b2252700f7f776a0bccd7 prints 1.99.1.
-    # Do not float this input onto that rev. just update-flakes leaves
-    # this commit pin (see crates/surmount-deploy-host leave_commit_pin).
+    # bootstrapVersion = "1.100.1". Live gen 85 is rustc 1.100.1. Do not
+    # float this input onto f56b7191. just update-flakes leaves this
+    # commit pin (see crates/surmount-deploy-host leave_commit_pin).
     # Prior lock 981724d1e07192596b94a2dcd4bd3c30139cc508 was rustc 1.100.0.
     # Do not add a second nixpkgs input. The mail-host channel is
-    # release-26.11. Crane has no nixpkgs input: nix/crane-rust.nix
+    # nixos-unstable-small. Crane has no nixpkgs input: nix/crane-rust.nix
     # overlays the host pkgs with this rustc so crane-utils does not
-    # take release-26.11 rustc 1.99.1. overrideToolchain supplies the
-    # joined toolchain for crate builds.
+    # take channel rustc 1.99.1. overrideToolchain supplies the joined
+    # toolchain for crate builds.
     nixpkgs-rust.url = "github:NixOS/nixpkgs/90fcc98f209dfeaaa598e945beb07f767fb5a383";
 
     # Pin input URLs to flake.lock revs for reproducible originals; bump via
@@ -107,30 +114,29 @@
     # NixOS module is nixosModules.splora. REST is one indexer instance plus
     # JSON-RPC and a cookie; a local bitcoind datadir is not required.
     # Status observes this rev via nix/splora-pin-status.nix (do not float).
-    # Operator 2026-12-07 surmount-styles tip 3081120.
-    splora.url = "github:SurmountSystems/splora/308112069a95a23c7130a2e74ee667616643be06";
+    # HEAD 79e0cae72e6e3d709465929c04866575f0acdd6e (read 2026-12-13).
+    splora.url = "github:SurmountSystems/splora/79e0cae72e6e3d709465929c04866575f0acdd6e";
 
-    # deploy-rs master tip 34e1c5895f8bfd00e2dfb12548c0041407dce717
-    # (2026-12-04), merge of #415 (remove the canary when activation
-    # confirmation fails) after #412 (roll back before signalling
-    # cancellation). Only src/bin/activate.rs changed since the prior
-    # pin dcc5dde3edaccd5accc6d1e99f1cccd8718fffc3; src/cli.rs and
-    # src/push.rs are unchanged. Do not set
-    # inputs.nixpkgs.follows. This input keeps its own nixpkgs.
+    # deploy-rs master tip 56ceacc7431bf090cfdb7ac397b95bc0c5d47f9a
+    # (read 2026-12-13). src/bin/activate.rs deactivate still calls
+    # Command::new(format!("{}/deploy-rs-activate", profile_path)), so
+    # nix/patches/deploy-rs-reactivate-fallback.patch still applies.
+    # Do not set inputs.nixpkgs.follows. This input keeps its own nixpkgs.
     # Do not import deploy-rs.lib.${system}.deployChecks (Python check-jsonschema).
-    deploy-rs.url = "github:serokell/deploy-rs/34e1c5895f8bfd00e2dfb12548c0041407dce717";
+    deploy-rs.url = "github:serokell/deploy-rs/56ceacc7431bf090cfdb7ac397b95bc0c5d47f9a";
 
-    # Determinate Nix 3.24.5. Tag v3.24.5 is commit
-    # 90aa86e46c7837286517eb40248b9dd0f8803459 (read 2026-12-10).
-    # .version-determinate in that commit is 3.24.5. Bundled Nix
-    # .version is 2.35.6, older than upstream Nix 2.36.0, so the
-    # mail-host upstream Nix tarball stays. Prior pin
-    # fac60014a05a074d3f798a1bafdae97430cc5aa1. Parallel evaluation has been available since 3.11.1.
+    # Determinate Nix 3.25.0. Tag v3.25.0 is commit
+    # c767ae7a4446ed6ab469bd44b3850ea11bb91bb2 (read 2026-12-13).
+    # .version-determinate in that commit is 3.25.0. Bundled Nix
+    # .version is still 2.35.6, older than upstream Nix 2.36.0, so the
+    # mail-host upstream Nix tarball stays. Do not take 2.35.6 as the
+    # deploy wrapper. Prior pin 90aa86e46c7837286517eb40248b9dd0f8803459
+    # (v3.24.5). Parallel evaluation has been available since 3.11.1.
     # https://docs.determinate.systems/determinate-nix/parallel-eval
     # (accessed: 2026-11-25). Do not float this input. Do not follow
     # nixpkgs: that flake pins its own nixpkgs. This pin does not build
     # packages from the input into the mail-host closure.
-    determinate-nix.url = "github:DeterminateSystems/nix-src/90aa86e46c7837286517eb40248b9dd0f8803459";
+    determinate-nix.url = "github:DeterminateSystems/nix-src/c767ae7a4446ed6ab469bd44b3850ea11bb91bb2";
   };
 
   outputs =
@@ -162,10 +168,17 @@
 
       forAllSystems = f: nixpkgs.lib.genAttrs systems f;
 
+      # Host-channel rustc/cargo are 1.99.1. Overlay rustc, cargo,
+      # rustc-wrapper, rustPlatform, rustPackages, and buildPackages to
+      # 1.100.1 so flake packages (including surmount-deploy-host wrap
+      # PATH) do not leak rustc-wrapper-1.99.1 onto the mail-host.
       mkPkgsBare =
         system:
         import nixpkgs {
           inherit system;
+          overlays = [
+            (import ./nix/horizon-rust-1.100.1-overlay.nix)
+          ];
         };
 
       # Patched deploy-rs: reactivate last generation runs deploy-rs-activate
@@ -224,8 +237,11 @@
       # host references ghc, haskellPackages, haskell.compiler, hadrian,
       # ShellCheck, python, python3, or pythonPackages. The firewall-tool
       # check was the remaining Haskell edge. mkPkgs does not import it.
-      # glibc244Overlay and surmountPins are mail-host only
-      # (nix/mail-host-overlays.nix). mkPkgs does not apply them.
+      # surmountPins is mail-host only (nix/mail-host-overlays.nix).
+      # mkPkgs does not apply it. Host nixpkgs glibc is already 2.44
+      # (quoted a349d4b3), so glibc-2.44-overlay.nix is not applied.
+      # Keep glibc-header-gen-overlay.nix: python3 still throws, and
+      # glibc Makerules still need surmount-glibc-gen-as-const.
       # pins overrides llvmPackages_21; that rebuilds rustc and LLVM
       # so cache.nixos.org 404s. checks.x86_64-linux.cargo-audit
       # keeps channel rustc and LLVM and can hit cache.nixos.org.
@@ -237,11 +253,6 @@
       # throw. Locale data is still produced by localedef. This does not
       # assign final.python3.
       glibcHeaderGenOverlay = import ./nix/glibc-header-gen-overlay.nix;
-      # After the header overlay. Replaces pkgs.glibc with the released
-      # 2.44 already packaged by Splora's locked nixpkgs. The mail-host
-      # channel is release-26.11. Splora's own rev is not moved.
-      # Mail-host package set only. mkPkgs does not apply this overlay.
-      glibc244Overlay = import ./nix/glibc-2.44-overlay.nix sploraInput.inputs.nixpkgs;
 
       # rustPlatform whose rustc meets Arti MSRV; C deps still come from host pkgs.
       mkArtiRustPlatform =
@@ -271,6 +282,7 @@
         surmount-public-site = self.packages.${system}.surmount-public-site;
         # Ops bins (one callPackage file each; not a mega ops.nix).
         surmount-private-data = self.packages.${system}.surmount-private-data;
+        surmount-bus-relay = self.packages.${system}.surmount-bus-relay;
         surmount-host-logs = self.packages.${system}.surmount-host-logs;
         surmount-shc = self.packages.${system}.surmount-shc;
         surmount-niced-builder = self.packages.${system}.surmount-niced-builder;
@@ -297,6 +309,12 @@
         splora-liquid = self.packages.${system}.splora-liquid;
         # Wrapped Ookla CLI. Unfree allowlist is only ookla-speedtest.
         speedtest = self.packages.${system}.speedtest;
+        # Package set without the python3 throw. noHaskell wrap copies
+        # qemu.ga and patchelfs with this set's runCommand/glibc.
+        # Do not interpolate prev.qemu.ga or prev.glibc after python3
+        # throws: nixpkgs callPackage uses final.python3. This is
+        # mkPkgsBare, not a second nixpkgs URL.
+        surmountQemuGaSrc = mkPkgsBare system;
       };
 
       mkPkgs =
@@ -429,7 +447,7 @@
         surmount = self.nixosModules.default;
       };
 
-      # Primary sample host: mail-vps (release-26.11). Generic public path only;
+      # Primary sample host: mail-vps (nixos-unstable). Generic public path only;
       # real hostname / hardware / SSH keys via ./host-local when present.
       # surmount-mail is a historical product alias (same config).
       # Do not enable public https / Arti / Vaultwarden here without host material.
@@ -441,6 +459,7 @@
             sops-nix.nixosModules.sops
             ./modules
             sploraInput.nixosModules.splora
+            ./nix/mail-vps-disable-cinnamon.nix
             ./hosts/mail-vps/configuration.nix
             (
               { ... }:
@@ -452,7 +471,6 @@
                     surmountOverlay
                     surmountNoHaskell
                     glibcHeaderGenOverlay
-                    glibc244Overlay
                     ;
                   system = "x86_64-linux";
                 };
@@ -495,8 +513,8 @@
               ;
           };
           # Inner nix for surmount-deploy-host: nixpkgs nixVersions.nix_2_36
-          # (2.36.0) with its full closure. mkPkgs does not apply glibc244Overlay
-          # or surmountPins. This import does not apply them either.
+          # (2.36.0) with its full closure. mkPkgs does not apply
+          # surmountPins. This import does not apply them either.
           deployHostNix = import ./nix/packages/deploy-host-nix.nix {
             inherit nixpkgs system;
           };
@@ -545,6 +563,9 @@
           # just aliases only nix-run. Crate src missing => package evals,
           # build fails closed.
           surmount-private-data = pkgs.callPackage ./nix/packages/surmount-private-data.nix {
+            inherit craneLib pkgsRust;
+          };
+          surmount-bus-relay = pkgs.callPackage ./nix/packages/surmount-bus-relay.nix {
             inherit craneLib pkgsRust;
           };
           surmount-host-logs = pkgs.callPackage ./nix/packages/surmount-host-logs.nix {
@@ -689,6 +710,14 @@
           surmount-private-data = {
             type = "app";
             program = "${self.packages.${system}.surmount-private-data}/bin/surmount-private-data";
+          };
+          setup-git-hook = {
+            type = "app";
+            program = "${self.packages.${system}.surmount-private-data}/bin/setup-git-hook";
+          };
+          surmount-bus-relay = {
+            type = "app";
+            program = "${self.packages.${system}.surmount-bus-relay}/bin/surmount-bus-relay";
           };
           surmount-host-logs = {
             type = "app";
@@ -871,6 +900,8 @@
         system:
         let
           pkgs = mkPkgs system;
+          # Same joined toolchain crane uses (nix/rust-toolchain.nix).
+          rustToolchain = import ./nix/rust-toolchain.nix { pkgs = mkPkgsRust system; };
           ui = mkManagementUiCrane system;
           inherit (ui)
             craneLib
@@ -974,6 +1005,10 @@
             {
               crate = "surmount-private-data";
               extraNative = [ pkgs.git ];
+            }
+            {
+              crate = "surmount-bus-relay";
+              extraNative = [ ];
             }
             {
               crate = "surmount-host-logs";
@@ -1111,7 +1146,6 @@
                 inherit pkgs lib;
                 inherit sops-nix;
                 sploraNixosModule = sploraInput.nixosModules.splora;
-                inherit glibc244Overlay;
               };
             in
             pkgs.writeText "module-eval-contract" (builtins.toJSON r.ok);
@@ -1185,14 +1219,10 @@
             pkgs.writeText "arti-onion-package-contract" (builtins.toJSON r.ok);
 
           # Offline RustSec audit of Cargo.lock (no crates.io).
-          # Operator decision 2026-12-10, review by 2027-03-10: exactly ten
-          # IDs are ignored, each with a reason in the audit.toml below.
-          # heapless 0.8.0 (RUSTSEC-2026-0574 to 0582) is pulled by nostr
-          # 0.45.10 through faster-hex 0.10.x and its code is compiled out
-          # with our features. No nostr release fixes it. paste 1.0.15
-          # (RUSTSEC-2024-0436) is unmaintained and comes from leptos 0.8
-          # and the 0.9 RC. --deny warnings stays, so any other advisory
-          # still fails. deny.toml carries the same ten ignores.
+          # One advisory ignore: RUSTSEC-2024-0436 (paste via leptos).
+          # Operator 2026-12-15 15:10; gbj keeps paste:
+          # https://github.com/leptos-rs/leptos/issues/3685
+          # Do not add heapless or any other ID. --deny warnings stays.
           # yanked.enabled is false because the sandbox has no crates.io
           # index. cargo-audit otherwise prints "couldn't open crates.io
           # index" and still exits 0. The nixos-26.05 cargo-audit binary
@@ -1213,18 +1243,7 @@
                 enabled = false
 
                 [advisories]
-                ignore = [
-                  "RUSTSEC-2026-0574", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2026-0575", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2026-0576", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2026-0577", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2026-0578", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2026-0579", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2026-0580", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2026-0581", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2026-0582", # heapless 0.8.0 via nostr and faster-hex, compiled out, no fix. Review by 2027-03-10.
-                  "RUSTSEC-2024-0436", # paste 1.0.15 unmaintained, leptos 0.8 and 0.9 RC. Review by 2027-03-10.
-                ]
+                ignore = ["RUSTSEC-2024-0436"]
                 AUDIT
                 cp .cargo/audit.toml "$HOME/.cargo/audit.toml"
                 cargo-audit audit --no-fetch --stale --deny warnings \
@@ -1292,8 +1311,73 @@
               '';
             });
 
+          # Realized mail-vps sw/bin/rg (ripgrep 16.0.0). Instantiates the
+          # mail-vps toplevel. t75 in module-eval is eval-only.
+          mail-host-ripgrep = import ./tests/mail-host-ripgrep.nix {
+            inherit pkgs;
+            toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel;
+          };
+
+          # Joined toolchain cargo --version starts with cargo 1.100.1 (.
+          # Executes after Hunter GPG-signs. Not tests/crane-cargo-cli-version.nix.
+          crane-cargo-cli-execute = import ./tests/crane-cargo-cli-execute.nix {
+            inherit pkgs rustToolchain;
+          };
+
+          # rustc/cargo/rustc-wrapper must match mkPkgsBare overlay rustc
+          # 1.100.1 and official-dist-cargo-1.100.1.nix cargo by store-path
+          # identity, not version strings. One live check walks the mail-vps
+          # nixosConfiguration toplevel (deployed to host surmount-1) via
+          # pkgs.closureInfo store-paths. Horizon dest-eval of dest-tests
+          # does not instantiate that toplevel.
+          rustcFloor = import ./nix/rustc-floor-check.nix {
+            inherit
+              lib
+              pkgs
+              craneLib
+              commonArgs
+              cargoArtifacts
+              ;
+          };
+
+          overlayPkgs = mkPkgsBare system;
+          rustcFloorPins = {
+            pinnedRustc = overlayPkgs.rustc-unwrapped;
+            pinnedCargo = overlayPkgs.cargo;
+            pinnedRustcWrapper = overlayPkgs.rustc;
+          };
+
+          rustc-floor-identity =
+            let
+              result = import ./tests/rustc-floor-identity.nix;
+            in
+            pkgs.writeText "rustc-floor-identity" result;
+
+          rustc-floor-identity-a1 =
+            let
+              r = builtins.tryEval (import ./tests/rustc-floor-identity-1.99.1.nix);
+            in
+            if r.success then
+              throw "tests/rustc-floor-identity-1.99.1.nix must throw"
+            else
+              pkgs.writeText "rustc-floor-identity-a1" "throws";
+
+          rustc-floor-mail-vps =
+            if system == "x86_64-linux" then
+              rustcFloor.checkToplevel (
+                {
+                  name = "rustc-floor-mail-vps";
+                  toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel;
+                }
+                // rustcFloorPins
+              )
+            else
+              pkgs.writeText "rustc-floor-mail-vps-skip" "skip";
+
           # Fast CI aggregate: rust quality + module contracts + nixfmt.
-          # Excludes mail-vm-test, mail-vps toplevel, stalwart FODs, host e2e.
+          # Excludes mail-vm-test, stalwart FODs, host e2e.
+          # Instantiates mail-vps toplevel for t75 sw/bin/rg and for
+          # rustc-floor-mail-vps via pkgs.closureInfo store-paths.
           ci = pkgs.releaseTools.aggregate {
             name = "surmount-ci";
             constituents = [
@@ -1304,7 +1388,13 @@
               (afterFmt management-ui-clippy)
               e2e-pure-test
               (afterFmt e2e-clippy)
+              rustcFloor.destTests
+              rustc-floor-identity
+              rustc-floor-identity-a1
+              rustc-floor-mail-vps
               module-eval-contract
+              mail-host-ripgrep
+              crane-cargo-cli-execute
               deploy-secrets-contract
               just-recipe-bodies-contract
               arti-module-contract
@@ -1332,6 +1422,8 @@
             e2e-pure-test
             e2e-clippy
             module-eval-contract
+            mail-host-ripgrep
+            crane-cargo-cli-execute
             deploy-rs-rollback-contract
             deploy-secrets-contract
             just-recipe-bodies-contract
@@ -1344,6 +1436,10 @@
             cargo-deny-bans
             ci
             ;
+
+          rustc-floor-check-test = rustcFloor.destTests;
+          rustc-floor-listing-fixture = rustcFloor.listingFixtureCheck;
+          inherit rustc-floor-identity rustc-floor-identity-a1 rustc-floor-mail-vps;
 
           # Package build (also in ci).
           management-ui = self.packages.${system}.management-ui;

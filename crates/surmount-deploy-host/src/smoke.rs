@@ -44,6 +44,10 @@ Env (test / override only; not for production secrets):
   SURMOUNT_SMOKE_SYSTEMCTL   override systemctl binary (hermetic tests)
   SURMOUNT_SMOKE_CURL        override curl binary (hermetic tests)
   SURMOUNT_SMOKE_READLINK    override readlink binary (hermetic tests)
+  SURMOUNT_SMOKE_CURRENT_SYSTEM
+                            override generation pointer (hermetic fixture
+                            path). When set, smoke does not read live
+                            /run/current-system or profiles/system.
   SURMOUNT_SMOKE_SS          override ss binary (hermetic tests)
   SURMOUNT_SMOKE_SKIP_HEALTH=1  skip /health curl (report SKIP)
   SURMOUNT_SMOKE_SKIP_PEM=1     skip TLS PEM presence checks
@@ -174,29 +178,14 @@ fn smoke_body() -> Result<(), ToolError> {
 }
 
 fn check_generation(readlink: &str, c: &mut Counters) {
-    let run = Command::new(readlink)
-        .args(["-f", "/run/current-system"])
-        .output();
-    if let Ok(out) = run
-        && out.status.success()
-    {
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !s.is_empty() {
-            c.pass(&format!("generation current: {s}"));
-            return;
-        }
-        c.fail_line("generation: /run/current-system empty");
-        return;
-    }
-    let run = Command::new(readlink)
-        .args(["-f", "/nix/var/nix/profiles/system"])
-        .output();
-    if let Ok(out) = run
-        && out.status.success()
-    {
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !s.is_empty() {
-            c.pass(&format!("generation current (profiles/system): {s}"));
+    let paths = crate::smoke_generation::generation_candidates();
+    for path in &paths {
+        if let Some(s) = crate::smoke_generation::resolve_one(readlink, path) {
+            if path == crate::smoke_generation::DEFAULT_SYSTEM_PROFILE {
+                c.pass(&format!("generation current (profiles/system): {s}"));
+            } else {
+                c.pass(&format!("generation current: {s}"));
+            }
             return;
         }
     }

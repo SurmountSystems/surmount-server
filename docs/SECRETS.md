@@ -4,7 +4,9 @@ How Surmount handles secrets without mashing deploy crypto, human password
 managers, and disk encryption into one vague bucket. Custody also spans
 **operator workstation** vs **host at activation** (three domains below).
 
-**Last updated:** 2026-09-02 (guest grok-oss machine xAI console API key
+**Last updated:** 2026-12-15 (bus-relay webhook HMAC key is Domain B
+`root:root` 0400 via LoadCredential; [bus-relay.md](bus-relay.md)).
+Prior 2026-09-02 (guest grok-oss machine xAI console API key
 is path-only under `/home/grok/.grok`; off git; not SuperGrok meters).
 Prior 2026-08-27 (tls-key install mode is **0600** owner-only
 `surmount-ui`; Stalwart uses copies under `secrets/mail/tls`. Operator bins
@@ -101,12 +103,15 @@ Detail: [hygiene.md](hygiene.md) top rule;
 [research/luks2-and-deploy-secrets.md](research/luks2-and-deploy-secrets.md).
 
 **Pre-commit / CI gate:** `surmount-private-data` scans staged (and in
-CI, tracked) files for private-data **pattern classes**. Patterns
-only; no real secrets live in the tool. Project hook:
-`script/git-hooks/pre-commit` (PATH or `crates/target`; missing store
-INTERP is retried via the system loader; the hook does not start a Nix
-build). See [hygiene.md](hygiene.md) subsection
-*Pre-commit private-data scan*.
+CI, tracked) files for private-data **pattern classes**. `--unpushed`
+scans `@{upstream}..HEAD`, including blobs later deleted in that range.
+`--git-hook pre-push` reads stdin refs (new-branch 40-zero remote sha is
+scanned; delete 40-zero local sha is not). Patterns only; no real secrets
+live in the tool. Project hook: `script/git-hooks/pre-commit` (PATH
+`surmount-private-data --git-hook`; `--require-current-stamp` must match
+the build-time derived stamp; the hook does not start a Nix build).
+`pre-push` is a symlink to that hook. See [hygiene.md](hygiene.md)
+subsection *Pre-commit private-data scan*.
 
 ---
 
@@ -208,6 +213,7 @@ See section on disk below and
 | DiskStation AFP LAN password | yes (`kind=synology-afp`, host `DS1513` or `DS3018xs`; one item per NAS; host id is the label, not the AFP IPv4). Intake also writes GNOME NetworkPassword (`protocol=afp`, `server` = host id and `<id>.local`, never an IPv4) so Nautilus / raw gio remember | **never on VPS**; install bridge **always refuses** this kind | laptop `just diskstation-afp-mount -- --host DS1513` (optional `--afp-host` IPv4 / `--uri` for reach only); gio AFP |
 | SSH operator key / authorized_keys | SSH agent + host-local | host-local overlay (not public `hosts/`) | sshd / deploy lockout check |
 | Machine xAI console API key (grok-oss on surmount-1) | laptop L0 staging under `$GROK_HOME/l0-remote-console-key/<host>/` (never git) | `/home/grok/.grok/console.env` (`XAI_API_KEY`, mode **0600**) plus `/home/grok/.grok/machine-console-auth.toml` (`preferred_method = "api_key"` only; no key bytes) | guest grok-oss TUI. **Console API credits**, not included SuperGrok period limits, not SuperGrok dollar credits. Guest has no git and no GitHub SSH. Signed commits stay on the laptop. L0 workflow is grok-oss `remote-1`. See also [OPS.md](OPS.md) |
+| Bus relay webhook HMAC key | operator-held; rotate on the mail host | **durable** `/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec` (**root:root** **0400**; never git; never `/nix/store`) | `surmount-bus-relay` via systemd `LoadCredential=webhook-key:...` only. Horizon holds no webhook key. See [bus-relay.md](bus-relay.md) |
 | LUKS unlock | separate | initrd (not Secret Service as sole unlock without explicit design) | disk |
 | Mail user passwords | domain C (human track/share) | Stalwart engine (hashes) | not deploy bridge v1 |
 | Edge hostnames / LE email | optional note only | **host-local public config** (not Domain B secret) | `managementUi.acme.domains` / email; render via host profile (section 1.0.2) |
@@ -1269,3 +1275,40 @@ restic still worth enabling before real mail.
 | `nix run .#surmount-deploy-host` | Public tree sync + host-local; **opt-in** `--install-secrets` (S4) calls the bridge before rebuild; default off |
 | `nix run .#surmount-host-cutover` | A0+V5 compose (inventory, install plan, ACME parents, optional `--host-profile` / `--free-443` / VW enable, smoke) |
 | crate tests in `checks.*.ci` | Hermetic red/green contracts for those bins (no live keyring/host) |
+| `modules/bus-relay.nix` | Webhook HMAC key: host path, `LoadCredential` only, `check-key-file` on activation and ExecStartPre |
+| `nix run .#surmount-bus-relay -- rotate-key --path ...` | Install or rotate that key from stdin as root on surmount-1. Living doc: [bus-relay.md](bus-relay.md) |
+
+---
+
+## 11. Bus relay webhook signing key
+
+The only secret for the Grok OSS session bus on surmount-1 is the shared
+HMAC key. Living operator doc: [bus-relay.md](bus-relay.md).
+
+| Fact | Value |
+|------|-------|
+| Path | `/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec` |
+| Owner:group | `root:root` |
+| Mode | `0400` |
+| Git | Never. Not plaintext, not ciphertext. |
+| `/nix/store` | Never. Eval refuses a store path. The option is a string, never a Nix path literal. |
+| How the unit reads it | systemd `LoadCredential=webhook-key:<path>` only. `serve` requires `CREDENTIALS_DIRECTORY`. |
+
+Place the key on surmount-1, then enable `surmount.busRelay.enable` from
+the private overlay on horizon at
+`~/.local/share/surmount/host-local/` (directory, not a hostname). Deploy
+copies that directory to `/root/surmount-server/host-local/` on
+surmount-1. Do not paste host-local contents here.
+
+Activation and `ExecStartPre` run `surmount-bus-relay check-key-file`.
+A missing file, a symlink, a non-`root:root` owner, or a mode other
+than `0400` fails closed. Rotate as root on surmount-1 with the new
+key on stdin:
+
+```bash
+nix run .#surmount-bus-relay -- rotate-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
+```
+
+Then restart `surmount-bus-relay.service` so LoadCredential picks up
+the new file. Horizon holds no webhook key. Webhook URLs are not
+secrets.

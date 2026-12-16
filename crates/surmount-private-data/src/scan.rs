@@ -82,11 +82,23 @@ fn scan_text(rel: &str, text: &str, gate: Gate) -> Vec<Hit> {
     if has_pem_private_key(text) {
         push(&mut hits, "pem-or-openssh-private-key");
     }
+    if has_pgp_private_key(text) {
+        push(&mut hits, "pgp-private-key");
+    }
+    if has_nix_store_secret_key(text) {
+        push(&mut hits, "nix-store-secret-key");
+    }
     if has_age_secret_key(text) {
         push(&mut hits, "age-secret-key");
     }
     if has_api_token_shape(text) {
         push(&mut hits, "api-token-shape");
+    }
+    if has_aws_secret_access_key_shape(text) {
+        push(&mut hits, "aws-secret-access-key-shape");
+    }
+    if has_high_entropy_blob(text) {
+        push(&mut hits, "high-entropy-blob");
     }
     if has_nostr_nsec(text) {
         push(&mut hits, "nostr-nsec");
@@ -173,6 +185,70 @@ fn has_pem_private_key(text: &str) -> bool {
     false
 }
 
+/// Assemble OpenPGP private-key armor at runtime so this source never
+/// contains a contiguous matchable header.
+fn pgp_armor_begin(kind: &str) -> String {
+    let dashes = "-".repeat(5);
+    let mut s = String::with_capacity(40);
+    s.push_str(&dashes);
+    s.push_str("BEGIN");
+    s.push(' ');
+    s.push_str("PGP");
+    s.push(' ');
+    s.push_str(kind);
+    s.push(' ');
+    s.push_str("KEY");
+    s.push(' ');
+    s.push_str("BLOCK");
+    s.push_str(&dashes);
+    s
+}
+
+fn has_pgp_private_key(text: &str) -> bool {
+    text.contains(&pgp_armor_begin("PRIVATE")) || text.contains(&pgp_armor_begin("SECRET"))
+}
+
+/// Nix secret-key file: `name-N:` plus >= 80 base64 chars (64-byte secret).
+/// Public signing keys are ~43 chars and must not match.
+fn has_nix_store_secret_key(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b':' && i > 0 {
+            let mut k = i;
+            while k > 0 && b[k - 1].is_ascii_digit() {
+                k -= 1;
+            }
+            if k != i && k > 0 && b[k - 1] == b'-' {
+                let mut n = k - 1;
+                while n > 0
+                    && (b[n - 1].is_ascii_alphanumeric() || matches!(b[n - 1], b'.' | b'_' | b'-'))
+                {
+                    n -= 1;
+                }
+                let name_ok =
+                    n < k - 1 && (n == 0 || !is_word_byte(b[n.saturating_sub(1)]) || n == 0);
+                let name_ok = name_ok && (n == 0 || !is_word_byte(b[n - 1]));
+                if name_ok && k > n {
+                    let payload_start = i + 1;
+                    let payload_end = consume_while(b, payload_start, |c| {
+                        c.is_ascii_alphanumeric() || c == b'+' || c == b'/'
+                    });
+                    let mut pad = payload_end;
+                    while pad < b.len() && b[pad] == b'=' {
+                        pad += 1;
+                    }
+                    if payload_end - payload_start >= 80 && bounded_at(b, n, pad) {
+                        return true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn has_age_secret_key(text: &str) -> bool {
     const PREFIX: &str = "AGE-SECRET-KEY-1";
     let mut from = 0;
@@ -226,11 +302,21 @@ fn consume_while(bytes: &[u8], mut i: usize, pred: impl Fn(u8) -> bool) -> usize
     i
 }
 
+fn has_prefixed_alnum(b: &[u8], prefix: &[u8], min_rest: usize) -> bool {
+    for start in find_prefix(b, prefix) {
+        let end = consume_while(b, start + prefix.len(), |c| c.is_ascii_alphanumeric());
+        if end >= start + prefix.len() + min_rest && bounded_at(b, start, end) {
+            return true;
+        }
+    }
+    false
+}
+
 fn has_api_token_shape(text: &str) -> bool {
     let b = text.as_bytes();
-    for start in find_prefix(b, b"ghp_") {
-        let end = consume_while(b, start + 4, |c| c.is_ascii_alphanumeric());
-        if end >= start + 4 + 20 && bounded_at(b, start, end) {
+    // GitHub classic / OAuth / user-to-server / refresh / Actions (ghs_).
+    for prefix in [b"ghp_".as_slice(), b"gho_", b"ghu_", b"ghr_", b"ghs_"] {
+        if has_prefixed_alnum(b, prefix, 20) {
             return true;
         }
     }
@@ -240,18 +326,27 @@ fn has_api_token_shape(text: &str) -> bool {
             return true;
         }
     }
-    for start in find_prefix(b, b"sk_live_") {
-        let end = consume_while(b, start + 8, |c| c.is_ascii_alphanumeric());
-        if end >= start + 8 + 16 && bounded_at(b, start, end) {
-            return true;
-        }
+    if has_prefixed_alnum(b, b"sk_live_", 16) {
+        return true;
     }
-    for start in find_prefix(b, b"AKIA") {
-        let end = consume_while(b, start + 4, |c| {
-            c.is_ascii_uppercase() || c.is_ascii_digit()
-        });
-        if end == start + 4 + 16 && bounded_at(b, start, end) {
-            return true;
+    if has_prefixed_alnum(b, b"xai-", 20) {
+        return true;
+    }
+    if has_prefixed_alnum(b, b"glpat-", 20) {
+        return true;
+    }
+    if has_prefixed_alnum(b, b"npm_", 20) {
+        return true;
+    }
+    // AKIA / ASIA plus exactly 16 uppercase or digits (AWS access key id).
+    for prefix in [b"AKIA".as_slice(), b"ASIA"] {
+        for start in find_prefix(b, prefix) {
+            let end = consume_while(b, start + prefix.len(), |c| {
+                c.is_ascii_uppercase() || c.is_ascii_digit()
+            });
+            if end == start + prefix.len() + 16 && bounded_at(b, start, end) {
+                return true;
+            }
         }
     }
     // xox[baprs]-[A-Za-z0-9-]{10,}
@@ -269,6 +364,230 @@ fn has_api_token_shape(text: &str) -> bool {
         }
     }
     false
+}
+
+fn is_hex_body(v: &[u8]) -> bool {
+    !v.is_empty() && v.iter().all(|c| c.is_ascii_hexdigit())
+}
+
+fn has_upper_lower_digit(v: &[u8]) -> bool {
+    let mut up = false;
+    let mut lo = false;
+    let mut dig = false;
+    for &c in v {
+        up |= c.is_ascii_uppercase();
+        lo |= c.is_ascii_lowercase();
+        dig |= c.is_ascii_digit();
+    }
+    up && lo && dig
+}
+
+/// AWS secret access key: exactly 40 mixed-case alphanumerics, not hex-only.
+fn has_aws_secret_access_key_shape(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_alphanumeric() {
+            let start = i;
+            i = consume_while(b, i, |c| c.is_ascii_alphanumeric());
+            if i - start == 40
+                && bounded_at(b, start, i)
+                && has_upper_lower_digit(&b[start..i])
+                && !is_hex_body(&b[start..i])
+                && !sri_prefixed(b, start)
+            {
+                return true;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn is_entropy_body_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'+' || c == b'/'
+}
+
+fn sri_prefixed(b: &[u8], start: usize) -> bool {
+    const PREFIXES: [&[u8]; 5] = [b"sha256-", b"sha512-", b"sha384-", b"sha1-", b"md5-"];
+    PREFIXES
+        .iter()
+        .any(|p| start >= p.len() && &b[start - p.len()..start] == *p)
+}
+
+fn strip_b64_pad(v: &[u8]) -> &[u8] {
+    let mut end = v.len();
+    while end > 0 && v[end - 1] == b'=' {
+        end -= 1;
+    }
+    &v[..end]
+}
+
+/// Ordered unique charset table: consecutive A-Z / a-z / 0-9 runs, optional
+/// `+` `/` leftovers. Password alphabets and store-name charsets, not secrets.
+/// Built by walking runs so this source is not itself a 62-byte mixed blob.
+fn is_character_alphabet(body: &[u8]) -> bool {
+    if body.len() < 26 {
+        return false;
+    }
+    let mut seen = [false; 256];
+    for &c in body {
+        if seen[c as usize] {
+            return false;
+        }
+        seen[c as usize] = true;
+    }
+    let class = |c: u8| -> u8 {
+        if c.is_ascii_uppercase() {
+            1
+        } else if c.is_ascii_lowercase() {
+            2
+        } else if c.is_ascii_digit() {
+            3
+        } else {
+            4
+        }
+    };
+    let mut i = 0;
+    let mut full_letter = false;
+    while i < body.len() {
+        let c0 = class(body[i]);
+        let start = i;
+        i += 1;
+        while i < body.len() && class(body[i]) == c0 {
+            if c0 != 4 && body[i] != body[i - 1] + 1 {
+                return false;
+            }
+            i += 1;
+        }
+        let run = &body[start..i];
+        if matches!(c0, 1 | 2) && run.len() == 26 {
+            full_letter = true;
+        }
+    }
+    full_letter
+}
+
+/// Floor for a mixed-case high-entropy body (and for one `/`-separated
+/// path segment). Short Nix public signing keys (~43) stay under this.
+const HIGH_ENTROPY_MIN_BODY: usize = 48;
+
+/// High-entropy blob with no required nearby keyword. Floor 48 mixed-case
+/// body bytes so short Nix public signing keys (~43) and SRI sha256 bodies
+/// do not match. Hex-only checksums, `sha256-` SRI prefixes,
+/// `Owner/repo/<40-hex>` GitHub commit pins, GitHub blob/commit/tree/raw
+/// web URLs whose remaining path segments are each ordinary, absolute Unix
+/// paths whose every `/`-separated segment is ordinary, and ordered unique
+/// character alphabets (A-Z / a-z / 0-9 charset tables) are skipped.
+fn has_high_entropy_blob(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if is_entropy_body_byte(b[i]) {
+            let start = i;
+            i = consume_while(b, i, is_entropy_body_byte);
+            let mut end = i;
+            while end < b.len() && b[end] == b'=' {
+                end += 1;
+            }
+            i = end;
+            let body = strip_b64_pad(&b[start..end]);
+            if body.len() >= HIGH_ENTROPY_MIN_BODY
+                && has_upper_lower_digit(body)
+                && !is_hex_body(body)
+                && !sri_prefixed(b, start)
+                && !is_github_owner_repo_commit(body)
+                && !is_github_web_url_body(body)
+                && !is_absolute_unix_path_body(body)
+                && !is_character_alphabet(body)
+            {
+                return true;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// `Owner/repo/<40-hex>` (the body after `github:` because `:` is not an
+/// entropy byte). Public commit pins, not secrets.
+fn is_github_owner_repo_commit(body: &[u8]) -> bool {
+    let mut parts = body.split(|&c| c == b'/');
+    let Some(owner) = parts.next() else {
+        return false;
+    };
+    let Some(repo) = parts.next() else {
+        return false;
+    };
+    let Some(rev) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_some() {
+        return false;
+    }
+    fn ident(s: &[u8]) -> bool {
+        !s.is_empty()
+            && s.iter()
+                .all(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_' || *c == b'.')
+            && s.iter().any(|c| c.is_ascii_alphabetic())
+    }
+    ident(owner) && ident(repo) && rev.len() == 40 && is_hex_body(rev)
+}
+
+/// One `/`-separated path segment is ordinary when it would not itself be a
+/// high-entropy body: empty (leading `/`), below the 48-byte floor, hex-only
+/// (git revs), or long without mixed case and digits. A mixed-case 56-byte
+/// base64-with-digits segment is not ordinary.
+fn is_ordinary_path_segment(seg: &[u8]) -> bool {
+    if seg.is_empty() {
+        return true;
+    }
+    if is_hex_body(seg) {
+        return true;
+    }
+    if seg.len() < HIGH_ENTROPY_MIN_BODY {
+        return true;
+    }
+    !has_upper_lower_digit(seg)
+}
+
+/// `.../blob|commit|tree|raw/<40-hex>` GitHub web URLs, plus following
+/// segments that are each ordinary. Hyphens in the owner (`rust-lang`) split
+/// the entropy run, so this is not owner/repo/rev. A later secret-shaped
+/// segment after the rev is not exempt.
+fn is_github_web_url_body(body: &[u8]) -> bool {
+    for needle in [b"/commit/" as &[u8], b"/blob/", b"/tree/", b"/raw/"] {
+        let mut i = 0;
+        while i + needle.len() + 40 <= body.len() {
+            if body[i..].starts_with(needle) {
+                let hex = &body[i + needle.len()..i + needle.len() + 40];
+                if is_hex_body(hex) {
+                    let after = i + needle.len() + 40;
+                    if after == body.len() {
+                        return true;
+                    }
+                    if body[after] == b'/'
+                        && body[after + 1..]
+                            .split(|&c| c == b'/')
+                            .all(is_ordinary_path_segment)
+                    {
+                        return true;
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Absolute Unix path (`/var/lib/...`). `/` is a base64 byte, so a path is
+/// one entropy run. Exempt only when every `/`-separated segment is itself
+/// ordinary. A secret-shaped segment still matches.
+fn is_absolute_unix_path_body(body: &[u8]) -> bool {
+    body.first() == Some(&b'/') && body.split(|&c| c == b'/').all(is_ordinary_path_segment)
 }
 
 fn has_nostr_nsec(text: &str) -> bool {

@@ -386,21 +386,44 @@ fn cli_quoted_secret_on_secret_key_still_exits_1() {
     assert!(!stdout.contains("Zq81mXk0Pw"), "{stdout}");
 }
 
+fn hook_uncommented(text: &str) -> String {
+    text.lines()
+        .filter(|l| {
+            let t = l.trim();
+            !t.is_empty() && !t.starts_with('#')
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn pre_commit_hook_scans_private_data_and_does_not_invoke_nix() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../script/git-hooks/pre-commit");
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let live = hook_uncommented(&text);
     assert!(
-        text.contains("surmount-private-data") && text.contains("--staged"),
+        text.contains("surmount-private-data") && live.contains("--git-hook"),
         "hook must still run the private-data scan"
     );
     assert!(
-        text.contains("--help"),
-        "hook must probe the scanner before exec so a missing INTERP does not abort"
+        live.contains("docs/hygiene.md"),
+        "missing PATH must name docs/hygiene.md: {live}"
     );
     assert!(
-        text.contains("ld-linux-x86-64.so.2"),
-        "hook must retry a missing store INTERP via the system loader"
+        !live.contains("--help"),
+        "hook must not --help-probe before exec: {live}"
+    );
+    assert!(
+        !text.contains("--no-verify"),
+        "hook must not mention --no-verify: {text}"
+    );
+    assert!(
+        !text.contains("ld-linux-x86-64.so.2"),
+        "hook must not retry a missing INTERP via the system loader"
+    );
+    assert!(
+        !text.contains("crates/target"),
+        "hook must not walk crates/target: {text}"
     );
     for forbidden in [
         "nix run",
@@ -409,9 +432,11 @@ fn pre_commit_hook_scans_private_data_and_does_not_invoke_nix() {
         "nix eval",
         "nix shell",
         "perl",
+        "cargo install",
+        "cargo-install",
     ] {
         assert!(
-            !text.contains(forbidden),
+            !live.contains(forbidden),
             "hook must not invoke {forbidden}: {}",
             path.display()
         );
