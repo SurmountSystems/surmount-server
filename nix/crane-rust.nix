@@ -7,8 +7,11 @@
 # nix/horizon-substitutable-cargo.nix. nixpkgs-rust cargo 4w7i8bjh is
 # hydra 404; a from-source cargo-1.100.1 rebuild is dzcqnhga class and
 # pulls python3-*-env. Host-channel cargo 1.99.1 leaked
-# rustc-wrapper-1.99.1 into the mail-host wrap PATH. cargo-auditable
-# stays host-channel (narinfo 200). C libraries stay the caller pkgs.
+# rustc-wrapper-1.99.1 into the mail-host wrap PATH. rustfmt, clippy,
+# cargo-auditable and cargo-auditable-cargo-wrapper come from the caller
+# pkgs. Every caller passes a set with nix/horizon-rust-1.100.1-overlay.nix
+# (mkPkgsBare or nix/splora-web-nixpkgs.nix), where they are 1.100.1.
+# C libraries stay the caller pkgs.
 # overrideToolchain still supplies the joined toolchain for crate
 # builds. Mail-host overlay does not import this file.
 #
@@ -53,6 +56,9 @@ pkgs.extend (
     rustfmt = pkgs.rustfmt;
     clippy = pkgs.clippy;
     cargo-auditable = pkgs.cargo-auditable;
+    cargo-auditable-cargo-wrapper = pkgs.cargo-auditable-cargo-wrapper.override {
+      inherit cargo;
+    };
     buildPackages = prev.buildPackages // rustAttrs;
   }
 )

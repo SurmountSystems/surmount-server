@@ -349,6 +349,67 @@ let
     assert failedAssertions e == [ ];
     "t1c-mailbox-password-argon2id-readme-ok";
 
+  # SER-20: DMARC report clutter. The apply plan turns outbound DMARC failure
+  # (ruf) reports off and pins aggregate (rua) reports to daily. Every key must
+  # be a real DmarcReportSettings field (Stalwart v1.2.4, crates/registry/src/
+  # schema/structs.rs, struct DmarcReportSettings; docs
+  # https://stalw.art/docs/ref/object/dmarc-report-settings). A guessed key
+  # name fails here instead of at apply time on the host.
+  t1d-dmarc-report-settings-plan =
+    let
+      e = evalSurmount { };
+      etc = e.config.environment.etc;
+      planEntry = etc."surmount/stalwart/dmarc-report-settings.ndjson" or null;
+      readmeEntry = etc."surmount/stalwart/README-dmarc-reports.txt" or null;
+      planText = etcEntryText planEntry;
+      readmeText = etcEntryText readmeEntry;
+      ops = map builtins.fromJSON (builtins.filter (l: l != "") (lib.splitString "\n" planText));
+      op = builtins.head ops;
+      dmarcReportSettingsFields = [
+        "aggregateContactInfo"
+        "aggregateFromAddress"
+        "aggregateFromName"
+        "maxAggregateReportSize"
+        "aggregateOrgName"
+        "aggregateSendFrequency"
+        "aggregateDkimSignDomain"
+        "failureFromAddress"
+        "failureFromName"
+        "failureSendFrequency"
+        "failureDkimSignDomain"
+        "failureSubject"
+      ];
+    in
+    assert planEntry != null;
+    assert readmeEntry != null;
+    # One singleton update, no create/destroy, so a re-run converges.
+    assert builtins.length ops == 1;
+    assert op."@type" == "update";
+    assert op.object == "DmarcReportSettings";
+    assert builtins.all (k: builtins.elem k dmarcReportSettingsFields) (builtins.attrNames op.value);
+    # ruf off: Rate parsing rejects anything but a [count, period] pair
+    # (crates/common/src/expr/mod.rs, TryFrom<Variable> for Rate), so false
+    # means no failure report (crates/smtp/src/reporting/dmarc.rs).
+    assert op.value.failureSendFrequency == { "else" = "false"; };
+    # rua kept, daily, written as a bare constant (a quoted value disables it).
+    assert op.value.aggregateSendFrequency == { "else" = "daily"; };
+    # Sender addresses stay on the engine defaults.
+    assert !(op.value ? aggregateFromAddress);
+    assert !(op.value ? failureFromAddress);
+    assert lib.hasInfix "https://stalw.art/docs/ref/object/dmarc-report-settings" readmeText;
+    assert lib.hasInfix "https://stalw.art/docs/mta/reports/dmarc" readmeText;
+    assert lib.hasInfix
+      "stalwart-cli apply --file /etc/surmount/stalwart/dmarc-report-settings.ndjson --dry-run"
+      readmeText;
+    assert lib.hasInfix "stalwart-cli get DmarcReportSettings" readmeText;
+    # Bounce routing: the README says how to find the route that delivers
+    # noreply-dmarc, read-only, in the engine's own resolution order.
+    assert lib.hasInfix "noreply-dmarc@" readmeText;
+    assert lib.hasInfix "catchAllAddress" readmeText;
+    assert lib.hasInfix "https://stalw.art/docs/email/addresses/" readmeText;
+    assert failedAssertions e == [ ];
+    "t1d-dmarc-report-settings-plan-ok";
+
   t2-require-empty-paths-asserts =
     let
       e = evalSurmount {
@@ -5061,6 +5122,7 @@ let
     t1-defaults
     t1b-p1-free-443-plan-and-firewall
     t1c-mailbox-password-argon2id-readme
+    t1d-dmarc-report-settings-plan
     t2-require-empty-paths-asserts
     t3-bad-path-charset-asserts
     t4-require-paths-wires-check
@@ -5205,6 +5267,7 @@ in
   # Every test: the flake check forces this whole list.
   ok = results;
   inherit t41b-static-vhosts-default-proven-roots;
+  inherit t1d-dmarc-report-settings-plan;
   inherit
     t53-splora-ui-extra-groups-when-both-on
     t57-splora-remote-jsonrpc-no-local-datadir

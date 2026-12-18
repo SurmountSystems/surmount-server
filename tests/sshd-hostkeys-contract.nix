@@ -14,6 +14,10 @@ let
       modules = [
         ../modules/options.nix
         ../modules/hardening.nix
+        # modules/hardening.nix reads pkgs.surmountQemuGa, which only the
+        # mail-host overlay list defines. Take that list from the deployed
+        # config so this eval sees the same package set as mail-vps.
+        { nixpkgs.overlays = flake.nixosConfigurations.mail-vps.config.nixpkgs.overlays; }
         {
           system.stateVersion = "26.05";
           networking.hostName = "sshd-hostkeys-eval";

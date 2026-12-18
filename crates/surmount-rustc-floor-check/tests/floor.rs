@@ -4,10 +4,21 @@
 use std::path::PathBuf;
 
 use surmount_rustc_floor_check::{
-    A1_CARGO_1_99_1, A1_RUSTC_1_99_1, A1_RUSTC_WRAPPER_1_99_1, FIXTURE_CARGO_1_100_1,
-    FIXTURE_RUSTC_1_100_1, FIXTURE_RUSTC_WRAPPER_1_100_1, SPOOF_CARGO_1_100_1, SPOOF_RUSTC_1_100_1,
-    SPOOF_RUSTC_WRAPPER_1_100_1, Tool, check_listing_text, classify, fixture_allowed,
-    floor_violations, listing_meets_floor, read_listing_file, store_path_is_allowed,
+    A1_CARGO_1_99_1, A1_RUSTC_1_99_1, A1_RUSTC_WRAPPER_1_99_1, DrvNode,
+    FAKE_AUDITABLE_CARGO_1_99_1, FAKE_CARGO_1_99_1_DRV, FAKE_CLIPPY_1_99_1, FAKE_RUSTFMT_1_99_1,
+    FIXTURE_AUDITABLE_CARGO_1_100_1, FIXTURE_AUDITABLE_CARGO_1_100_1_DRV, FIXTURE_CARGO_1_100_1,
+    FIXTURE_CARGO_1_100_1_DRV, FIXTURE_CARGO_BOOTSTRAP_1_100_1_DRV, FIXTURE_CLIPPY_1_100_1,
+    FIXTURE_CLIPPY_1_100_1_DRV, FIXTURE_RUSTC_1_100_1, FIXTURE_RUSTC_1_100_1_DRV,
+    FIXTURE_RUSTC_WRAPPER_1_100_1, FIXTURE_RUSTFMT_1_100_1, FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV,
+    SPOOF_CARGO_1_100_1, SPOOF_CLIPPY_1_100_1_DRV, SPOOF_RUSTC_1_100_1,
+    SPOOF_RUSTC_WRAPPER_1_100_1, SPOOF_WRAPPER_OF_1_99_1_CARGO_DRV,
+    TRACE_AUDITABLE_CARGO_1_99_1_DRV, TRACE_AUDITABLE_CARGO_BOOTSTRAP_1_99_1_DRV,
+    TRACE_CARGO_1_99_1_DRV, TRACE_CARGO_BOOTSTRAP_1_99_1_DRV, TRACE_CLIPPY_1_99_1_DRV,
+    TRACE_RUSTC_1_99_1_DRV, TRACE_RUSTC_BOOTSTRAP_1_99_1_DRV,
+    TRACE_RUSTC_BOOTSTRAP_WRAPPER_1_99_1_DRV, TRACE_RUSTC_WRAPPER_1_99_1_DRV,
+    TRACE_RUSTFMT_1_99_1_DRV, TRACE_TOPLEVEL_DRV, Tool, allowed_set_from_text, check_listing_text,
+    classify, drv_graph, drv_refs, fixture_allowed, floor_violations, listing_meets_floor,
+    parse_references_graph, read_listing_file, render_references_graph, store_path_is_allowed,
 };
 
 fn testdata() -> PathBuf {
@@ -196,4 +207,355 @@ fn prefix_pin_nested_bin_listing_passes_floor() {
         "nested /bin under fixture pins must pass: {:?}",
         floor_violations(&text, &pin)
     );
+}
+
+// Build-time .drv graph and clippy/rustfmt/auditable-cargo floor.
+
+fn allowed_file(name: &str) -> std::collections::HashSet<String> {
+    allowed_set_from_text(&load(name))
+}
+
+#[test]
+fn clippy_1_99_1_basename_is_flagged() {
+    let (tool, ver) = classify("clippy-1.99.1").expect("clippy-1.99.1 must be classified");
+    assert_eq!(tool, Tool::Clippy);
+    assert_eq!(ver, "1.99.1");
+}
+
+#[test]
+fn rustfmt_1_99_1_basename_is_flagged() {
+    let (tool, ver) = classify("rustfmt-1.99.1").expect("rustfmt-1.99.1 must be classified");
+    assert_eq!(tool, Tool::Rustfmt);
+    assert_eq!(ver, "1.99.1");
+}
+
+#[test]
+fn auditable_cargo_1_99_1_basename_is_flagged_as_auditable_cargo() {
+    let (tool, ver) =
+        classify("auditable-cargo-1.99.1").expect("auditable-cargo-1.99.1 must be classified");
+    assert_eq!(tool, Tool::AuditableCargo);
+    assert_eq!(ver, "1.99.1");
+}
+
+#[test]
+fn bootstrap_1_99_1_toolchain_basenames_are_flagged() {
+    for (name, want) in [
+        ("rustc-bootstrap-1.99.1", Tool::Rustc),
+        ("rustc-bootstrap-wrapper-1.99.1", Tool::RustcWrapper),
+        ("cargo-bootstrap-1.99.1", Tool::Cargo),
+        ("auditable-cargo-bootstrap-1.99.1", Tool::AuditableCargo),
+    ] {
+        let (tool, ver) = classify(name).unwrap_or_else(|| panic!("{name} must be classified"));
+        assert_eq!(tool, want, "{name}");
+        assert_eq!(ver, "1.99.1", "{name}");
+    }
+}
+
+#[test]
+fn drv_suffix_is_not_part_of_reported_version() {
+    for (name, want) in [
+        ("rustc-1.99.1.drv", Tool::Rustc),
+        ("clippy-1.99.1.drv", Tool::Clippy),
+        ("rustfmt-1.99.1.drv", Tool::Rustfmt),
+        ("auditable-cargo-1.99.1.drv", Tool::AuditableCargo),
+    ] {
+        let (tool, ver) = classify(name).unwrap_or_else(|| panic!("{name} must be classified"));
+        assert_eq!(tool, want, "{name}");
+        assert_eq!(ver, "1.99.1", "{name}");
+    }
+}
+
+#[test]
+fn cargo_auditable_tool_and_unrelated_names_are_ignored() {
+    for name in [
+        "cargo-auditable-0.7.7",
+        "cargo-auditable-bootstrap-0.7.7",
+        "cargo-auditable-0.7.7.drv",
+        "clippy-driver",
+        "rustfmt-src-1.99.1",
+        "rust-1.99.1-x86_64-unknown-linux-gnu.tar.gz.drv",
+    ] {
+        assert_eq!(classify(name), None, "{name}");
+    }
+}
+
+#[test]
+fn new_tools_1_99_1_listing_fails_floor() {
+    let text = load("tools-1.99.1.txt");
+    let hits = floor_violations(&text, &allowed_file("allowed-1.100.1.txt"));
+    let tools: Vec<_> = hits.iter().map(|h| h.tool).collect();
+    assert_eq!(hits.len(), 3, "{hits:?}");
+    assert!(tools.contains(&Tool::Clippy), "{hits:?}");
+    assert!(tools.contains(&Tool::Rustfmt), "{hits:?}");
+    assert!(tools.contains(&Tool::AuditableCargo), "{hits:?}");
+    let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert!(paths.contains(&FAKE_CLIPPY_1_99_1), "{hits:?}");
+    assert!(paths.contains(&FAKE_RUSTFMT_1_99_1), "{hits:?}");
+    assert!(paths.contains(&FAKE_AUDITABLE_CARGO_1_99_1), "{hits:?}");
+}
+
+#[test]
+fn pinned_clippy_rustfmt_auditable_cargo_1_100_1_pass_identity() {
+    let text = load("tools-1.100.1.txt");
+    let pin = allowed_file("allowed-1.100.1.txt");
+    assert!(pin.contains(FIXTURE_CLIPPY_1_100_1));
+    assert!(pin.contains(FIXTURE_RUSTFMT_1_100_1));
+    assert!(pin.contains(FIXTURE_AUDITABLE_CARGO_1_100_1));
+    assert!(
+        listing_meets_floor(&text, &pin).is_ok(),
+        "{:?}",
+        floor_violations(&text, &pin)
+    );
+    assert!(
+        listing_meets_floor(&format!("{FAKE_CLIPPY_1_99_1}\n"), &pin).is_err(),
+        "clippy-1.99.1 is not a pin"
+    );
+}
+
+#[test]
+fn build_graph_with_1_99_1_drvs_fails_floor() {
+    let text = load("drv-graph-1.99.1.txt");
+    assert!(text.contains(TRACE_TOPLEVEL_DRV));
+    let hits = floor_violations(&text, &allowed_file("allowed-graph-1.100.1.txt"));
+    let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
+    for want in [
+        TRACE_RUSTC_1_99_1_DRV,
+        TRACE_RUSTC_WRAPPER_1_99_1_DRV,
+        TRACE_CARGO_1_99_1_DRV,
+        TRACE_CLIPPY_1_99_1_DRV,
+        TRACE_RUSTFMT_1_99_1_DRV,
+        TRACE_AUDITABLE_CARGO_1_99_1_DRV,
+        TRACE_RUSTC_BOOTSTRAP_1_99_1_DRV,
+        TRACE_RUSTC_BOOTSTRAP_WRAPPER_1_99_1_DRV,
+        TRACE_CARGO_BOOTSTRAP_1_99_1_DRV,
+        TRACE_AUDITABLE_CARGO_BOOTSTRAP_1_99_1_DRV,
+    ] {
+        assert!(paths.contains(&want), "{want} must fail: {hits:?}");
+    }
+    assert!(
+        hits.iter()
+            .all(|h| h.version == "1.99.1" || h.version == "1.99.1-src.tar.gz"),
+        "every build-graph hit is 1.99.1 without .drv: {hits:?}"
+    );
+    // 15 toolchain drvs plus the rustc-1.99.1-src.tar.gz source FOD. The
+    // rust-1.99.1 dist tarball name is not a tool prefix.
+    assert_eq!(hits.len(), 16, "{hits:?}");
+}
+
+#[test]
+fn build_graph_of_pinned_drvs_passes_floor() {
+    let text = load("drv-graph-1.100.1.txt");
+    let pin = allowed_file("allowed-graph-1.100.1.txt");
+    assert!(pin.contains(FIXTURE_RUSTC_1_100_1_DRV));
+    assert!(pin.contains(FIXTURE_CLIPPY_1_100_1_DRV));
+    assert!(pin.contains(FIXTURE_AUDITABLE_CARGO_1_100_1_DRV));
+    assert!(pin.contains(FIXTURE_CARGO_BOOTSTRAP_1_100_1_DRV));
+    assert!(
+        listing_meets_floor(&text, &pin).is_ok(),
+        "{:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn build_graph_1_100_1_drv_with_unpinned_hash_fails_identity() {
+    let pin = allowed_file("allowed-graph-1.100.1.txt");
+    let text = format!("{SPOOF_CLIPPY_1_100_1_DRV}\n\n0\n");
+    let hits = floor_violations(&text, &pin);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].tool, Tool::Clippy);
+    assert_eq!(hits[0].path, SPOOF_CLIPPY_1_100_1_DRV);
+}
+
+#[test]
+fn references_graph_parses_export_references_graph_format() {
+    let text = load("drv-graph-wrapper-pinned.txt");
+    let g = parse_references_graph(&text).expect("exportReferencesGraph format");
+    assert_eq!(g.len(), 4, "{g:?}");
+    let refs = g
+        .get(FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV)
+        .expect("wrapper entry");
+    assert!(refs.contains(&FIXTURE_CARGO_1_100_1_DRV), "{refs:?}");
+}
+
+#[test]
+fn references_graph_rejects_a_plain_listing() {
+    assert!(parse_references_graph(&load("floor-1.100.1.txt")).is_none());
+    assert!(parse_references_graph(&load("why-depends-wrapper.txt")).is_none());
+}
+
+#[test]
+fn auditable_cargo_wrapper_of_pinned_cargo_passes_build_graph() {
+    let text = load("drv-graph-wrapper-pinned.txt");
+    let pin = allowed_file("allowed-graph-1.100.1.txt");
+    assert!(!pin.contains(FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV));
+    assert!(pin.contains(FIXTURE_CARGO_1_100_1_DRV));
+    assert!(
+        listing_meets_floor(&text, &pin).is_ok(),
+        "a wrapper whose every toolchain input is pinned passes: {:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn auditable_cargo_wrapper_of_1_99_1_cargo_fails_build_graph() {
+    let text = load("drv-graph-wrapper-1.99.1.txt");
+    let hits = floor_violations(&text, &allowed_file("allowed-graph-1.100.1.txt"));
+    let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert!(
+        paths.contains(&SPOOF_WRAPPER_OF_1_99_1_CARGO_DRV),
+        "{hits:?}"
+    );
+    assert!(paths.contains(&FAKE_CARGO_1_99_1_DRV), "{hits:?}");
+    assert_eq!(hits.len(), 2, "{hits:?}");
+}
+
+#[test]
+fn auditable_cargo_wrapper_is_not_exempt_in_a_plain_listing() {
+    let pin = allowed_file("allowed-graph-1.100.1.txt");
+    let text = format!("{FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV}\n{FIXTURE_CARGO_1_100_1_DRV}\n");
+    let hits = floor_violations(&text, &pin);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].path, FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV);
+}
+
+// Build-time .drv graph walked from the .drv files themselves (the ELF
+// is the builder; the toplevel .drv closure is in its sandbox).
+
+const LIBRSVG_DRV: &str = "/nix/store/oooooooooooooooooooooooooooooooo-librsvg-2.63.4.drv";
+const TOP_DRV: &str = "/nix/store/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-nixos-system-surmount-1-27.05.20261214.f56b719.drv";
+const PIN_WRAPPER_DRV: &str =
+    "/nix/store/xq58d0dg0lxf9mj9602nlrid62g27k4h-rustc-wrapper-1.100.1.drv";
+const PIN_RUSTC_DRV: &str = "/nix/store/kad7s2r639gq19xl2acjlb3whag6d6cv-rustc-1.100.1.drv";
+const PIN_BOOTSTRAP_DRV: &str =
+    "/nix/store/q3c5br1z7733gb67g07rs4alxfy89x59-rustc-bootstrap-1.100.1.drv";
+
+fn aterm(inputs: &[&str]) -> String {
+    let ins: Vec<String> = inputs
+        .iter()
+        .map(|p| format!("(\"{p}\",[\"out\"])"))
+        .collect();
+    format!(
+        "Derive([(\"out\",\"/nix/store/oooooooooooooooooooooooooooooooo-out\",\"\",\"\")],[{}],[],\"x86_64-linux\",\"b\",[],[])",
+        ins.join(",")
+    )
+}
+
+fn fake_store() -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::from([
+        (TOP_DRV.to_string(), aterm(&[LIBRSVG_DRV])),
+        (LIBRSVG_DRV.to_string(), load("librsvg-1.99.1-drv.txt")),
+        (
+            TRACE_AUDITABLE_CARGO_1_99_1_DRV.to_string(),
+            aterm(&[TRACE_CARGO_1_99_1_DRV]),
+        ),
+        (TRACE_CARGO_1_99_1_DRV.to_string(), aterm(&[])),
+        (PIN_WRAPPER_DRV.to_string(), aterm(&[PIN_RUSTC_DRV])),
+        (PIN_RUSTC_DRV.to_string(), aterm(&[PIN_BOOTSTRAP_DRV])),
+        (PIN_BOOTSTRAP_DRV.to_string(), aterm(&[])),
+    ])
+}
+
+fn reader(
+    store: std::collections::HashMap<String, String>,
+) -> impl FnMut(&str) -> Result<String, surmount_rustc_floor_check::FloorError> {
+    move |p: &str| {
+        store
+            .get(p)
+            .cloned()
+            .ok_or_else(|| surmount_rustc_floor_check::FloorError {
+                message: format!("missing {p}"),
+                exit_code: 1,
+            })
+    }
+}
+
+#[test]
+fn drv_refs_reads_input_drvs_from_aterm() {
+    let text = load("librsvg-1.99.1-drv.txt");
+    let refs = drv_refs(&text);
+    assert_eq!(
+        refs,
+        vec![
+            TRACE_AUDITABLE_CARGO_1_99_1_DRV,
+            PIN_WRAPPER_DRV,
+            PIN_RUSTC_DRV
+        ],
+        "inputDrvs, then .drv input srcs, each once; outputs and plain srcs are not refs"
+    );
+}
+
+#[test]
+fn drv_graph_walks_input_drvs_transitively() {
+    let nodes = drv_graph(&[TOP_DRV.to_string()], reader(fake_store())).unwrap();
+    let paths: Vec<_> = nodes.iter().map(|n| n.path.as_str()).collect();
+    for want in [
+        TOP_DRV,
+        LIBRSVG_DRV,
+        TRACE_AUDITABLE_CARGO_1_99_1_DRV,
+        TRACE_CARGO_1_99_1_DRV,
+        PIN_WRAPPER_DRV,
+        PIN_RUSTC_DRV,
+        PIN_BOOTSTRAP_DRV,
+    ] {
+        assert!(paths.contains(&want), "{want}: {paths:?}");
+    }
+    assert_eq!(nodes.len(), 7, "each .drv once: {paths:?}");
+    assert_eq!(nodes[0].path, TOP_DRV);
+    assert_eq!(nodes[0].refs, vec![LIBRSVG_DRV.to_string()]);
+}
+
+#[test]
+fn drv_graph_missing_drv_is_an_error() {
+    let mut store = fake_store();
+    store.remove(TRACE_CARGO_1_99_1_DRV);
+    let err = drv_graph(&[TOP_DRV.to_string()], reader(store)).unwrap_err();
+    assert!(
+        err.message.contains(TRACE_CARGO_1_99_1_DRV),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn rendered_drv_graph_of_1_99_1_toplevel_fails_floor() {
+    let top = drv_graph(&[TOP_DRV.to_string()], reader(fake_store())).unwrap();
+    let pinned = drv_graph(&[PIN_WRAPPER_DRV.to_string()], reader(fake_store())).unwrap();
+    let text = render_references_graph(&top);
+    let allowed = allowed_set_from_text(&render_references_graph(&pinned));
+    assert!(allowed.contains(PIN_BOOTSTRAP_DRV), "{allowed:?}");
+    let hits = floor_violations(&text, &allowed);
+    let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        vec![TRACE_AUDITABLE_CARGO_1_99_1_DRV, TRACE_CARGO_1_99_1_DRV],
+        "{hits:?}"
+    );
+}
+
+#[test]
+fn rendered_drv_graph_of_pinned_toolchain_passes_floor() {
+    let pinned = drv_graph(&[PIN_WRAPPER_DRV.to_string()], reader(fake_store())).unwrap();
+    let text = render_references_graph(&pinned);
+    assert!(parse_references_graph(&text).is_some(), "{text}");
+    let allowed = allowed_set_from_text(&text);
+    assert!(listing_meets_floor(&text, &allowed).is_ok());
+}
+
+#[test]
+fn rendered_drv_graph_round_trips_through_the_parser() {
+    let nodes = vec![
+        DrvNode {
+            path: PIN_WRAPPER_DRV.to_string(),
+            refs: vec![PIN_RUSTC_DRV.to_string()],
+        },
+        DrvNode {
+            path: PIN_RUSTC_DRV.to_string(),
+            refs: vec![],
+        },
+    ];
+    let text = render_references_graph(&nodes);
+    let g = parse_references_graph(&text).expect("graph");
+    assert_eq!(g.get(PIN_WRAPPER_DRV), Some(&vec![PIN_RUSTC_DRV]));
+    assert_eq!(g.get(PIN_RUSTC_DRV), Some(&vec![]));
 }

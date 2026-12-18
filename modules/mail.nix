@@ -82,6 +82,25 @@ let
     }
     + "\n";
 
+  # Outbound DMARC reports (SER-20). One singleton update, so a re-run
+  # converges. Inline text so flake eval does not depend on a new untracked
+  # source file. Operator-run, not auto-applied (needs an admin token).
+  # failureSendFrequency "false" turns ruf (failure) reports off. Aggregate
+  # (rua) reports stay daily; the constant is bare, not quoted. Both are
+  # DmarcReportSettings fields in Stalwart 1.2.4. See README-dmarc-reports.txt.
+  # Docs: https://stalw.art/docs/ref/object/dmarc-report-settings
+  #       https://stalw.art/docs/mta/reports/dmarc
+  dmarcReportSettingsPlan =
+    builtins.toJSON {
+      "@type" = "update";
+      object = "DmarcReportSettings";
+      value = {
+        failureSendFrequency."else" = "false";
+        aggregateSendFrequency."else" = "daily";
+      };
+    }
+    + "\n";
+
   # pkgs/build-support/trivial-builders/default.nix reads
   # shellcheck-minimal.compiler inside writeShellApplication. The
   # pre-switch option default calls that helper. This script does not.
@@ -301,6 +320,80 @@ in
                   https://stalw.art/docs/ref/object/allowed-ip/
                   https://stalw.art/docs/faq/networking/
                   (accessed: 2026-12-07)
+          '';
+          # Operator-run, not auto-applied (needs an admin token). Keys are the
+          # DmarcReportSettings fields of Stalwart 1.2.4 (see the README below).
+          "surmount/stalwart/dmarc-report-settings.ndjson".text = dmarcReportSettingsPlan;
+          "surmount/stalwart/README-dmarc-reports.txt".text = ''
+            DMARC report clutter at noreply-dmarc (SER-20)
+
+            Problem (read 2026-12-16 from DNS and the Stalwart 1.2.4 source):
+            Stalwart sends DMARC failure (ruf) reports and aggregate (rua) reports
+            from noreply-dmarc@ the report domain. Popmenu publishes
+            p=reject; ruf=mailto:dmarc@popmenu.com; fo=1 and that mailbox is full
+            (554 5.2.2), so each failure report bounces back to noreply-dmarc@.
+
+            What the plan changes (DmarcReportSettings singleton, one update):
+
+              failureSendFrequency   {"else":"false"}   no ruf reports at all
+              aggregateSendFrequency {"else":"daily"}   rua reports kept, daily
+
+            Why these values:
+              - failureSendFrequency: the docs say "false disables failure
+                reports". In v1.2.4 the field is parsed as a Rate, and only a
+                [count, period] pair parses (crates/common/src/expr/mod.rs,
+                TryFrom<Variable> for Rate), and the failure branch needs that
+                Rate (crates/smtp/src/reporting/dmarc.rs, send_dmarc_report).
+              - aggregateSendFrequency: constants are written bare. A quoted
+                value is not a valid frequency and silently disables reports.
+              - Aggregate reports cannot be limited to mail that passed SPF or
+                DKIM. The field is evaluated per received message with only
+                session variables (sender, sender_domain, rcpt, rcpt_domain,
+                remote_ip, listener, asn, country and similar), never an SPF,
+                DKIM or DMARC result, and v1.2.4 records every message that asks
+                for reports. There is no setting for it.
+
+            Docs: https://stalw.art/docs/ref/object/dmarc-report-settings
+                  https://stalw.art/docs/mta/reports/dmarc
+                  https://stalw.art/docs/mta/reports/overview
+                  Source tag v1.2.4 (efe45e298babd96a7c20118bdb465990ff73a754),
+                  mail-auth 0.17.x failure_report() for the fo= logic
+                  (accessed: 2026-12-16)
+
+            Apply (operator, on the host, with a Stalwart-accepted token):
+
+              export STALWART_URL=http://127.0.0.1:8080
+              stalwart-cli apply --file /etc/surmount/stalwart/dmarc-report-settings.ndjson --dry-run
+              stalwart-cli apply --file /etc/surmount/stalwart/dmarc-report-settings.ndjson
+              stalwart-cli create Action/ReloadSettings
+              stalwart-cli get DmarcReportSettings --fields failureSendFrequency,aggregateSendFrequency --json
+
+            Bounces already addressed to noreply-dmarc@:
+            A failed report makes Stalwart build a DSN to the report's return path,
+            noreply-dmarc@ the report domain. The DSN recipient goes through the
+            same resolution as inbound mail (crates/smtp/src/queue/spool.rs,
+            expand_and_add_recipient calls rcpt_resolve with catch-all allowed).
+            The order is: account address or alias, mailing list, then the
+            domain catchAllAddress, then unknown (dropped as a double bounce).
+            So a bounce can only reach a mailbox through one of the first three.
+            The registry is not in this repo, so find which one on the host
+            (read-only):
+
+              stalwart-cli query Domain --fields id,name,catchAllAddress --json
+              stalwart-cli query Account --fields id,name,aliases --json
+              stalwart-cli query MailingList --fields id,name,aliases,recipients --json
+
+            Look for noreply-dmarc in any aliases, and for a non-empty
+            catchAllAddress on the report domain. Remove that alias or list. If
+            it is the catch-all, every unknown local address lands there, so
+            clearing it is a policy choice for the operator, not a default.
+            Once ruf is off, only aggregate reports to rua addresses that reject
+            or no longer exist can still bounce. The other report senders use
+            noreply-dkim@, noreply-spf@ and noreply-tls@ with the same routing
+            and are unchanged here.
+
+            Docs: https://stalw.art/docs/email/addresses/
+                  (accessed: 2026-12-16)
           '';
         }
         (lib.mkIf (spamFilter != null) {

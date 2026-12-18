@@ -10,12 +10,16 @@
 # references, so the binary runs wherever the closure is copied.
 #
 # Do not apply glibc-2.44-overlay.nix. Host nixpkgs glibc is already 2.44.
-{
-  nixpkgs,
-  system,
-}:
+#
+# pkgs is mkPkgsBare (host channel plus nix/horizon-rust-1.100.1-overlay.nix).
+# A plain import nixpkgs built the nix-2.36.0 manual and functional tests
+# (mdbook, git, mercurial, maturin, ast-serialize) with host-channel rust
+# 1.99.1. With the overlay those builders take rust 1.100.1, so
+# nix-2.36.0 is a local build, not a cache.nixos.org substitute.
+#
+# Call as: import ./deploy-host-nix.nix { pkgs = mkPkgsBare system; }
+{ pkgs }:
 let
-  pkgs = import nixpkgs { inherit system; };
   nix = pkgs.nixVersions.nix_2_36;
   isDeterminate =
     builtins.match ".*[Dd]eterminate.*" (nix.name or "") != null

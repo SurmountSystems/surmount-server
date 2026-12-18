@@ -70,23 +70,74 @@ rec {
 
   startsDigit = s: s != "" && builtins.match "[0-9].*" s != null;
 
-  classify =
+  # Mirror of TOOL_PREFIXES in the floor ELF, longest prefix first. A
+  # trailing .drv is stripped so build-time .drv graph names classify too.
+  toolPrefixes = [
+    {
+      prefix = "auditable-cargo-bootstrap-";
+      tool = "auditable-cargo";
+    }
+    {
+      prefix = "rustc-bootstrap-wrapper-";
+      tool = "rustc-wrapper";
+    }
+    {
+      prefix = "auditable-cargo-";
+      tool = "auditable-cargo";
+    }
+    {
+      prefix = "rustc-bootstrap-";
+      tool = "rustc";
+    }
+    {
+      prefix = "cargo-bootstrap-";
+      tool = "cargo";
+    }
+    {
+      prefix = "rustc-wrapper-";
+      tool = "rustc-wrapper";
+    }
+    {
+      prefix = "rustfmt-";
+      tool = "rustfmt";
+    }
+    {
+      prefix = "clippy-";
+      tool = "clippy";
+    }
+    {
+      prefix = "rustc-";
+      tool = "rustc";
+    }
+    {
+      prefix = "cargo-";
+      tool = "cargo";
+    }
+  ];
+
+  stripDrv =
     name:
-    if
-      hasPrefix "rustc-wrapper-" name
-      && startsDigit (builtins.substring 14 (builtins.stringLength name) name)
-    then
-      "rustc-wrapper"
-    else if
-      hasPrefix "rustc-" name && startsDigit (builtins.substring 6 (builtins.stringLength name) name)
-    then
-      "rustc"
-    else if
-      hasPrefix "cargo-" name && startsDigit (builtins.substring 6 (builtins.stringLength name) name)
-    then
-      "cargo"
+    let
+      len = builtins.stringLength name;
+    in
+    if len > 4 && builtins.substring (len - 4) 4 name == ".drv" then
+      builtins.substring 0 (len - 4) name
     else
-      null;
+      name;
+
+  classify =
+    rawName:
+    let
+      name = stripDrv rawName;
+      matches = builtins.filter (
+        e:
+        hasPrefix e.prefix name
+        && startsDigit (
+          builtins.substring (builtins.stringLength e.prefix) (builtins.stringLength name) name
+        )
+      ) toolPrefixes;
+    in
+    if matches == [ ] then null else (builtins.head matches).tool;
 
   basename =
     path:

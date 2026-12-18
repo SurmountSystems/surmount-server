@@ -970,6 +970,17 @@ const PROFILE_ATTR: &str = "deploy.nodes.mail-vps.profiles.system.path";
 /// git+file or path: flake of the vendor checkout (libgit2 ownership).
 const STAGED_PROFILE: &str =
     "path:/root/surmount-path-flake#deploy.nodes.mail-vps.profiles.system.path";
+/// The staged path: flake reference (with host-local) on the host.
+const PATH_FLAKE_REF: &str = "path:/root/surmount-path-flake";
+
+/// Nix system of this build (horizon and surmount-1 share it).
+fn nix_system() -> Result<&'static str, ToolError> {
+    match std::env::consts::ARCH {
+        "x86_64" => Ok("x86_64-linux"),
+        "aarch64" => Ok("aarch64-linux"),
+        other => Err(ToolError::fail(format!("deploy: unsupported arch {other}"))),
+    }
+}
 
 /// Split `--host HOST` / `--host=HOST` out of ARGS; the rest pass through.
 pub fn split_host_arg(args: &[String]) -> Result<(String, Vec<String>), ToolError> {
@@ -1128,10 +1139,23 @@ fn vendor_build(exec: &mut dyn Exec, t: &Target) -> Result<String, ToolError> {
         hl = sh_quote(HOST_LOCAL_DST),
     );
     script.push_str(&stage);
+    // Rust 1.100.1 floor on the staged flake (host-local included). The
+    // .drv graph floor needs no outputs, so it fails a leak before the
+    // profile build. The runtime closure floor walks the built toplevel.
+    // Neither prints to stdout; the profile path stays the last line.
+    let system = nix_system()?;
+    let floor = |check: &str| {
+        format!(
+            "\nionice -c 3 nice -n 19 nix {VENDOR_STORE_FLAG} --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 build --no-link {attr}",
+            attr = sh_quote(&format!("{PATH_FLAKE_REF}#checks.{system}.{check}")),
+        )
+    };
+    script.push_str(&floor("rustc-floor-mail-vps-build-graph"));
     script.push_str(&format!(
         "\nionice -c 3 nice -n 19 nix {VENDOR_STORE_FLAG} --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 build --no-link --print-out-paths {attr}",
         attr = sh_quote(STAGED_PROFILE),
     ));
+    script.push_str(&floor("rustc-floor-mail-vps"));
     let out = checked(exec, &t.bash(&script), "vendor-store build")?;
     let path = out
         .lines()
@@ -1273,11 +1297,7 @@ pub fn run_pipeline(
 
     preflight(exec, t, &activatable)?;
 
-    let nix_system = match std::env::consts::ARCH {
-        "x86_64" => "x86_64-linux",
-        "aarch64" => "aarch64-linux",
-        other => return Err(ToolError::fail(format!("deploy: unsupported arch {other}"))),
-    };
+    let nix_system = nix_system()?;
     let evaluated = checked(
         exec,
         &t.bash(&format!(
@@ -1885,6 +1905,46 @@ mod tests {
                     .join(" ")
             })
             .collect()
+    }
+
+    /// The rust 1.100.1 floor runs on the staged path: flake, which holds
+    /// host-local, so host-local services (qemu-ga, splora) are checked.
+    /// The .drv graph floor runs before the profile build (no outputs
+    /// needed); the runtime closure floor runs after it. The profile path
+    /// stays the last stdout line.
+    #[test]
+    fn vendor_build_floor_checks_the_staged_host_local_flake() {
+        let cmds = pipeline_run(DeployMode::DryRun);
+        let build = cmds
+            .iter()
+            .map(text)
+            .find(|t| t.contains(&sh_quote(STAGED_PROFILE)))
+            .expect("vendor-store build");
+        let system = nix_system().unwrap();
+        let graph = sh_quote(&format!(
+            "{PATH_FLAKE_REF}#checks.{system}.rustc-floor-mail-vps-build-graph"
+        ));
+        let runtime = sh_quote(&format!(
+            "{PATH_FLAKE_REF}#checks.{system}.rustc-floor-mail-vps"
+        ));
+        let i_stage = build
+            .find("cp -a --no-preserve=ownership \"$host_local\"")
+            .expect("host-local staged");
+        let i_graph = build.find(&graph).expect("build-graph floor");
+        let i_profile = build.find(&sh_quote(STAGED_PROFILE)).unwrap();
+        let i_runtime = build.find(&runtime).expect("runtime floor");
+        assert!(i_stage < i_graph, "floor runs on the staged flake");
+        assert!(i_graph < i_profile, "graph floor before the profile build");
+        assert!(
+            i_profile < i_runtime,
+            "runtime floor after the profile build"
+        );
+        let tail = &build[i_profile..];
+        assert_eq!(
+            tail.matches("--print-out-paths").count(),
+            0,
+            "only the profile build prints a path: {tail}"
+        );
     }
 
     #[test]

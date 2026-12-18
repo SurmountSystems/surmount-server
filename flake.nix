@@ -513,10 +513,11 @@
               ;
           };
           # Inner nix for surmount-deploy-host: nixpkgs nixVersions.nix_2_36
-          # (2.36.0) with its full closure. mkPkgs does not apply
-          # surmountPins. This import does not apply them either.
+          # (2.36.0) with its full closure, from mkPkgsBare so its manual
+          # and test builders use rust 1.100.1. mkPkgs does not apply
+          # surmountPins. This does not apply them either.
           deployHostNix = import ./nix/packages/deploy-host-nix.nix {
-            inherit nixpkgs system;
+            inherit pkgs;
           };
         in
         {
@@ -650,7 +651,14 @@
               pkgsSploraWeb = import ./nix/splora-web-nixpkgs.nix {
                 inherit nixpkgs system;
               };
-              craneLibSploraWeb = (crane.mkLib pkgsSploraWeb).overrideToolchain rustToolchain;
+              # crane-utils, trunk and cargo-auditable come from the mkLib
+              # pkgs, not overrideToolchain. crane-rust.nix keeps them on
+              # rust 1.100.1 (same as packages and mkManagementUiCrane).
+              pkgsCraneSploraWeb = import ./nix/crane-rust.nix {
+                pkgs = pkgsSploraWeb;
+                inherit pkgsRust;
+              };
+              craneLibSploraWeb = (crane.mkLib pkgsCraneSploraWeb).overrideToolchain rustToolchain;
             in
             pkgsSploraWeb.callPackage ./nix/packages/splora-web.nix {
               craneLib = craneLibSploraWeb;
@@ -1362,6 +1370,43 @@
             else
               pkgs.writeText "rustc-floor-identity-a1" "throws";
 
+          # Build-time .drv graph pins (every one 1.100.1). Each rust
+          # toolchain .drv in the toplevel graph must sit in the .drv
+          # closure of these roots, bootstrap drvs included. An
+          # auditable-cargo wrapper passes when every toolchain .drv it
+          # wraps is pinned. Host-local services (qemu-ga, splora) are in
+          # the graph when the flake source has host-local: the deploy
+          # pipeline builds this check from the staged path: flake.
+          pkgsRustFloor = mkPkgsRust system;
+          mailVpsPkgs = self.nixosConfigurations.mail-vps.pkgs;
+          rustcFloorBuildGraphPins = [
+            overlayPkgs.rustc-unwrapped
+            overlayPkgs.rustc
+            overlayPkgs.cargo
+            overlayPkgs.clippy
+            overlayPkgs.rustfmt
+            pkgsRustFloor.rustc-unwrapped
+            pkgsRustFloor.rustc
+            pkgsRustFloor.cargo
+            pkgsRustFloor.clippy
+            pkgsRustFloor.rustfmt
+            rustToolchain.passthru.cargo
+            mailVpsPkgs.rustc
+            mailVpsPkgs.cargo
+            mailVpsPkgs.clippy
+            mailVpsPkgs.rustfmt
+          ];
+
+          rustc-floor-mail-vps-build-graph =
+            if system == "x86_64-linux" then
+              rustcFloor.checkBuildGraph {
+                name = "rustc-floor-mail-vps-build-graph";
+                toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel;
+                pinnedRoots = rustcFloorBuildGraphPins;
+              }
+            else
+              pkgs.writeText "rustc-floor-mail-vps-build-graph-skip" "skip";
+
           rustc-floor-mail-vps =
             if system == "x86_64-linux" then
               rustcFloor.checkToplevel (
@@ -1376,8 +1421,9 @@
 
           # Fast CI aggregate: rust quality + module contracts + nixfmt.
           # Excludes mail-vm-test, stalwart FODs, host e2e.
-          # Instantiates mail-vps toplevel for t75 sw/bin/rg and for
-          # rustc-floor-mail-vps via pkgs.closureInfo store-paths.
+          # Instantiates mail-vps toplevel for t75 sw/bin/rg, for
+          # rustc-floor-mail-vps via pkgs.closureInfo store-paths, and for
+          # rustc-floor-mail-vps-build-graph via its .drv graph.
           ci = pkgs.releaseTools.aggregate {
             name = "surmount-ci";
             constituents = [
@@ -1392,6 +1438,8 @@
               rustc-floor-identity
               rustc-floor-identity-a1
               rustc-floor-mail-vps
+              rustc-floor-mail-vps-build-graph
+              rustcFloor.graphFixtureCheck
               module-eval-contract
               mail-host-ripgrep
               crane-cargo-cli-execute
@@ -1439,7 +1487,13 @@
 
           rustc-floor-check-test = rustcFloor.destTests;
           rustc-floor-listing-fixture = rustcFloor.listingFixtureCheck;
-          inherit rustc-floor-identity rustc-floor-identity-a1 rustc-floor-mail-vps;
+          rustc-floor-build-graph-fixture = rustcFloor.graphFixtureCheck;
+          inherit
+            rustc-floor-identity
+            rustc-floor-identity-a1
+            rustc-floor-mail-vps
+            rustc-floor-mail-vps-build-graph
+            ;
 
           # Package build (also in ci).
           management-ui = self.packages.${system}.management-ui;

@@ -4,13 +4,20 @@
 # 1.99.1. Other systems take nixpkgs-rust cargo (still 1.100.1).
 # rustc is wrapRustcWith (derivation name rustc-wrapper-1.100.1).
 # nixpkgs has no rustc-wrapper attr; wrapRustcWith stays the function.
-# Do not overlay rustfmt/clippy: nixpkgs-rust those hydra 404.
+# clippy and rustfmt are nixpkgs-rust 1.100.1 (the same outputs
+# nix/rust-toolchain.nix joins for crane). The old "hydra 404" note was
+# stale: clippy-1.100.1 and rustfmt-1.100.1 build and sit in the horizon
+# store (2026-12-16).
+# cargo-auditable and cargo-auditable-cargo-wrapper are rebuilt on the
+# overlay cargo. The top-level and rustPackages wrapper otherwise comes
+# from the host-channel rust scope and closes over cargo-1.99.1
+# (librsvg nativeBuildInputs).
 # mdbook builds with overlay rustc 1.100.1. Do not set doCheck=false.
 # Mail-host overlay (overlays.nix noHaskell) is separate and keeps
 # hydra cargo 4w7i8bjh for nixpkgs rust packages.
 #
 # Call as: import ./horizon-rust-1.100.1-overlay.nix
-_final: prev:
+final: prev:
 let
   pkgsRust = import ./mail-host-rust.nix {
     system = prev.stdenv.hostPlatform.system;
@@ -23,8 +30,18 @@ let
       pkgsRust.cargo;
   rustc-unwrapped = pkgsRust.rustc-unwrapped;
   rustc-wrapper = rustc;
+  inherit (pkgsRust) clippy rustfmt;
+  # by-name cargo-auditable is called from the final package set, so it
+  # builds on the buildPackages rustc/cargo below (1.100.1). Name it so
+  # rustPlatform and the wrapper take the same object.
+  inherit (prev) cargo-auditable;
+  # prev.rustPackages, not prev.cargo-auditable-cargo-wrapper: the top-level
+  # attr inherits from final.rustPackages (this overlay) and would recurse.
+  cargo-auditable-cargo-wrapper = prev.rustPackages.cargo-auditable-cargo-wrapper.override {
+    inherit cargo cargo-auditable;
+  };
   rustPlatform = prev.makeRustPlatform {
-    inherit rustc cargo;
+    inherit rustc cargo cargo-auditable;
   };
   rustPackages = prev.rustPackages // {
     inherit
@@ -33,6 +50,10 @@ let
       rustc-unwrapped
       rustc-wrapper
       rustPlatform
+      clippy
+      rustfmt
+      cargo-auditable
+      cargo-auditable-cargo-wrapper
       ;
   };
   # rust-lang/mdBook 7a8d704 (Fix new cargo/clippy lints): workspace
@@ -51,6 +72,10 @@ let
       rustc-wrapper
       rustPlatform
       rustPackages
+      clippy
+      rustfmt
+      cargo-auditable
+      cargo-auditable-cargo-wrapper
       mdbook
       ;
   };

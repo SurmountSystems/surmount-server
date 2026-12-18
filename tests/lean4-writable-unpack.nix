@@ -4,8 +4,18 @@
 # runs after the copy and before patchelf.
 #
 #   nix-instantiate --eval --strict tests/lean4-writable-unpack.nix
+#
+# Order is checked on commands only. Comment lines are dropped first, so
+# prose that names patchelf --set-interpreter above the chmod (as the
+# installPhase comment does) cannot pass or fail the order check.
 let
-  text = builtins.readFile ../nix/packages/lean4.nix;
+  source = builtins.readFile ../nix/packages/lean4.nix;
+  isComment = line: builtins.match "[[:space:]]*#.*" line != null;
+  text = builtins.concatStringsSep "\n" (
+    builtins.filter (line: !isComment line) (
+      builtins.filter builtins.isString (builtins.split "\n" source)
+    )
+  );
 
   indexOf =
     needle: hay:

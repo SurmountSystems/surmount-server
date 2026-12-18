@@ -27,8 +27,9 @@ let
   # nixpkgs-rust cargo 4w7i8bjh is unsigned (hydra 404). From-source
   # cargo-1.100.1 rebuilds with python3. Crate rustc stays
   # nixpkgs-rust 1.100.1 (wrapper narinfo 200). clippy/rustfmt in the
-  # join are host-channel so the join does not realize hydra-404
-  # nixpkgs-rust clippy/rustfmt. Mail-host overlay is separate.
+  # join are pkgs.clippy/pkgs.rustfmt; pkgs is mkPkgsBare, whose horizon
+  # overlay sets them to nixpkgs-rust 1.100.1 (host channel is 1.99.1).
+  # Mail-host overlay is separate.
   horizonCargo = import ../horizon-substitutable-cargo.nix {
     cargo = pkgs.callPackage ../official-dist-cargo-1.100.1.nix { };
   };

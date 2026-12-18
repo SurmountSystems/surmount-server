@@ -1,0 +1,6 @@
+/nix/store/jyzy9hc77fk45zwgrdn2dwxmsvjxj9ya-nixos-system-mail-vps-27.05.20261214.f56b719
+/nix/store/44444444444444444444444444444444-clippy-1.100.1
+/nix/store/55555555555555555555555555555555-rustfmt-1.100.1/bin/rustfmt
+/nix/store/66666666666666666666666666666666-auditable-cargo-1.100.1
+/nix/store/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee-cargo-auditable-0.7.7
+/nix/store/cccccccccccccccccccccccccccccccc-glibc-2.40-66

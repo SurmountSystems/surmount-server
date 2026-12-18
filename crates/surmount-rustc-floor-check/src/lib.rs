@@ -1,17 +1,24 @@
-//! Floor check for rustc, cargo, and rustc-wrapper store paths.
+//! Floor check for rustc, cargo, rustc-wrapper, auditable-cargo, clippy,
+//! and rustfmt store paths.
 //!
-//! Every classified rustc, cargo, or rustc-wrapper path must equal a pinned
-//! toolchain output by store-path identity. rustc-wrapper is its own tool.
+//! Every classified toolchain path must equal a pinned toolchain output by
+//! store-path identity. rustc-wrapper is its own tool.
 //! Matching `rustc-` plus a digit does not see `rustc-wrapper-1.99.1`.
 //! Unrelated store names are ignored. Pass/fail does not parse version
 //! strings: a `rustc-1.100.1` name with a different hash than the pin fails.
+//!
+//! The same identity rule checks the build-time .drv graph. Nix
+//! `exportReferencesGraph` writes the closure of the toplevel .drv as the
+//! listing and the closure of the pinned toolchain .drvs as `--allowed`.
+//! A toolchain .drv in the system graph that is not in the pinned graph
+//! fails (for example `clippy-1.99.1.drv` under a builder).
 //!
 //! A1 signed SHA 7e5f5bf mail-vps names (must fail the floor):
 //! `/nix/store/hcmgmryrfi3v619wgr7kcydxc3nvlnr0-rustc-1.99.1`
 //! `/nix/store/7ab7f0igrr7w2qj5j1kgfcql2xmzkrxg-rustc-wrapper-1.99.1`
 //! `/nix/store/qcvz2m54clyc8ay5p072yaks19wyq9hw-cargo-1.99.1`
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
@@ -35,22 +42,91 @@ pub const SPOOF_RUSTC_WRAPPER_1_100_1: &str =
     "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-rustc-wrapper-1.100.1";
 pub const SPOOF_CARGO_1_100_1: &str = "/nix/store/dddddddddddddddddddddddddddddddd-cargo-1.100.1";
 
+pub const FIXTURE_CLIPPY_1_100_1: &str =
+    "/nix/store/44444444444444444444444444444444-clippy-1.100.1";
+pub const FIXTURE_RUSTFMT_1_100_1: &str =
+    "/nix/store/55555555555555555555555555555555-rustfmt-1.100.1";
+pub const FIXTURE_AUDITABLE_CARGO_1_100_1: &str =
+    "/nix/store/66666666666666666666666666666666-auditable-cargo-1.100.1";
+
+pub const FAKE_CLIPPY_1_99_1: &str = "/nix/store/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh-clippy-1.99.1";
+pub const FAKE_RUSTFMT_1_99_1: &str = "/nix/store/iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-rustfmt-1.99.1";
+pub const FAKE_AUDITABLE_CARGO_1_99_1: &str =
+    "/nix/store/jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj-auditable-cargo-1.99.1";
+
+/// Build-time .drv names from the 2026-12-16 trace of the host-local
+/// surmount-1 toplevel at 085adbe (8717 drvs, 17 named 1.99.1).
+pub const TRACE_TOPLEVEL_DRV: &str = "/nix/store/1ldhh053klfy85a26lcirsiprgyaqxr4-nixos-system-surmount-1-27.05.20261214.f56b719.drv";
+pub const TRACE_RUSTC_1_99_1_DRV: &str =
+    "/nix/store/gfv4aiwg5jspllhb5ay2xdp10h77abi6-rustc-1.99.1.drv";
+pub const TRACE_RUSTC_WRAPPER_1_99_1_DRV: &str =
+    "/nix/store/dfr7qpqzyp5z3c3y34nsr4c45x9d3vxd-rustc-wrapper-1.99.1.drv";
+pub const TRACE_CARGO_1_99_1_DRV: &str =
+    "/nix/store/b22jxrgdmi54n2lfa5da7gdm0svsphdp-cargo-1.99.1.drv";
+pub const TRACE_CLIPPY_1_99_1_DRV: &str =
+    "/nix/store/mky6c08wh0628g0gjj31r6q7xn73n5jv-clippy-1.99.1.drv";
+pub const TRACE_RUSTFMT_1_99_1_DRV: &str =
+    "/nix/store/ll61rbr8xbk33aaiibybixp9gl7q4jxj-rustfmt-1.99.1.drv";
+pub const TRACE_AUDITABLE_CARGO_1_99_1_DRV: &str =
+    "/nix/store/svacp464vz7i6s6j1x07vwdw7m70gf46-auditable-cargo-1.99.1.drv";
+pub const TRACE_RUSTC_BOOTSTRAP_1_99_1_DRV: &str =
+    "/nix/store/g6zv6wp7di41dip7jagc6sjxd9226jgy-rustc-bootstrap-1.99.1.drv";
+pub const TRACE_RUSTC_BOOTSTRAP_WRAPPER_1_99_1_DRV: &str =
+    "/nix/store/hjd1dz3nhwhlhz5152gdfa41gi7p81bb-rustc-bootstrap-wrapper-1.99.1.drv";
+pub const TRACE_CARGO_BOOTSTRAP_1_99_1_DRV: &str =
+    "/nix/store/srrhak5bxnlrwanya9494z0m78pawh11-cargo-bootstrap-1.99.1.drv";
+pub const TRACE_AUDITABLE_CARGO_BOOTSTRAP_1_99_1_DRV: &str =
+    "/nix/store/w0v1sfzsi0ix7xcmcwzpfkxlbd9xj6rg-auditable-cargo-bootstrap-1.99.1.drv";
+
+/// Fixture .drv pins for the build-graph check (allowed-graph-1.100.1.txt).
+pub const FIXTURE_RUSTC_1_100_1_DRV: &str =
+    "/nix/store/77777777777777777777777777777777-rustc-1.100.1.drv";
+pub const FIXTURE_CLIPPY_1_100_1_DRV: &str =
+    "/nix/store/88888888888888888888888888888888-clippy-1.100.1.drv";
+pub const FIXTURE_AUDITABLE_CARGO_1_100_1_DRV: &str =
+    "/nix/store/99999999999999999999999999999999-auditable-cargo-1.100.1.drv";
+pub const FIXTURE_CARGO_BOOTSTRAP_1_100_1_DRV: &str =
+    "/nix/store/kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk-cargo-bootstrap-1.100.1.drv";
+pub const SPOOF_CLIPPY_1_100_1_DRV: &str =
+    "/nix/store/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn-clippy-1.100.1.drv";
+pub const FIXTURE_CARGO_1_100_1_DRV: &str =
+    "/nix/store/tttttttttttttttttttttttttttttttt-cargo-1.100.1.drv";
+/// auditable-cargo wrapper .drv whose only cargo input is the fixture pin.
+pub const FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV: &str =
+    "/nix/store/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-auditable-cargo-1.100.1.drv";
+/// auditable-cargo wrapper .drv named 1.100.1 that wraps cargo-1.99.1.
+pub const SPOOF_WRAPPER_OF_1_99_1_CARGO_DRV: &str =
+    "/nix/store/uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu-auditable-cargo-1.100.1.drv";
+pub const FAKE_CARGO_1_99_1_DRV: &str =
+    "/nix/store/vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv-cargo-1.99.1.drv";
+
 pub const USAGE: &str = "\
 Usage:
   surmount-rustc-floor-check --listing PATH --allowed PATH
   surmount-rustc-floor-check PATH --allowed PATH
   surmount-rustc-floor-check --allowed PATH
+  surmount-rustc-floor-check --drv-graph TOPLEVEL.drv --pinned-drv ROOT.drv...
 
-Reads a nix path-info listing (store paths, why-depends trees, or JSON).
-Fails if any rustc, cargo, or rustc-wrapper store path is not in --allowed.
+Reads a nix path-info listing (store paths, why-depends trees, JSON, or a
+Nix exportReferencesGraph file of a .drv closure).
+Fails if any rustc, cargo, rustc-wrapper, auditable-cargo, clippy, or
+rustfmt store path (bootstrap names included) is not in --allowed.
+Build-time .drv paths are checked the same way: pass the toplevel .drv
+graph as the listing and the pinned toolchain .drv graph as --allowed.
 Comparison is store-path identity, not version strings.
 rustc-wrapper is checked as its own tool, not as rustc.
 Unrelated store paths are ignored.
 
-  --listing PATH   Listing file (path-info --recursive, one path per line).
-  --allowed PATH   Pinned rustc/cargo/rustc-wrapper store paths.
+  --listing PATH   Listing file (path-info --recursive, one path per line,
+                   or an exportReferencesGraph file).
+  --allowed PATH   Pinned toolchain store paths (or their .drv graph).
   PATH             Same as --listing PATH (still needs --allowed).
   (no listing)     Read the listing from stdin (still needs --allowed).
+  --drv-graph DRV  Walk the build-time .drv closure of DRV by reading the
+                   .drv files (the Nix check puts that closure in its
+                   sandbox) and check it against the .drv closure of every
+                   --pinned-drv. Nothing in the graph is built.
+  --pinned-drv DRV Pinned toolchain root .drv (repeat for each root).
 
 When Nix sets env out and CARGO is unset (the ELF is the builder), a
 success stamp is written there after a pass. Cargo test sets CARGO and
@@ -65,6 +141,9 @@ pub enum Tool {
     Rustc,
     Cargo,
     RustcWrapper,
+    AuditableCargo,
+    Clippy,
+    Rustfmt,
 }
 
 impl Tool {
@@ -73,6 +152,9 @@ impl Tool {
             Tool::Rustc => "rustc",
             Tool::Cargo => "cargo",
             Tool::RustcWrapper => "rustc-wrapper",
+            Tool::AuditableCargo => "auditable-cargo",
+            Tool::Clippy => "clippy",
+            Tool::Rustfmt => "rustfmt",
         }
     }
 }
@@ -97,9 +179,16 @@ pub struct CheckMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrvGraphMode {
+    pub toplevel: String,
+    pub pinned: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Help,
     Check(CheckMode),
+    DrvGraph(DrvGraphMode),
 }
 
 #[derive(Debug)]
@@ -136,9 +225,25 @@ where
     }
     let mut listing: Option<PathBuf> = None;
     let mut allowed: Option<PathBuf> = None;
+    let mut drv_graph: Option<String> = None;
+    let mut pinned: Vec<String> = Vec::new();
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
+            "--drv-graph" => {
+                i += 1;
+                let Some(p) = rest.get(i) else {
+                    return Err(need_path("--drv-graph"));
+                };
+                drv_graph = Some(p.clone());
+            }
+            "--pinned-drv" => {
+                i += 1;
+                let Some(p) = rest.get(i) else {
+                    return Err(need_path("--pinned-drv"));
+                };
+                pinned.push(p.clone());
+            }
             "--listing" => {
                 i += 1;
                 let Some(p) = rest.get(i) else {
@@ -170,6 +275,26 @@ where
             }
         }
         i += 1;
+    }
+    if let Some(toplevel) = drv_graph {
+        if listing.is_some() || allowed.is_some() {
+            return Err(FloorError {
+                message:
+                    "surmount-rustc-floor-check: --drv-graph does not take --listing or --allowed"
+                        .into(),
+                exit_code: 1,
+            });
+        }
+        if pinned.is_empty() {
+            return Err(need_path("--pinned-drv"));
+        }
+        return Ok(Mode::DrvGraph(DrvGraphMode { toplevel, pinned }));
+    }
+    if !pinned.is_empty() {
+        return Err(FloorError {
+            message: "surmount-rustc-floor-check: --pinned-drv needs --drv-graph".into(),
+            exit_code: 1,
+        });
     }
     let Some(allowed) = allowed else {
         return Err(need_path("--allowed"));
@@ -216,24 +341,33 @@ fn is_name_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'+' | b'=' | b'?')
 }
 
-/// Classify a store basename. rustc-wrapper is matched before rustc.
+/// Store basename prefixes, longest first so `rustc-wrapper-` is not seen
+/// as `rustc-` and `auditable-cargo-` is its own tool. Bootstrap toolchain
+/// names count as the tool they bootstrap. The version must start with a
+/// digit, so `cargo-auditable-0.7.7` and `rustc-src-1.99.1` are ignored.
+const TOOL_PREFIXES: &[(&str, Tool)] = &[
+    ("auditable-cargo-bootstrap-", Tool::AuditableCargo),
+    ("rustc-bootstrap-wrapper-", Tool::RustcWrapper),
+    ("auditable-cargo-", Tool::AuditableCargo),
+    ("rustc-bootstrap-", Tool::Rustc),
+    ("cargo-bootstrap-", Tool::Cargo),
+    ("rustc-wrapper-", Tool::RustcWrapper),
+    ("rustfmt-", Tool::Rustfmt),
+    ("clippy-", Tool::Clippy),
+    ("rustc-", Tool::Rustc),
+    ("cargo-", Tool::Cargo),
+];
+
+/// Classify a store basename (an output path or a build-time .drv).
+/// rustc-wrapper is matched before rustc. A trailing `.drv` is not part
+/// of the reported version.
 pub fn classify(name: &str) -> Option<(Tool, &str)> {
-    if let Some(rest) = name.strip_prefix("rustc-wrapper-")
-        && version_start(rest)
-    {
-        return Some((Tool::RustcWrapper, rest));
-    }
-    if let Some(rest) = name.strip_prefix("rustc-")
-        && version_start(rest)
-    {
-        return Some((Tool::Rustc, rest));
-    }
-    if let Some(rest) = name.strip_prefix("cargo-")
-        && version_start(rest)
-    {
-        return Some((Tool::Cargo, rest));
-    }
-    None
+    let name = name.strip_suffix(".drv").unwrap_or(name);
+    TOOL_PREFIXES.iter().find_map(|(prefix, tool)| {
+        name.strip_prefix(prefix)
+            .filter(|rest| version_start(rest))
+            .map(|rest| (*tool, rest))
+    })
 }
 
 fn version_start(s: &str) -> bool {
@@ -270,11 +404,167 @@ pub fn store_path_is_allowed(path: &str, allowed: &HashSet<String>) -> bool {
     })
 }
 
+/// Parse a Nix exportReferencesGraph file: for each path, a deriver line
+/// (empty for .drv files), a reference count, then that many references.
+/// Returns None when the text is not in that format (a plain listing).
+pub fn parse_references_graph(text: &str) -> Option<HashMap<&str, Vec<&str>>> {
+    let is_store_path = |l: &str| {
+        let sp = find_store_paths(l);
+        sp.len() == 1 && sp[0].path == l
+    };
+    let mut lines = text.lines();
+    let mut graph = HashMap::new();
+    while let Some(path) = lines.next() {
+        if path.is_empty() && lines.clone().all(str::is_empty) {
+            break;
+        }
+        if !is_store_path(path) {
+            return None;
+        }
+        let deriver = lines.next()?;
+        if !deriver.is_empty() && !is_store_path(deriver) {
+            return None;
+        }
+        let count: usize = lines.next()?.parse().ok()?;
+        let mut refs = Vec::with_capacity(count);
+        for _ in 0..count {
+            let r = lines.next()?;
+            if !is_store_path(r) {
+                return None;
+            }
+            refs.push(r);
+        }
+        graph.insert(path, refs);
+    }
+    if graph.is_empty() { None } else { Some(graph) }
+}
+
+/// In a reference graph, an auditable-cargo wrapper .drv that is not
+/// itself pinned passes only when it references at least one toolchain
+/// path and every toolchain path it references is pinned. nixpkgs builds
+/// one wrapper per rustPlatform (cargo plus cargo-auditable), so the
+/// wrapper is judged by the cargo it wraps. A wrapper of cargo-1.99.1
+/// fails, whatever its own name says.
+fn wrapper_wraps_only_pins(
+    path: &str,
+    graph: Option<&HashMap<&str, Vec<&str>>>,
+    allowed: &HashSet<String>,
+) -> bool {
+    let Some(refs) = graph.and_then(|g| g.get(path)) else {
+        return false;
+    };
+    let tool_refs: Vec<&str> = refs
+        .iter()
+        .copied()
+        .filter(|r| *r != path)
+        .filter(|r| {
+            find_store_paths(r)
+                .first()
+                .is_some_and(|sp| classify(sp.name).is_some())
+        })
+        .collect();
+    !tool_refs.is_empty() && tool_refs.iter().all(|r| store_path_is_allowed(r, allowed))
+}
+
+/// Input .drv paths named in a .drv file (ATerm). Outputs never end in
+/// .drv; a .drv string elsewhere in the file is a registered reference.
+pub fn drv_refs(text: &str) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    find_store_paths(text)
+        .into_iter()
+        .map(|sp| sp.path)
+        .filter(|p| p.ends_with(".drv") && seen.insert(*p))
+        .collect()
+}
+
+/// Node of a build-time .drv graph: the .drv and its input .drvs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrvNode {
+    pub path: String,
+    pub refs: Vec<String>,
+}
+
+/// Walk the .drv closure of ROOTS breadth first, reading each .drv with
+/// READ. Every .drv is visited once.
+pub fn drv_graph<F>(roots: &[String], mut read: F) -> Result<Vec<DrvNode>, FloorError>
+where
+    F: FnMut(&str) -> Result<String, FloorError>,
+{
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut queue: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    for r in roots {
+        if seen.insert(r.clone()) {
+            queue.push_back(r.clone());
+        }
+    }
+    let mut nodes = Vec::new();
+    while let Some(path) = queue.pop_front() {
+        let text = read(&path)?;
+        let refs: Vec<String> = drv_refs(&text)
+            .into_iter()
+            .filter(|r| *r != path)
+            .map(str::to_string)
+            .collect();
+        for r in &refs {
+            if seen.insert(r.clone()) {
+                queue.push_back(r.clone());
+            }
+        }
+        nodes.push(DrvNode { path, refs });
+    }
+    Ok(nodes)
+}
+
+/// Render nodes in exportReferencesGraph layout (path, empty deriver,
+/// count, references) so floor_violations sees each wrapper's inputs.
+pub fn render_references_graph(nodes: &[DrvNode]) -> String {
+    let mut s = String::new();
+    for n in nodes {
+        s.push_str(&n.path);
+        s.push_str("\n\n");
+        s.push_str(&n.refs.len().to_string());
+        s.push('\n');
+        for r in &n.refs {
+            s.push_str(r);
+            s.push('\n');
+        }
+    }
+    s
+}
+
+/// Read a .drv file from the store. In the Nix check the toplevel .drv
+/// closure is an input of the build, so every .drv is in the sandbox.
+pub fn read_drv_file(path: &str) -> Result<String, FloorError> {
+    fs::read_to_string(path).map_err(|e| FloorError {
+        message: format!("surmount-rustc-floor-check: read .drv {path}: {e}"),
+        exit_code: 1,
+    })
+}
+
+/// Build-time floor: the .drv graph of TOPLEVEL against the .drv graph of
+/// the pinned toolchain roots, by store-path identity.
+pub fn check_drv_graph<F>(mode: &DrvGraphMode, mut read: F) -> Result<(), FloorError>
+where
+    F: FnMut(&str) -> Result<String, FloorError>,
+{
+    let top = drv_graph(std::slice::from_ref(&mode.toplevel), &mut read)?;
+    let pinned = drv_graph(&mode.pinned, &mut read)?;
+    let allowed = allowed_set_from_text(&render_references_graph(&pinned));
+    check_listing_text(&render_references_graph(&top), &allowed)
+}
+
+/// One hit per store path, in listing order. An exportReferencesGraph file
+/// names a path once as an entry and again under every referrer.
 pub fn floor_violations(text: &str, allowed: &HashSet<String>) -> Vec<FloorHit> {
+    let graph = parse_references_graph(text);
     let mut hits = Vec::new();
+    let mut seen = HashSet::new();
     for sp in find_store_paths(text) {
         if let Some((tool, rest)) = classify(sp.name)
             && !store_path_is_allowed(sp.path, allowed)
+            && !(tool == Tool::AuditableCargo
+                && wrapper_wraps_only_pins(sp.path, graph.as_ref(), allowed))
+            && seen.insert(sp.path)
         {
             hits.push(FloorHit {
                 tool,
@@ -293,7 +583,7 @@ pub fn listing_meets_floor(text: &str, allowed: &HashSet<String>) -> Result<(), 
 
 pub fn format_hits(hits: &[FloorHit]) -> String {
     let mut s = String::from(
-        "surmount-rustc-floor-check: rustc/cargo/rustc-wrapper is not a pinned toolchain path\n",
+        "surmount-rustc-floor-check: rust toolchain path is not a pinned toolchain path\n",
     );
     for h in hits {
         s.push_str(&format!("  {} {} {}\n", h.tool.as_str(), h.version, h.path));
@@ -356,6 +646,13 @@ pub fn dispatch(mode: Mode, nix_out: Option<&Path>) -> Result<(), FloorError> {
     match mode {
         Mode::Help => {
             print!("{USAGE}");
+            Ok(())
+        }
+        Mode::DrvGraph(mode) => {
+            check_drv_graph(&mode, read_drv_file)?;
+            if let Some(out) = nix_out {
+                write_nix_out_stamp(out)?;
+            }
             Ok(())
         }
         Mode::Check(mode) => {
@@ -447,6 +744,60 @@ mod parse_args_identity {
             }
             other => panic!("expected Check, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod parse_args_drv_graph {
+    use super::*;
+
+    #[test]
+    fn drv_graph_mode_takes_repeated_pinned_drv() {
+        let mode = parse_args([
+            "surmount-rustc-floor-check",
+            "--drv-graph",
+            "/nix/store/t.drv",
+            "--pinned-drv",
+            "/nix/store/a.drv",
+            "--pinned-drv",
+            "/nix/store/b.drv",
+        ])
+        .unwrap();
+        assert_eq!(
+            mode,
+            Mode::DrvGraph(DrvGraphMode {
+                toplevel: "/nix/store/t.drv".into(),
+                pinned: vec!["/nix/store/a.drv".into(), "/nix/store/b.drv".into()],
+            })
+        );
+    }
+
+    #[test]
+    fn drv_graph_needs_a_pinned_drv() {
+        let err = parse_args([
+            "surmount-rustc-floor-check",
+            "--drv-graph",
+            "/nix/store/t.drv",
+        ])
+        .unwrap_err();
+        assert!(err.message.contains("--pinned-drv"), "{}", err.message);
+    }
+
+    #[test]
+    fn drv_graph_and_listing_are_exclusive() {
+        let err = parse_args([
+            "surmount-rustc-floor-check",
+            "--drv-graph",
+            "/nix/store/t.drv",
+            "--pinned-drv",
+            "/nix/store/a.drv",
+            "--listing",
+            "x.txt",
+            "--allowed",
+            "y.txt",
+        ])
+        .unwrap_err();
+        assert!(err.message.contains("--drv-graph"), "{}", err.message);
     }
 }
 

@@ -214,7 +214,7 @@ let
     in
     lock.nodes.${nodeName}.locked.rev;
 
-  expectedRev = "823a281b8fec58291825dfdab54b1a34fb48dc5b";
+  expectedRev = "f56b7191d809249788d7f197f635b2526b860bca";
 in
 {
   red = checkLibcap redFixture;

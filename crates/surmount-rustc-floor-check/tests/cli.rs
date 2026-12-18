@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use surmount_rustc_floor_check::{
-    A1_CARGO_1_99_1, A1_RUSTC_1_99_1, A1_RUSTC_WRAPPER_1_99_1, FLOOR_VERSION, SPOOF_RUSTC_1_100_1,
+    A1_CARGO_1_99_1, A1_RUSTC_1_99_1, A1_RUSTC_WRAPPER_1_99_1, FAKE_AUDITABLE_CARGO_1_99_1,
+    FAKE_CLIPPY_1_99_1, FAKE_RUSTFMT_1_99_1, FLOOR_VERSION, SPOOF_RUSTC_1_100_1,
+    TRACE_AUDITABLE_CARGO_1_99_1_DRV, TRACE_CLIPPY_1_99_1_DRV, TRACE_RUSTC_1_99_1_DRV,
+    TRACE_RUSTFMT_1_99_1_DRV,
 };
 
 fn bin() -> &'static str {
@@ -278,4 +281,104 @@ fn cli_pass_does_not_stamp_out_when_cargo_is_set() {
         !tmp.exists(),
         "must not stamp $out while $CARGO is set (crane installPhase mkdir File exists)"
     );
+}
+
+fn run_graph(listing: &str) -> std::process::Output {
+    bin_cmd()
+        .arg("--listing")
+        .arg(testdata().join(listing))
+        .arg("--allowed")
+        .arg(testdata().join("allowed-graph-1.100.1.txt"))
+        .output()
+        .expect("run floor-check")
+}
+
+#[test]
+fn help_names_every_tool_and_the_build_graph() {
+    let out = bin_cmd().arg("--help").output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for needle in [
+        "clippy",
+        "rustfmt",
+        "auditable-cargo",
+        ".drv",
+        "exportReferencesGraph",
+    ] {
+        assert!(stdout.contains(needle), "{needle}: {stdout}");
+    }
+}
+
+#[test]
+fn cli_new_tools_1_99_1_exits_1() {
+    let out = run_listing("tools-1.99.1.txt");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    for p in [
+        FAKE_CLIPPY_1_99_1,
+        FAKE_RUSTFMT_1_99_1,
+        FAKE_AUDITABLE_CARGO_1_99_1,
+    ] {
+        assert!(err.contains(p), "{p}: {err}");
+    }
+}
+
+#[test]
+fn cli_new_tools_1_100_1_pins_exit_0() {
+    let out = run_listing("tools-1.100.1.txt");
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn cli_build_graph_1_99_1_exits_1() {
+    let out = run_graph("drv-graph-1.99.1.txt");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    for p in [
+        TRACE_RUSTC_1_99_1_DRV,
+        TRACE_CLIPPY_1_99_1_DRV,
+        TRACE_RUSTFMT_1_99_1_DRV,
+        TRACE_AUDITABLE_CARGO_1_99_1_DRV,
+    ] {
+        assert!(err.contains(p), "{p}: {err}");
+    }
+    assert!(err.contains("clippy 1.99.1 "), "{err}");
+}
+
+#[test]
+fn cli_build_graph_1_100_1_exits_0() {
+    let out = run_graph("drv-graph-1.100.1.txt");
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn cli_drv_graph_missing_toplevel_drv_exits_1_and_names_it() {
+    let missing = "/nix/store/00000000000000000000000000000000-missing-toplevel.drv";
+    let out = bin_cmd()
+        .arg("--drv-graph")
+        .arg(missing)
+        .arg("--pinned-drv")
+        .arg("/nix/store/00000000000000000000000000000001-rustc-1.100.1.drv")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(missing), "{err}");
+    assert!(!err.contains("not implemented"), "{err}");
+}
+
+#[test]
+fn help_names_drv_graph_mode() {
+    let out = bin_cmd().arg("--help").output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("--drv-graph"), "{stdout}");
+    assert!(stdout.contains("--pinned-drv"), "{stdout}");
 }
