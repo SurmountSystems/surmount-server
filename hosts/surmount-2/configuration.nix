@@ -96,6 +96,46 @@ in
       autoGenerateKeys.enable = false;
       autoEnrollKeys.enable = false;
     };
+    # Lanzaboote's lzbt reads ${systemd.package}/lib/systemd/boot/efi/systemd-bootx64.efi
+    # and installs it as the UEFI boot loader. The mail-host systemd overlay builds
+    # systemd with -Dbootloader=disabled (bootloader=enabled needs pyelftools, and
+    # Python is refused), so that file is absent and the live switch failed on
+    # 2026-12-20. Keep PID 1 as the overlay systemd and add only the upstream
+    # systemd-boot binary, taken from the cache.nixos.org build of upstream
+    # systemd 262.2 (same version), pinned by NAR hash.
+    systemd.package =
+      let
+        upstreamSystemdNar = pkgs.fetchurl {
+          url = "https://cache.nixos.org/nar/0r5h1g7zm0kaymd4rc60vkyd7i1j9hzdpvw0dzp7c5ysgq009y02.nar.zst";
+          hash = "sha256-PxsNrPZh8alKSIIS9eYzq7ynLm60RKBGxEYGyBS0Iq0=";
+        };
+        systemdBootEfi =
+          pkgs.runCommand "surmount-2-systemd-bootx64-262.2.efi" { nativeBuildInputs = [ pkgs.zstd ]; }
+            ''
+              zstd -d -c ${upstreamSystemdNar} | ${pkgs.nix}/bin/nix-store --restore unpacked
+              efi=unpacked/lib/systemd/boot/efi/systemd-bootx64.efi
+              if [ ! -s "$efi" ]; then
+                echo "systemd-bootx64.efi missing or empty in the upstream systemd NAR" >&2
+                exit 1
+              fi
+              if [ "$(sha256sum "$efi" | cut -d' ' -f1)" != "08bceec2669ed307c471642dcb03fd36774724f950e1409c0dc59e8020c46e91" ]; then
+                echo "systemd-bootx64.efi hash mismatch" >&2
+                exit 1
+              fi
+              cp "$efi" "$out"
+            '';
+        base = pkgs.systemd;
+      in
+      # overrideAttrs keeps every systemd attribute (outputs, version,
+      # passthru) and installs the boot loader file into the package's own
+      # output, so references inside it point at this package.
+      (base.overrideAttrs (old: {
+        postInstall = (old.postInstall or "") + ''
+          mkdir -p "$out/lib/systemd/boot/efi"
+          cp ${systemdBootEfi} "$out/lib/systemd/boot/efi/systemd-bootx64.efi"
+        '';
+      }));
+
     boot.kernelParams = [
       "console=tty0"
       "console=ttyS1,115200n8"

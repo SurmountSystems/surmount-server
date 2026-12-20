@@ -560,3 +560,152 @@ fn surmount_2_remote_build_allows_x86_64_v3_on_stock_nix() {
         "Nix 2.34 on surmount-2 has no extra-system-features: {build}"
     );
 }
+
+// ---------------------------------------------------------------- bootloader preflight
+//
+// Live deploy 2026-12-20: Lanzaboote failed with "Failed to read systemd-boot
+// version from <systemd>/lib/systemd/boot/efi/systemd-bootx64.efi: No such file".
+// dry-activate never runs the bootloader installer, so the dry run missed it.
+// The pipeline now checks, on surmount-2, that every systemd EFI binary the
+// built bootloader installer reads exists and is non-empty, before deploy-rs.
+
+use std::process::Command;
+use surmount_deploy_host::deploy_pipeline::bootloader_preflight_script;
+
+/// Fake toplevel: switch-to-configuration wrapper naming INSTALL_BOOTLOADER,
+/// an lzbt installer naming --systemd, and optionally the EFI binary.
+fn fake_toplevel(root: &Path, efi: Option<&[u8]>, lanzaboote: bool) -> PathBuf {
+    let tl = root.join("nixos-system-surmount-2-test");
+    let sd = root.join("systemd-262.2");
+    let lzbt = root.join("lzbt/bin");
+    fs::create_dir_all(tl.join("bin")).unwrap();
+    fs::create_dir_all(sd.join("lib/systemd/boot/efi")).unwrap();
+    fs::create_dir_all(&lzbt).unwrap();
+    let installer = if lanzaboote {
+        lzbt.join("lzbt")
+    } else {
+        root.join("install-grub.sh")
+    };
+    fs::write(
+        tl.join("bin/switch-to-configuration"),
+        format!(
+            "#! /bin/bash -e\nexport INSTALL_BOOTLOADER='{}'\nexport SYSTEMD='{}'\n",
+            installer.display(),
+            sd.display()
+        ),
+    )
+    .unwrap();
+    let body = if lanzaboote {
+        format!(
+            "#!/bin/bash\n/x/bin/lzbt install --systemd {} --configuration-limit 0 /boot\n",
+            sd.display()
+        )
+    } else {
+        "#!/bin/sh\nexec grub-install /dev/sda\n".to_string()
+    };
+    fs::write(&installer, body).unwrap();
+    if let Some(bytes) = efi {
+        fs::write(sd.join("lib/systemd/boot/efi/systemd-bootx64.efi"), bytes).unwrap();
+    }
+    tl
+}
+
+fn run_bootloader_preflight(toplevel: &Path) -> (bool, String) {
+    let script = bootloader_preflight_script(&toplevel.to_string_lossy());
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(format!("set -euo pipefail\n{script}"))
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+#[test]
+fn bootloader_preflight_fails_when_systemd_boot_efi_is_missing() {
+    let root = tmp("s2-bl-missing");
+    let tl = fake_toplevel(&root, None, true);
+    let (ok, msg) = run_bootloader_preflight(&tl);
+    assert!(!ok, "missing systemd-bootx64.efi must fail: {msg}");
+    assert!(msg.contains("systemd-bootx64.efi"), "{msg}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn bootloader_preflight_fails_when_systemd_boot_efi_is_empty() {
+    let root = tmp("s2-bl-empty");
+    let tl = fake_toplevel(&root, Some(b""), true);
+    let (ok, msg) = run_bootloader_preflight(&tl);
+    assert!(!ok, "empty systemd-bootx64.efi must fail: {msg}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn bootloader_preflight_passes_when_systemd_boot_efi_exists() {
+    let root = tmp("s2-bl-ok");
+    let tl = fake_toplevel(&root, Some(b"MZ fake efi"), true);
+    let (ok, msg) = run_bootloader_preflight(&tl);
+    assert!(ok, "present systemd-bootx64.efi must pass: {msg}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn bootloader_preflight_fails_closed_when_installer_is_unreadable() {
+    let root = tmp("s2-bl-noinstaller");
+    let tl = fake_toplevel(&root, Some(b"MZ"), true);
+    fs::remove_file(root.join("lzbt/bin/lzbt")).unwrap();
+    let (ok, msg) = run_bootloader_preflight(&tl);
+    assert!(
+        !ok,
+        "unreadable bootloader installer must fail closed: {msg}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn bootloader_preflight_skips_non_systemd_boot_installers() {
+    let root = tmp("s2-bl-grub");
+    let tl = fake_toplevel(&root, None, false);
+    let (ok, msg) = run_bootloader_preflight(&tl);
+    assert!(
+        ok,
+        "installer without --systemd has nothing to check: {msg}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn surmount_2_pipeline_checks_bootloader_efi_before_deploy_rs_in_both_modes() {
+    for mode in [DeployMode::DryRun, DeployMode::Deploy] {
+        let cmds = surmount_2_run(mode);
+        let texts = all(&cmds);
+        let check = texts
+            .iter()
+            .position(|c| c.contains("bootloader-preflight"))
+            .unwrap_or_else(|| panic!("{mode:?}: no bootloader preflight: {texts:#?}"));
+        assert!(texts[check].contains("root@surmount-2"), "{}", texts[check]);
+        assert!(
+            texts[check].contains(REMOTE_TOPLEVEL_ROOT_FOR_TEST),
+            "check must read the rooted toplevel: {}",
+            texts[check]
+        );
+        let tl = texts
+            .iter()
+            .position(|c| c.contains("surmount-2-toplevel"))
+            .unwrap();
+        let deploy_rs = cmds
+            .iter()
+            .position(|c| c.program.ends_with("/bin/deploy"))
+            .unwrap();
+        assert!(tl < check && check < deploy_rs, "{mode:?}: {texts:#?}");
+    }
+}
+
+const REMOTE_TOPLEVEL_ROOT_FOR_TEST: &str =
+    "/nix/var/nix/gcroots/per-user/root/surmount-2-toplevel";

@@ -129,6 +129,7 @@ impl Exec for RealExec {
     }
 }
 
+pub use crate::deploy_surmount_2::bootloader_preflight_script;
 pub use crate::deploy_surmount_2::stage_surmount_2_path_flake_script;
 
 /// Quote one word for bash (single quotes).

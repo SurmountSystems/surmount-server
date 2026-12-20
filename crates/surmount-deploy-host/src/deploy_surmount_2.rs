@@ -185,6 +185,54 @@ fn require_verified_head(exec: &mut dyn Exec, repo: &Path) -> Result<(), ToolErr
     Ok(())
 }
 
+/// Bootloader preflight on surmount-2 (live deploy 2026-12-20 failed with
+/// "Failed to read systemd-boot version from <systemd>/lib/systemd/boot/efi/
+/// systemd-bootx64.efi: No such file or directory", which dry-activate never
+/// reaches). Reads the candidate toplevel's `bin/switch-to-configuration`
+/// wrapper for `INSTALL_BOOTLOADER`, reads that installer, and for every
+/// `--systemd <dir>` it passes (Lanzaboote `lzbt`) requires
+/// `<dir>/lib/systemd/boot/efi/systemd-bootx64.efi` to exist and be non-empty.
+/// An installer that passes no `--systemd` (for example GRUB) has nothing to
+/// check. Fails closed when the wrapper or installer cannot be read.
+pub fn bootloader_preflight_script(toplevel: &str) -> String {
+    format!(
+        r#"toplevel={tl}
+fail() {{ echo "bootloader-preflight: $*" >&2; exit 1; }}
+toplevel=$(readlink -f "$toplevel") || fail "cannot resolve toplevel"
+wrapper="$toplevel/bin/switch-to-configuration"
+[ -r "$wrapper" ] || fail "candidate has no readable bin/switch-to-configuration"
+installer=$(sed -n "s/^export INSTALL_BOOTLOADER='\\([^']*\\)'.*/\\1/p" "$wrapper" | head -n 1)
+[ -n "$installer" ] || fail "bin/switch-to-configuration names no INSTALL_BOOTLOADER"
+[ -r "$installer" ] || fail "bootloader installer is not readable: $installer"
+systemds=$(grep -aoE -- '--systemd[= ]+/[^[:space:]]+' "$installer" | tr -d '\047"' | sed -E 's/^--systemd[= ]+//' | sort -u || true)
+if [ -z "$systemds" ]; then
+  echo "bootloader-preflight: installer $installer reads no --systemd directory; nothing to check"
+  exit 0
+fi
+for sd in $systemds; do
+  efi="$sd/lib/systemd/boot/efi/systemd-bootx64.efi"
+  [ -f "$efi" ] || fail "bootloader installer $installer reads $efi, which is missing (the systemd package was built without its bootloader files)"
+  [ -s "$efi" ] || fail "bootloader installer $installer reads $efi, which is empty"
+done
+echo "bootloader-preflight: systemd-bootx64.efi present for: $(echo $systemds)"
+"#,
+        tl = sh_quote(toplevel),
+    )
+}
+
+/// Run the bootloader preflight for the rooted toplevel on TARGET.
+fn bootloader_preflight(
+    exec: &mut dyn Exec,
+    target: &crate::deploy_pipeline::Target,
+    toplevel_root: &str,
+) -> Result<(), ToolError> {
+    checked(
+        exec,
+        &target.bash(&bootloader_preflight_script(toplevel_root)),
+        "bootloader preflight",
+    )?;
+    Ok(())
+}
 /// The surmount-2 deploy. See the module docs for the steps.
 pub fn run_surmount_2_pipeline(
     exec: &mut dyn Exec,
@@ -291,6 +339,9 @@ pub fn run_surmount_2_pipeline(
     let out = checked(exec, &t.bash(&tl_script), "surmount-2 toplevel root")?;
     last_store_path(&out, "surmount-2 toplevel")?;
     println!("{activatable}");
+
+    // Bootloader installer inputs exist on surmount-2 (dry run and deploy).
+    bootloader_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
 
     // The closure stays on surmount-2, rooted there: nothing is signed for
     // or copied back to horizon, and horizon pins no surmount-2 GC roots.
