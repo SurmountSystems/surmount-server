@@ -11,8 +11,8 @@
 //! 5. send the archive and the overlay to surmount-2, stage the same path:
 //!    flake there, build the activatable profile into surmount-2's daemon
 //!    store with GC root `surmount-2-activatable`, root the toplevel;
-//! 6. sign on horizon through ssh-ng (secret key never leaves horizon),
-//!    copy the closure back to horizon, GC roots in `~/.cache/ser-gcroots`;
+//! 6. the closure stays on surmount-2 (no signing for, or copy back to,
+//!    horizon, and no horizon GC roots);
 //! 7. horizon eval of the staged profile equals the activatable;
 //! 8. preflight (read-only dry-activate facts) on surmount-2;
 //! 9. deploy-rs from the horizon staged path flake, node `surmount-2`.
@@ -43,12 +43,16 @@ pub const REMOTE_ACTIVATABLE_ROOT: &str =
     "/nix/var/nix/gcroots/per-user/root/surmount-2-activatable";
 /// GC root of the toplevel on surmount-2.
 pub const REMOTE_TOPLEVEL_ROOT: &str = "/nix/var/nix/gcroots/per-user/root/surmount-2-toplevel";
-/// GC root names on horizon under `~/.cache/ser-gcroots`.
-pub const HORIZON_ACTIVATABLE_ROOT: &str = "surmount-2-activatable";
-pub const HORIZON_TOPLEVEL_ROOT: &str = "surmount-2-toplevel";
 
 const PROFILE_ATTR: &str = "deploy.nodes.surmount-2.profiles.system.path";
 const NIXF: &str = "--extra-experimental-features 'nix-command flakes'";
+/// The stock NixOS installer on surmount-2 runs Nix 2.34: its daemon
+/// advertises only the default features and has no extra-system-features.
+/// The v3 stdenv requires gccarch-x86-64-v3 (Xeon Gold 6138 has avx2, bmi1,
+/// bmi2, fma), so the remote build names the features itself. After the
+/// switch, modules/remote-builder.nix advertises them on the daemon.
+const REMOTE_SYSTEM_FEATURES: &str =
+    "benchmark big-parallel kvm nixos-test gccarch-x86-64-v2 gccarch-x86-64-v3";
 
 /// Bash that stages a 0700 path: flake for surmount-2: SRC (a `git archive`
 /// tree or any checkout) copied without `target/`, `.git`, `vendor/` and
@@ -270,7 +274,8 @@ pub fn run_surmount_2_pipeline(
     );
     script.push_str(&remote_stage);
     script.push_str(&format!(
-        "nix {NIXF} build --print-out-paths --out-link {root} {attr}\n",
+        "nix {NIXF} build --option system-features {features} --print-out-paths --out-link {root} {attr}\n",
+        features = sh_quote(REMOTE_SYSTEM_FEATURES),
         root = sh_quote(REMOTE_ACTIVATABLE_ROOT),
         attr = sh_quote(&format!("path:{REMOTE_STAGE}#{PROFILE_ATTR}")),
     ));
@@ -284,75 +289,11 @@ pub fn run_surmount_2_pipeline(
         tl = sh_quote(REMOTE_TOPLEVEL_ROOT),
     );
     let out = checked(exec, &t.bash(&tl_script), "surmount-2 toplevel root")?;
-    let toplevel = last_store_path(&out, "surmount-2 toplevel")?;
+    last_store_path(&out, "surmount-2 toplevel")?;
     println!("{activatable}");
 
-    // Sign on horizon through ssh-ng; the secret key never leaves horizon.
-    let key_file = cfg.builder_key_file.display().to_string();
-    let store = format!("ssh-ng://{}", t.root());
-    let mut sign = Cmd::new(
-        "nix",
-        &[
-            "--extra-experimental-features",
-            "nix-command",
-            "store",
-            "sign",
-            "-r",
-            "--key-file",
-            &key_file,
-            "--store",
-            &store,
-            &activatable,
-        ],
-    );
-    sign.env
-        .push(("NIX_SSHOPTS".into(), t.ssh_opts().join(" ")));
-    checked(exec, &sign, "nix store sign")?;
-
-    // Copy back to horizon and keep GC roots there.
-    let mut copy = Cmd::new(
-        "nix",
-        &[
-            "--extra-experimental-features",
-            "nix-command",
-            "copy",
-            "--from",
-            &store,
-            "--to",
-            "daemon",
-            &activatable,
-        ],
-    );
-    copy.env
-        .push(("NIX_SSHOPTS".into(), t.ssh_opts().join(" ")));
-    checked(exec, &copy, "nix copy to horizon")?;
-    std::fs::create_dir_all(&cfg.horizon_gcroots).map_err(|e| {
-        ToolError::fail(format!(
-            "deploy: create {}: {e}",
-            cfg.horizon_gcroots.display()
-        ))
-    })?;
-    for (name, path) in [
-        (HORIZON_ACTIVATABLE_ROOT, &activatable),
-        (HORIZON_TOPLEVEL_ROOT, &toplevel),
-    ] {
-        let link = cfg.horizon_gcroots.join(name);
-        checked(
-            exec,
-            &Cmd::new(
-                "nix",
-                &[
-                    "--extra-experimental-features",
-                    "nix-command",
-                    "build",
-                    "--out-link",
-                    &link.to_string_lossy(),
-                    path,
-                ],
-            ),
-            "horizon GC root",
-        )?;
-    }
+    // The closure stays on surmount-2, rooted there: nothing is signed for
+    // or copied back to horizon, and horizon pins no surmount-2 GC roots.
 
     // Horizon eval of the staged profile equals the activatable.
     let stage_s = stage.to_string_lossy().into_owned();

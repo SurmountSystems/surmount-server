@@ -3,7 +3,7 @@
 //! vendor checkout, no nixbuilder user and no vendor store, so it builds on
 //! surmount-2 itself from a `git archive` of the signed HEAD plus the
 //! gitignored `host-local-surmount-2` overlay, keeps GC roots on surmount-2
-//! and on horizon, and never evaluates a `path:` flake of the checkout
+//! and never evaluates a `path:` flake of the checkout
 //! (which would copy `target/` into /nix/store).
 //!
 //! Plain `just deploy` / `just deploy-dry-run` and `--host HOST` keep the
@@ -329,20 +329,25 @@ fn surmount_2_pipeline_builds_head_archive_on_surmount_2_and_keeps_gc_roots() {
         find("surmount-2-toplevel").is_some(),
         "toplevel GC root on surmount-2"
     );
-    let copy = find("copy --from").expect("copy closure back to horizon");
-    assert!(
-        cmds[copy].contains("ssh-ng://root@surmount-2"),
-        "{}",
-        cmds[copy]
-    );
-    assert!(
-        find(".cache/ser-gcroots/surmount-2-activatable").is_some(),
-        "horizon GC root for the activatable"
-    );
-    assert!(
-        find(".cache/ser-gcroots/surmount-2-toplevel").is_some(),
-        "horizon GC root for the toplevel"
-    );
+    // surmount-2 keeps its own closure: nothing is copied back to horizon
+    // and horizon pins no surmount-2 GC roots (Hunter, 2026-12-20).
+    for c in &cmds {
+        assert!(
+            !c.contains("copy --from") && !c.contains("--from ssh-ng://"),
+            "surmount-2 closure must not be copied back to horizon: {c}"
+        );
+        assert!(
+            !c.contains("ser-gcroots"),
+            "horizon must not pin surmount-2 GC roots: {c}"
+        );
+        assert!(
+            !c.contains("store sign"),
+            "no signing is needed when nothing is copied back to horizon: {c}"
+        );
+    }
+    let tl = find("/nix/var/nix/gcroots/per-user/root/surmount-2-toplevel")
+        .expect("toplevel GC root on surmount-2");
+    assert!(build < tl, "toplevel root follows the build");
     assert!(
         find("PAIR").is_some(),
         "preflight dry-activate on surmount-2"
@@ -529,5 +534,29 @@ fn surmount_2_unsigned_head_stops_before_staging_or_ssh() {
         cmds.last()
             .is_some_and(|c| c.program == "git" && c.args.iter().any(|a| a == "verify-commit")),
         "verify-commit must be the last command: {texts:#?}"
+    );
+}
+
+#[test]
+fn surmount_2_remote_build_allows_x86_64_v3_on_stock_nix() {
+    // The stock NixOS 26.05 installer on surmount-2 runs Nix 2.34, whose
+    // daemon advertises only {benchmark, big-parallel, kvm, nixos-test} and
+    // has no extra-system-features. The v3 stdenv requires
+    // gccarch-x86-64-v3, so the remote build must pass system-features
+    // including it (dry run 2026-12-20: "missing system features").
+    let cmds = all(&surmount_2_run(DeployMode::DryRun));
+    let build = cmds
+        .iter()
+        .find(|c| {
+            c.contains("--out-link '/nix/var/nix/gcroots/per-user/root/surmount-2-activatable'")
+        })
+        .expect("surmount-2 build");
+    assert!(
+        build.contains("--option system-features ") && build.contains("gccarch-x86-64-v3"),
+        "remote build must allow gccarch-x86-64-v3: {build}"
+    );
+    assert!(
+        !build.contains("extra-system-features"),
+        "Nix 2.34 on surmount-2 has no extra-system-features: {build}"
     );
 }
