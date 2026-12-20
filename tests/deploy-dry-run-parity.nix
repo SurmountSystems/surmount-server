@@ -215,9 +215,28 @@ let
     ++ forbid pipeline "/home/hunter" "never hardcode /home/hunter"
     ++ forbid pipeline "ForwardAgent" "never forward the agent";
 
+  # Every deploy-rs node (mail-vps, surmount-2, ...) sets autoRollback and
+  # magicRollback twice: on the node and on profiles.system.
+  nodeCount = countOf "nodes." node;
+
   rollbackProblems =
-    (if countOf "autoRollback = true" node == 2 then [ ] else [ "autoRollback must stay true" ])
-    ++ (if countOf "magicRollback = true" node == 2 then [ ] else [ "magicRollback must stay true" ]);
+    (if nodeCount > 0 then [ ] else [ "nix/deploy-node.nix must define a deploy-rs node" ])
+    ++ (
+      if
+        countOf "autoRollback = true" node == 2 * nodeCount && countOf "autoRollback = false" node == 0
+      then
+        [ ]
+      else
+        [ "autoRollback must stay true" ]
+    )
+    ++ (
+      if
+        countOf "magicRollback = true" node == 2 * nodeCount && countOf "magicRollback = false" node == 0
+      then
+        [ ]
+      else
+        [ "magicRollback must stay true" ]
+    );
 
   problems =
     recipeProblems ++ flakeProblems ++ parityProblems ++ pipelineProblems ++ rollbackProblems;
