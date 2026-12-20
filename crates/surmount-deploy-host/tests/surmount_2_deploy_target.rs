@@ -709,3 +709,169 @@ fn surmount_2_pipeline_checks_bootloader_efi_before_deploy_rs_in_both_modes() {
 
 const REMOTE_TOPLEVEL_ROOT_FOR_TEST: &str =
     "/nix/var/nix/gcroots/per-user/root/surmount-2-toplevel";
+
+// ---------------------------------------------------------------- unit preflight
+//
+// Live deploy 2026-12-20 (394b1e2): activation failed with
+// "systemd-boot-random-seed.service: Service has no ExecStart=, ExecStop=, or
+// SuccessAction=. Refusing." because the overlay systemd omits that unit.
+// dry-activate never starts units, so the dry run missed it.
+
+use surmount_deploy_host::deploy_pipeline::unit_preflight_script;
+
+/// Candidate toplevel fixture: etc/systemd/system with the given units.
+fn fake_units(root: &Path, units: &[(&str, &str)], wants: &[&str]) -> PathBuf {
+    let tl = root.join("nixos-system-surmount-2-units");
+    let sys = tl.join("etc/systemd/system");
+    fs::create_dir_all(sys.join("sysinit.target.wants")).unwrap();
+    for (name, body) in units {
+        if let Some((dir, _)) = name.split_once('/') {
+            fs::create_dir_all(sys.join(dir)).unwrap();
+        }
+        fs::write(sys.join(name), body).unwrap();
+    }
+    for w in wants {
+        std::os::unix::fs::symlink(format!("../{w}"), sys.join("sysinit.target.wants").join(w))
+            .unwrap();
+    }
+    tl
+}
+
+fn run_unit_preflight(toplevel: &Path) -> (bool, String) {
+    let script = unit_preflight_script(&toplevel.to_string_lossy());
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(format!("set -euo pipefail\n{script}"))
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+const GOOD_SERVICE: &str = "[Service]\nType=oneshot\nExecStart=/bin/true\n";
+const EMPTY_SERVICE: &str = "[Unit]\n\n[Service]\nEnvironment=\"PATH=/bin\"\n";
+
+#[test]
+fn unit_preflight_fails_on_wanted_service_without_exec() {
+    let root = tmp("s2-unit-bad");
+    let tl = fake_units(
+        &root,
+        &[
+            ("ok.service", GOOD_SERVICE),
+            ("systemd-boot-random-seed.service", EMPTY_SERVICE),
+        ],
+        &["ok.service", "systemd-boot-random-seed.service"],
+    );
+    let (ok, msg) = run_unit_preflight(&tl);
+    assert!(!ok, "service without ExecStart must fail: {msg}");
+    assert!(msg.contains("systemd-boot-random-seed.service"), "{msg}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn unit_preflight_passes_when_every_service_has_exec() {
+    let root = tmp("s2-unit-ok");
+    let tl = fake_units(
+        &root,
+        &[
+            ("ok.service", GOOD_SERVICE),
+            ("stop-only.service", "[Service]\nExecStop=/bin/true\n"),
+        ],
+        &["ok.service"],
+    );
+    let (ok, msg) = run_unit_preflight(&tl);
+    assert!(ok, "{msg}");
+    assert!(
+        msg.contains("unit-preflight:"),
+        "success line must be printed: {msg}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn unit_preflight_accepts_exec_from_drop_in() {
+    let root = tmp("s2-unit-dropin");
+    let tl = fake_units(
+        &root,
+        &[
+            ("fixed.service", EMPTY_SERVICE),
+            (
+                "fixed.service.d/fix.conf",
+                "[Service]\nExecStart=/bin/true\n",
+            ),
+        ],
+        &["fixed.service"],
+    );
+    let (ok, msg) = run_unit_preflight(&tl);
+    assert!(ok, "drop-in ExecStart must count: {msg}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn unit_preflight_ignores_masked_and_template_units() {
+    let root = tmp("s2-unit-masked");
+    let tl = fake_units(
+        &root,
+        &[
+            ("ok.service", GOOD_SERVICE),
+            ("tmpl@.service", "[Service]\n"),
+        ],
+        &["ok.service"],
+    );
+    std::os::unix::fs::symlink("/dev/null", tl.join("etc/systemd/system/masked.service")).unwrap();
+    let (ok, msg) = run_unit_preflight(&tl);
+    assert!(ok, "masked and template units are not checked: {msg}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn unit_preflight_fails_on_broken_unit_symlink() {
+    let root = tmp("s2-unit-dangling");
+    let tl = fake_units(&root, &[("ok.service", GOOD_SERVICE)], &["ok.service"]);
+    std::os::unix::fs::symlink(
+        "/nonexistent/dangling.service",
+        tl.join("etc/systemd/system/dangling.service"),
+    )
+    .unwrap();
+    let (ok, msg) = run_unit_preflight(&tl);
+    assert!(!ok, "broken unit symlink must fail: {msg}");
+    assert!(msg.contains("dangling.service"), "{msg}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn unit_preflight_fails_closed_without_system_units() {
+    let root = tmp("s2-unit-none");
+    fs::create_dir_all(&root).unwrap();
+    let (ok, msg) = run_unit_preflight(&root.join("missing-toplevel"));
+    assert!(!ok, "missing toplevel must fail closed: {msg}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn surmount_2_pipeline_runs_unit_preflight_before_deploy_rs_in_both_modes() {
+    for mode in [DeployMode::DryRun, DeployMode::Deploy] {
+        let cmds = surmount_2_run(mode);
+        let texts = all(&cmds);
+        let check = texts
+            .iter()
+            .position(|c| c.contains("unit-preflight:"))
+            .unwrap_or_else(|| panic!("{mode:?}: no unit preflight: {texts:#?}"));
+        assert!(texts[check].contains("root@surmount-2"), "{}", texts[check]);
+        let boot = texts
+            .iter()
+            .position(|c| c.contains("bootloader-preflight"))
+            .unwrap();
+        let deploy_rs = cmds
+            .iter()
+            .position(|c| c.program.ends_with("/bin/deploy"))
+            .unwrap();
+        assert!(boot < check && check < deploy_rs, "{mode:?}: {texts:#?}");
+    }
+}

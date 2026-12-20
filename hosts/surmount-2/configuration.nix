@@ -136,6 +136,39 @@ in
         '';
       }));
 
+    # The overlay systemd is built with -Dbootloader=disabled, so it does not
+    # ship example/systemd/system/systemd-boot-random-seed.service. Lanzaboote
+    # still enables that unit, and NixOS then writes only its [Unit] and
+    # environment lines. systemd refused to start it on 2026-12-20 ("Service
+    # has no ExecStart=, ExecStop=, or SuccessAction=") and the switch rolled
+    # back. Supply the upstream unit body here; bootctl is in the systemd
+    # package's bin.
+    systemd.services.systemd-boot-random-seed = {
+      description = "Update Boot Loader Random Seed";
+      documentation = [
+        "man:systemd-boot-random-seed.service(8)"
+        "man:random(4)"
+      ];
+      unitConfig = {
+        DefaultDependencies = false;
+        Conflicts = "shutdown.target";
+      };
+      after = [
+        "local-fs.target"
+        "systemd-random-seed.service"
+      ];
+      before = [
+        "sysinit.target"
+        "shutdown.target"
+      ];
+      unitConfig.ConditionVirtualization = "!container";
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = "${config.systemd.package}/bin/bootctl --graceful random-seed";
+      };
+    };
+
     boot.kernelParams = [
       "console=tty0"
       "console=ttyS1,115200n8"

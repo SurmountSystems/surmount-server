@@ -226,13 +226,77 @@ fn bootloader_preflight(
     target: &crate::deploy_pipeline::Target,
     toplevel_root: &str,
 ) -> Result<(), ToolError> {
-    checked(
+    let out = checked(
         exec,
         &target.bash(&bootloader_preflight_script(toplevel_root)),
         "bootloader preflight",
     )?;
+    print!("{out}");
     Ok(())
 }
+/// Systemd unit preflight on surmount-2 (live deploy 2026-12-20 failed with
+/// "systemd-boot-random-seed.service: Service has no ExecStart=, ExecStop=,
+/// or SuccessAction=. Refusing.", which dry-activate never reaches).
+/// Scans every `.service` in `<toplevel>/etc/systemd/system`, skipping masked
+/// units (symlink to /dev/null) and templates (`name@.service`). Fails on a
+/// broken symlink, and fails when the unit plus its `<unit>.d/*.conf` and
+/// `service.d/*.conf` drop-ins define none of `ExecStart=`, `ExecStop=` or
+/// `SuccessAction=`. Fails closed when the unit directory is missing.
+pub fn unit_preflight_script(toplevel: &str) -> String {
+    format!(
+        r#"toplevel={tl}
+fail() {{ echo "unit-preflight: $*" >&2; exit 1; }}
+toplevel=$(readlink -f "$toplevel") || fail "cannot resolve toplevel"
+units="$toplevel/etc/systemd/system"
+[ -d "$units" ] || fail "candidate has no etc/systemd/system"
+bad=0
+checked_units=0
+for link in "$units"/* "$units"/*.wants/* "$units"/*.requires/*; do
+  if [ -L "$link" ] && [ ! -e "$link" ] && [ "$(readlink "$link")" != /dev/null ]; then
+    echo "unit-preflight: broken unit symlink $link -> $(readlink "$link")" >&2
+    bad=1
+  fi
+done
+for u in "$units"/*.service; do
+  [ -e "$u" ] || continue
+  name=${{u##*/}}
+  case "$name" in *@.*) continue ;; esac
+  if [ -L "$u" ] && [ "$(readlink -f "$u")" = /dev/null ]; then continue; fi
+  checked_units=$((checked_units + 1))
+  found=0
+  for f in "$u" "$units/$name.d"/*.conf "$units/service.d"/*.conf; do
+    [ -f "$f" ] || continue
+    if grep -qE '^[[:space:]]*(ExecStart|ExecStop|SuccessAction)=' "$f"; then found=1; break; fi
+  done
+  if [ "$found" -eq 0 ]; then
+    echo "unit-preflight: $name has no ExecStart=, ExecStop=, or SuccessAction= (systemd refuses to start it)" >&2
+    bad=1
+  fi
+done
+[ "$bad" -eq 0 ] || exit 1
+[ "$checked_units" -gt 0 ] || fail "no .service units found under $units"
+echo "unit-preflight: $checked_units service units checked, all have ExecStart=, ExecStop=, or SuccessAction="
+"#,
+        tl = sh_quote(toplevel),
+    )
+}
+
+/// Run the unit preflight for the rooted toplevel on TARGET and print its
+/// success line.
+fn unit_preflight(
+    exec: &mut dyn Exec,
+    target: &crate::deploy_pipeline::Target,
+    toplevel_root: &str,
+) -> Result<(), ToolError> {
+    let out = checked(
+        exec,
+        &target.bash(&unit_preflight_script(toplevel_root)),
+        "unit preflight",
+    )?;
+    print!("{out}");
+    Ok(())
+}
+
 /// The surmount-2 deploy. See the module docs for the steps.
 pub fn run_surmount_2_pipeline(
     exec: &mut dyn Exec,
@@ -342,6 +406,7 @@ pub fn run_surmount_2_pipeline(
 
     // Bootloader installer inputs exist on surmount-2 (dry run and deploy).
     bootloader_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
+    unit_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
 
     // The closure stays on surmount-2, rooted there: nothing is signed for
     // or copied back to horizon, and horizon pins no surmount-2 GC roots.
