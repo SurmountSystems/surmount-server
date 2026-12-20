@@ -12,6 +12,18 @@
 # not build deploy-rs and does not activate a profile.
 let
   nodeText = builtins.readFile ../nix/deploy-node.nix;
+  # Split the node file per deploy-rs node so each node's rollback flags
+  # are counted on their own (mail-vps and surmount-2, two flags each).
+  nodeParts = builtins.filter builtins.isString (builtins.split "\n  nodes\." ("\n" + nodeText));
+  nodeBlock =
+    name:
+    builtins.concatStringsSep "\n" (
+      builtins.filter (
+        part: builtins.substring 0 (builtins.stringLength name + 3) part == name + " = "
+      ) nodeParts
+    );
+  mailNodeText = nodeBlock "mail-vps";
+  s2NodeText = nodeBlock "surmount-2";
   appText = builtins.readFile ../nix/deploy-app.nix;
   appsText = builtins.readFile ../nix/just-recipe-apps.nix;
   flakeText = builtins.readFile ../flake.nix;
@@ -132,11 +144,15 @@ let
     else if hasInfix "surmount-deploy-host" appText then
       "nix/deploy-app.nix must not exec surmount-deploy-host"
     else if
-      countInfix "autoRollback = true" nodeText != 2 || countInfix "autoRollback = false" nodeText != 0
+      countInfix "autoRollback = true" mailNodeText != 2
+      || countInfix "autoRollback = true" s2NodeText != 2
+      || countInfix "autoRollback = false" nodeText != 0
     then
       "nodes.mail-vps and profiles.system autoRollback must both be true"
     else if
-      countInfix "magicRollback = true" nodeText != 2 || countInfix "magicRollback = false" nodeText != 0
+      countInfix "magicRollback = true" mailNodeText != 2
+      || countInfix "magicRollback = true" s2NodeText != 2
+      || countInfix "magicRollback = false" nodeText != 0
     then
       "nodes.mail-vps and profiles.system magicRollback must both be true"
     else if !hasInfix "nodes.mail-vps" nodeText then

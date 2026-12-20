@@ -74,5 +74,9 @@ in
       systemd.services.network-addresses-eth0.stopIfChanged = false;
       systemd.services.network-addresses-eth0.restartIfChanged = false;
     })
+    (mkIf (config.networking.interfaces ? eno1) {
+      systemd.services.network-addresses-eno1.stopIfChanged = false;
+      systemd.services.network-addresses-eno1.restartIfChanged = false;
+    })
   ]);
 }

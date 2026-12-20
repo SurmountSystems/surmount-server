@@ -25,4 +25,25 @@
       path = deploy-rs.lib.x86_64-linux.activate.nixos self.nixosConfigurations.mail-vps;
     };
   };
+
+  nodes.surmount-2 = {
+    hostname = "surmount-2";
+    sshUser = "root";
+    sshOpts = [
+      "-o"
+      "IdentityFile=~/.ssh/id_ed25519"
+      "-o"
+      "BatchMode=yes"
+      "-o"
+      "IdentitiesOnly=yes"
+    ];
+    autoRollback = true;
+    magicRollback = true;
+    profiles.system = {
+      user = "root";
+      autoRollback = true;
+      magicRollback = true;
+      path = deploy-rs.lib.x86_64-linux.activate.nixos self.nixosConfigurations.surmount-2;
+    };
+  };
 }

@@ -186,8 +186,15 @@ in
       "/nix/var/nix/daemon-socket/socket"
     ];
 
-    systemd.services.stalwart-mail.serviceConfig.OOMScoreAdjust = -300;
-    systemd.services.surmount-management-ui.serviceConfig.OOMScoreAdjust = -300;
+    systemd.services.stalwart-mail = mkIf (config.services.stalwart.enable or false) {
+      serviceConfig.OOMScoreAdjust = -300;
+    };
+    # Same gate as modules/management-ui.nix (surmount.enable && managementUi.enable).
+    # A host without the mail stack (surmount-2) must not get an empty
+    # surmount-management-ui unit with no ExecStart.
+    systemd.services.surmount-management-ui = mkIf (cfg.enable && cfg.managementUi.enable) {
+      serviceConfig.OOMScoreAdjust = -300;
+    };
     systemd.services.sshd.serviceConfig.OOMScoreAdjust = -300;
     # Do not instantiate the daemon unit when startDaemon is false.
     # A bare serviceConfig assignment would create it with enable defaulting

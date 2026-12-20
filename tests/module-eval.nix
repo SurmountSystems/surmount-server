@@ -3030,7 +3030,12 @@ let
 
   t39o-builder-is-preferred-oom-victim =
     let
-      e = evalSurmount { remoteBuilder.enable = true; };
+      # management-ui is enabled here so the real unit exists: remote-builder
+      # only sets its OOMScoreAdjust when surmount.managementUi is enabled.
+      e = evalSurmount {
+        remoteBuilder.enable = true;
+        managementUi.enable = true;
+      };
       d = e.config.systemd.services.nix-daemon.serviceConfig or { };
       mail = e.config.systemd.services.stalwart-mail.serviceConfig or { };
       sshd = e.config.systemd.services.sshd.serviceConfig or { };

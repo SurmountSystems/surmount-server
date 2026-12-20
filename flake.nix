@@ -125,6 +125,13 @@
     # Do not import deploy-rs.lib.${system}.deployChecks (Python check-jsonschema).
     deploy-rs.url = "github:serokell/deploy-rs/56ceacc7431bf090cfdb7ac397b95bc0c5d47f9a";
 
+    lanzaboote = {
+      url = "github:nix-community/lanzaboote/v1.2.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.crane.follows = "crane";
+      inputs.rust-overlay.follows = "splora/rust-overlay";
+    };
+
     # Determinate Nix 3.25.0. Tag v3.25.0 is commit
     # c767ae7a4446ed6ab469bd44b3850ea11bb91bb2 (read 2026-12-13).
     # .version-determinate in that commit is 3.25.0. Bundled Nix
@@ -151,6 +158,7 @@
       advisory-db,
       splora,
       deploy-rs,
+      lanzaboote,
       determinate-nix,
       ...
     }:
@@ -431,6 +439,20 @@
             else
               [ ]
           );
+
+      hostLocalSurmount2Modules =
+        let
+          hl = ./host-local-surmount-2;
+        in
+        if !(builtins.pathExists hl) then
+          [ ]
+        else if builtins.pathExists (hl + "/default.nix") then
+          [ hl ]
+        else
+          (lib.optional (builtins.pathExists (hl + "/hardware-configuration.nix")) (
+            hl + "/hardware-configuration.nix"
+          ))
+          ++ (lib.optional (builtins.pathExists (hl + "/network.nix")) (hl + "/network.nix"));
     in
     {
       # Locked Determinate Nix revision. Not a package build.
@@ -481,6 +503,44 @@
         };
 
         surmount-mail = self.nixosConfigurations.mail-vps;
+
+        surmount-2 = nixpkgs.lib.nixosSystem {
+          system = "x86_64-linux";
+          specialArgs = { inherit self; };
+          modules = [
+            lanzaboote.nixosModules.lanzaboote
+            ./modules/options.nix
+            ./modules/hardening.nix
+            ./modules/logging.nix
+            ./modules/remote-builder.nix
+            ./modules/btop.nix
+            ./modules/inxi.nix
+            ./modules/perf-tools.nix
+            ./modules/scram.nix
+            ./modules/systemd-mount-namespace-off.nix
+            ./nix/mail-vps-disable-cinnamon.nix
+            # surmount-2 builds for x86-64-v3 like mail-vps (via ./modules there).
+            ./modules/mail-host-cpu.nix
+            ./modules/mail-host-rust-cpu.nix
+            ./hosts/surmount-2/configuration.nix
+            (
+              { ... }:
+              {
+                nixpkgs.overlays = import ./nix/mail-host-overlays.nix {
+                  inherit
+                    surmountPins
+                    surmountTzdata
+                    surmountOverlay
+                    surmountNoHaskell
+                    glibcHeaderGenOverlay
+                    ;
+                  system = "x86_64-linux";
+                };
+              }
+            )
+          ]
+          ++ hostLocalSurmount2Modules;
+        };
       };
 
       # Node schema for deploy-rs. Vendor-only apps.deploy-rs-switch is
