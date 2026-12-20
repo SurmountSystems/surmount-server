@@ -75,6 +75,9 @@ publish *args:
     nix run .#publish -- "$@"
 
 
+# Positional `surmount-2` (`just deploy-dry-run surmount-2`, `just deploy
+# surmount-2`) builds surmount-2 on surmount-2 itself from a git archive of
+# HEAD plus host-local-surmount-2 and keeps GC roots on surmount-2 and horizon.
 # deploy and deploy-dry-run run the same Rust pipeline
 # (crates/surmount-deploy-host/src/deploy_pipeline.rs) and differ only in
 # deploy-rs --dry-activate. --builders '' keeps the surmount-deploy-host

@@ -5,6 +5,7 @@
 mod args;
 mod audit_remote_nix;
 pub mod deploy_pipeline;
+mod deploy_surmount_2;
 mod error;
 mod flake_system;
 mod keys;

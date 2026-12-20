@@ -1,0 +1,416 @@
+//! `just deploy surmount-2` / `just deploy-dry-run surmount-2`.
+//!
+//! surmount-2 has no vendor checkout, no nixbuilder user and no vendor
+//! store, and surmount-1 (the mail host build machine) may be down. So:
+//!
+//! 1. local key and `host-local-surmount-2` validation;
+//! 2. clean tree on a branch (fail closed on dirty or detached HEAD), then
+//!    `git verify-commit HEAD` (fail closed on unsigned or unverified HEAD);
+//! 3. `git archive` of HEAD (tracked files only: never `target/`, `.git`);
+//! 4. stage a 0700 path: flake on horizon: archive + `host-local-surmount-2`;
+//! 5. send the archive and the overlay to surmount-2, stage the same path:
+//!    flake there, build the activatable profile into surmount-2's daemon
+//!    store with GC root `surmount-2-activatable`, root the toplevel;
+//! 6. sign on horizon through ssh-ng (secret key never leaves horizon),
+//!    copy the closure back to horizon, GC roots in `~/.cache/ser-gcroots`;
+//! 7. horizon eval of the staged profile equals the activatable;
+//! 8. preflight (read-only dry-activate facts) on surmount-2;
+//! 9. deploy-rs from the horizon staged path flake, node `surmount-2`.
+//!
+//! Deploy and dry run run every step identically; only the deploy-rs
+//! `--dry-activate` flag (in `deploy_rs_args_for`) differs.
+
+use std::path::Path;
+
+use crate::deploy_pipeline::{
+    Cmd, DeployMode, DeployTarget, Exec, PipelineConfig, TempDirs, bash_stdin, checked,
+    deploy_rs_args_for, fresh_temp, nix_system, preflight, require_clean_branch, sh_quote,
+    validate_local,
+};
+use crate::error::ToolError;
+
+/// Overlay directory name inside the repo and inside the staged flake.
+/// Where surmount-2 unpacks the HEAD archive.
+pub const REMOTE_SRC: &str = "/root/surmount-2-src";
+/// Where the overlay lands on surmount-2 before staging.
+pub const REMOTE_HOST_LOCAL: &str = "/root/surmount-2-host-local";
+/// Staged path: flake on surmount-2.
+pub const REMOTE_STAGE: &str = "/root/surmount-2-path-flake";
+/// Uploaded HEAD archive on surmount-2.
+pub const REMOTE_TAR: &str = "/root/surmount-2-src.tar";
+/// GC root of the activatable profile on surmount-2.
+pub const REMOTE_ACTIVATABLE_ROOT: &str =
+    "/nix/var/nix/gcroots/per-user/root/surmount-2-activatable";
+/// GC root of the toplevel on surmount-2.
+pub const REMOTE_TOPLEVEL_ROOT: &str = "/nix/var/nix/gcroots/per-user/root/surmount-2-toplevel";
+/// GC root names on horizon under `~/.cache/ser-gcroots`.
+pub const HORIZON_ACTIVATABLE_ROOT: &str = "surmount-2-activatable";
+pub const HORIZON_TOPLEVEL_ROOT: &str = "surmount-2-toplevel";
+
+const PROFILE_ATTR: &str = "deploy.nodes.surmount-2.profiles.system.path";
+const NIXF: &str = "--extra-experimental-features 'nix-command flakes'";
+
+/// Bash that stages a 0700 path: flake for surmount-2: SRC (a `git archive`
+/// tree or any checkout) copied without `target/`, `.git`, `vendor/` and
+/// `result*`, then HOST_LOCAL copied to `STAGING/host-local-surmount-2`.
+/// Fails closed when the overlay holds no usable SSH public key
+/// (`authorized_keys`, `*.pub`, or an inline key in `default.nix`).
+pub fn stage_surmount_2_path_flake_script(
+    src: &Path,
+    staging: &Path,
+    host_local: &Path,
+    excludes: &Path,
+) -> String {
+    format!(
+        r#"set -eu
+src={src}
+staging={staging}
+host_local={hl}
+excludes={ex}
+if [ ! -d "$src" ]; then
+  echo "source tree is not a directory: $src" >&2
+  exit 1
+fi
+if [ ! -r "$excludes" ]; then
+  echo "rsync exclude list is not readable: $excludes" >&2
+  exit 1
+fi
+if [ ! -d "$host_local" ]; then
+  echo "host-local-surmount-2 dir missing or not a directory: $host_local" >&2
+  exit 1
+fi
+key_re='^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) '
+inline_re='"(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) '
+keys=0
+for f in "$host_local"/authorized_keys "$host_local"/*.pub "$host_local"/authorized_keys.*; do
+  if [ -f "$f" ] && grep -E -q "$key_re" "$f"; then keys=1; fi
+done
+if [ -f "$host_local/default.nix" ] && grep -E -q "$inline_re" "$host_local/default.nix"; then keys=1; fi
+if [ "$keys" -ne 1 ]; then
+  echo "lockout risk: no usable SSH authorized key under $host_local" >&2
+  exit 1
+fi
+umask 077
+mkdir -p -- "$staging"
+chmod 0700 -- "$staging"
+rsync -a --no-owner --no-group --delete --delete-excluded \
+  --exclude-from="$excludes" \
+  --exclude /host-local/ \
+  --exclude /host-local-surmount-2/ \
+  "$src"/ "$staging"/
+chmod 0700 -- "$staging"
+rm -rf -- "$staging/host-local-surmount-2"
+cp -a --no-preserve=ownership "$host_local" "$staging/host-local-surmount-2"
+for p in vendor .git target crates/target; do
+  if [ -e "$staging/$p" ]; then
+    echo "staged path: flake still contains $p" >&2
+    exit 1
+  fi
+done
+if find "$staging" -maxdepth 1 -name 'result*' -print -quit | grep -q .; then
+  echo "staged path: flake still contains a result* leftover" >&2
+  exit 1
+fi
+"#,
+        src = sh_quote(&src.to_string_lossy()),
+        staging = sh_quote(&staging.to_string_lossy()),
+        hl = sh_quote(&host_local.to_string_lossy()),
+        ex = sh_quote(&excludes.to_string_lossy()),
+    )
+}
+
+fn tar_dir(dir: &Path, out: &Path) -> Cmd {
+    Cmd::new(
+        "tar",
+        &[
+            "-C",
+            &dir.to_string_lossy(),
+            "-cf",
+            &out.to_string_lossy(),
+            ".",
+        ],
+    )
+}
+
+fn scp_to(cfg: &PipelineConfig, from: &Path, to: &str) -> Cmd {
+    let t = &cfg.target;
+    let mut args = t.ssh_opts();
+    args.extend([
+        from.to_string_lossy().into_owned(),
+        format!("{}:{to}", t.root()),
+    ]);
+    Cmd {
+        program: "scp".into(),
+        args,
+        ..Cmd::default()
+    }
+}
+
+fn last_store_path(out: &str, what: &str) -> Result<String, ToolError> {
+    let path = out
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if !path.starts_with("/nix/store/") {
+        return Err(ToolError::fail(format!(
+            "deploy: {what} printed no /nix/store path"
+        )));
+    }
+    Ok(path)
+}
+
+/// Builds and gates run only on signature-verified commits: `git
+/// verify-commit HEAD` must succeed before staging or touching surmount-2.
+fn require_verified_head(exec: &mut dyn Exec, repo: &Path) -> Result<(), ToolError> {
+    let mut cmd = Cmd::new("git", &["verify-commit", "HEAD"]);
+    cmd.dir = Some(repo.to_path_buf());
+    let out = exec.run(&cmd)?;
+    if out.code != 0 {
+        let mut reason = out.stderr.trim_end().to_string();
+        if reason.is_empty() {
+            reason = out.stdout.trim_end().to_string();
+        }
+        return Err(ToolError::fail(format!(
+            "deploy: git verify-commit HEAD failed (exit {}); HEAD is unsigned or its signature is not verified, nothing is staged or deployed\n{reason}",
+            out.code
+        )));
+    }
+    Ok(())
+}
+
+/// The surmount-2 deploy. See the module docs for the steps.
+pub fn run_surmount_2_pipeline(
+    exec: &mut dyn Exec,
+    cfg: &PipelineConfig,
+    mode: DeployMode,
+) -> Result<(), ToolError> {
+    let t = &cfg.target;
+    validate_local(cfg)?;
+    let head = require_clean_branch(exec, &cfg.repo)?;
+    require_verified_head(exec, &cfg.repo)?;
+
+    let mut temps = TempDirs(Vec::new());
+    let work = fresh_temp("surmount-2-deploy")?;
+    temps.0.push(work.clone());
+    let src = work.join("src");
+    let stage = work.join("stage");
+    let src_tar = work.join("src.tar");
+    let hl_tar = work.join("host-local-surmount-2.tar");
+    std::fs::create_dir(&src)
+        .map_err(|e| ToolError::fail(format!("deploy: create {}: {e}", src.display())))?;
+
+    // HEAD archive: tracked files of the commit only.
+    let repo = cfg.repo.display().to_string();
+    checked(
+        exec,
+        &Cmd::new(
+            "git",
+            &[
+                "-C",
+                &repo,
+                "archive",
+                "--format=tar",
+                "-o",
+                &src_tar.to_string_lossy(),
+                &head,
+            ],
+        ),
+        "git archive",
+    )?;
+    checked(
+        exec,
+        &Cmd::new(
+            "tar",
+            &[
+                "-xf",
+                &src_tar.to_string_lossy(),
+                "-C",
+                &src.to_string_lossy(),
+            ],
+        ),
+        "tar -x",
+    )?;
+
+    // Stage on horizon.
+    let excludes = src.join("nix/path-flake-rsync-excludes.txt");
+    let stage_script =
+        stage_surmount_2_path_flake_script(&src, &stage, &cfg.host_local_src, &excludes);
+    checked(
+        exec,
+        &bash_stdin(&stage_script),
+        "stage surmount-2 path flake on horizon",
+    )?;
+
+    // Send archive and overlay to surmount-2 and stage there.
+    checked(
+        exec,
+        &tar_dir(&cfg.host_local_src, &hl_tar),
+        "tar host-local-surmount-2",
+    )?;
+    checked(exec, &scp_to(cfg, &src_tar, REMOTE_TAR), "scp HEAD archive")?;
+    checked(
+        exec,
+        &scp_to(cfg, &hl_tar, "/root/surmount-2-host-local.tar"),
+        "scp host-local-surmount-2",
+    )?;
+    let remote_stage = stage_surmount_2_path_flake_script(
+        Path::new(REMOTE_SRC),
+        Path::new(REMOTE_STAGE),
+        Path::new(REMOTE_HOST_LOCAL),
+        Path::new(&format!("{REMOTE_SRC}/nix/path-flake-rsync-excludes.txt")),
+    );
+    let mut script = format!(
+        "rm -rf -- {src} {hl}\nmkdir -p -- {src} {hl}\nchmod 0700 -- {src} {hl}\ntar -xf {tar} -C {src}\ntar -xf /root/surmount-2-host-local.tar -C {hl}\nrm -f -- {tar} /root/surmount-2-host-local.tar\n",
+        src = sh_quote(REMOTE_SRC),
+        hl = sh_quote(REMOTE_HOST_LOCAL),
+        tar = sh_quote(REMOTE_TAR),
+    );
+    script.push_str(&remote_stage);
+    script.push_str(&format!(
+        "nix {NIXF} build --print-out-paths --out-link {root} {attr}\n",
+        root = sh_quote(REMOTE_ACTIVATABLE_ROOT),
+        attr = sh_quote(&format!("path:{REMOTE_STAGE}#{PROFILE_ATTR}")),
+    ));
+    let out = checked(exec, &t.bash(&script), "surmount-2 build")?;
+    let activatable = last_store_path(&out, "surmount-2 build")?;
+
+    // The activatable profile links `system` to <toplevel>/system.
+    let tl_script = format!(
+        "toplevel=$(dirname \"$(readlink -f {root}/system)\")\ncase \"$toplevel\" in /nix/store/*-nixos-system-surmount-2-*) ;; *) echo \"deploy: toplevel not found under the activatable profile: $toplevel\" >&2; exit 1 ;; esac\nln -sfn -- \"$toplevel\" {tl}\nprintf '%s\\n' \"$toplevel\"\n",
+        root = sh_quote(REMOTE_ACTIVATABLE_ROOT),
+        tl = sh_quote(REMOTE_TOPLEVEL_ROOT),
+    );
+    let out = checked(exec, &t.bash(&tl_script), "surmount-2 toplevel root")?;
+    let toplevel = last_store_path(&out, "surmount-2 toplevel")?;
+    println!("{activatable}");
+
+    // Sign on horizon through ssh-ng; the secret key never leaves horizon.
+    let key_file = cfg.builder_key_file.display().to_string();
+    let store = format!("ssh-ng://{}", t.root());
+    let mut sign = Cmd::new(
+        "nix",
+        &[
+            "--extra-experimental-features",
+            "nix-command",
+            "store",
+            "sign",
+            "-r",
+            "--key-file",
+            &key_file,
+            "--store",
+            &store,
+            &activatable,
+        ],
+    );
+    sign.env
+        .push(("NIX_SSHOPTS".into(), t.ssh_opts().join(" ")));
+    checked(exec, &sign, "nix store sign")?;
+
+    // Copy back to horizon and keep GC roots there.
+    let mut copy = Cmd::new(
+        "nix",
+        &[
+            "--extra-experimental-features",
+            "nix-command",
+            "copy",
+            "--from",
+            &store,
+            "--to",
+            "daemon",
+            &activatable,
+        ],
+    );
+    copy.env
+        .push(("NIX_SSHOPTS".into(), t.ssh_opts().join(" ")));
+    checked(exec, &copy, "nix copy to horizon")?;
+    std::fs::create_dir_all(&cfg.horizon_gcroots).map_err(|e| {
+        ToolError::fail(format!(
+            "deploy: create {}: {e}",
+            cfg.horizon_gcroots.display()
+        ))
+    })?;
+    for (name, path) in [
+        (HORIZON_ACTIVATABLE_ROOT, &activatable),
+        (HORIZON_TOPLEVEL_ROOT, &toplevel),
+    ] {
+        let link = cfg.horizon_gcroots.join(name);
+        checked(
+            exec,
+            &Cmd::new(
+                "nix",
+                &[
+                    "--extra-experimental-features",
+                    "nix-command",
+                    "build",
+                    "--out-link",
+                    &link.to_string_lossy(),
+                    path,
+                ],
+            ),
+            "horizon GC root",
+        )?;
+    }
+
+    // Horizon eval of the staged profile equals the activatable.
+    let stage_s = stage.to_string_lossy().into_owned();
+    let evaluated = checked(
+        exec,
+        &Cmd::new(
+            "nix",
+            &[
+                "--extra-experimental-features",
+                "nix-command flakes",
+                "eval",
+                "--builders",
+                "",
+                "--raw",
+                &format!("path:{stage_s}#{PROFILE_ATTR}"),
+            ],
+        ),
+        "horizon eval",
+    )?;
+    if evaluated.trim() != activatable {
+        return Err(ToolError::fail(format!(
+            "deploy: horizon-staged evaluated profile path {} does not equal activatable {activatable}",
+            evaluated.trim()
+        )));
+    }
+
+    preflight(exec, t, &activatable)?;
+
+    let nix_system = nix_system()?;
+    let deploy_bin = checked(
+        exec,
+        &Cmd::new(
+            "nix",
+            &[
+                "--extra-experimental-features",
+                "nix-command flakes",
+                "build",
+                "--builders",
+                "",
+                "--no-link",
+                "--print-out-paths",
+                &format!("path:{stage_s}#packages.{nix_system}.deploy-rs"),
+            ],
+        ),
+        "build deploy-rs",
+    )?
+    .trim()
+    .to_string();
+    let run = Cmd {
+        program: format!("{deploy_bin}/bin/deploy"),
+        args: deploy_rs_args_for(DeployTarget::Surmount2, mode, t, &stage, &cfg.extra),
+        env: vec![("NIX_CONFIG".into(), "builders =".into())],
+        ..Cmd::default()
+    };
+    let code = exec.stream(&run)?;
+    drop(temps);
+    if code != 0 {
+        return Err(ToolError::fail(format!("deploy: deploy-rs exited {code}")));
+    }
+    Ok(())
+}

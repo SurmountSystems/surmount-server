@@ -1,0 +1,533 @@
+//! `just deploy-dry-run surmount-2` / `just deploy surmount-2`: a bare
+//! positional `surmount-2` selects the surmount-2 target. surmount-2 has no
+//! vendor checkout, no nixbuilder user and no vendor store, so it builds on
+//! surmount-2 itself from a `git archive` of the signed HEAD plus the
+//! gitignored `host-local-surmount-2` overlay, keeps GC roots on surmount-2
+//! and on horizon, and never evaluates a `path:` flake of the checkout
+//! (which would copy `target/` into /nix/store).
+//!
+//! Plain `just deploy` / `just deploy-dry-run` and `--host HOST` keep the
+//! surmount-1 mail-vps pipeline unchanged.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use surmount_deploy_host::ToolError;
+use surmount_deploy_host::deploy_pipeline::{
+    Cmd, CmdOutput, DEFAULT_HOST, DeployMode, DeployTarget, Exec, PipelineConfig,
+    deploy_rs_args_for, run_pipeline, split_deploy_args, stage_surmount_2_path_flake_script,
+};
+
+const JUSTFILE: &str = include_str!("../../../justfile");
+const EXCLUDES: &str = include_str!("../../../nix/path-flake-rsync-excludes.txt");
+const FAKE_KEY: &str =
+    "ssh-ed25519 AAAATESTONLYNOTALIVEKEYXXXXXXXXXXXXXXXXXXXXXXXXXXX surmount-2-test\n";
+const HEAD: &str = "2222222222222222222222222222222222222222";
+const ACTIVATABLE: &str =
+    "/nix/store/aaaa-activatable-nixos-system-surmount-2-27.05.20261214.f56b719";
+const TOPLEVEL: &str = "/nix/store/tttt-nixos-system-surmount-2-27.05.20261214.f56b719";
+
+fn tmp(prefix: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "{prefix}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|a| (*a).to_string()).collect()
+}
+
+fn text(cmd: &Cmd) -> String {
+    let mut t = format!("{} {}", cmd.program, cmd.args.join(" "));
+    if let Some(stdin) = &cmd.stdin {
+        t.push('\n');
+        t.push_str(stdin);
+    }
+    t
+}
+
+// ---------------------------------------------------------------- args
+
+#[test]
+fn positional_surmount_2_selects_the_surmount_2_target() {
+    let (target, host, rest) = split_deploy_args(&s(&["surmount-2"])).unwrap();
+    assert_eq!(target, DeployTarget::Surmount2);
+    assert_eq!(host, "surmount-2");
+    assert!(rest.is_empty(), "{rest:?}");
+
+    let (target, host, rest) = split_deploy_args(&s(&["surmount-2", "--debug-logs"])).unwrap();
+    assert_eq!(target, DeployTarget::Surmount2);
+    assert_eq!(host, "surmount-2");
+    assert_eq!(rest, s(&["--debug-logs"]));
+}
+
+#[test]
+fn default_and_host_flag_keep_the_surmount_1_pipeline() {
+    let (target, host, rest) = split_deploy_args(&[]).unwrap();
+    assert_eq!(
+        (target, host.as_str(), rest.len()),
+        (DeployTarget::MailVps, DEFAULT_HOST, 0)
+    );
+
+    // `--host surmount-2` stays the SSH-host parameter of the mail pipeline.
+    let (target, host, rest) = split_deploy_args(&s(&["--host", "surmount-2", "x"])).unwrap();
+    assert_eq!(target, DeployTarget::MailVps);
+    assert_eq!(host, "surmount-2");
+    assert_eq!(rest, s(&["x"]));
+
+    // Other positionals still pass through to deploy-rs.
+    let (target, _, rest) = split_deploy_args(&s(&["--debug-logs"])).unwrap();
+    assert_eq!(target, DeployTarget::MailVps);
+    assert_eq!(rest, s(&["--debug-logs"]));
+}
+
+#[test]
+fn positional_surmount_2_with_a_different_host_flag_fails_closed() {
+    assert!(split_deploy_args(&s(&["surmount-2", "--host", "surmount-1"])).is_err());
+    assert!(split_deploy_args(&s(&["surmount-2", "surmount-2"])).is_err());
+}
+
+#[test]
+fn just_deploy_recipes_forward_the_positional_host() {
+    for name in ["deploy *args:", "deploy-dry-run *args:"] {
+        let body: Vec<&str> = JUSTFILE
+            .lines()
+            .skip_while(|l| *l != name)
+            .skip(1)
+            .take_while(|l| l.starts_with(' '))
+            .map(str::trim)
+            .collect();
+        assert_eq!(body.len(), 1, "{name}: {body:?}");
+        assert!(body[0].ends_with(r#"-- "$@""#), "{name}: {body:?}");
+    }
+}
+
+// ---------------------------------------------------------------- config
+
+struct Home {
+    dir: PathBuf,
+    repo: PathBuf,
+}
+
+fn home_with_overlay(with_key: bool) -> Home {
+    let dir = tmp("s2-deploy-home");
+    fs::create_dir_all(dir.join(".ssh")).unwrap();
+    fs::write(dir.join(".ssh/id_ed25519"), "").unwrap();
+    fs::write(dir.join(".ssh/surmount-builder-1.nix-signing.sec"), "").unwrap();
+    let repo = dir.join("repo");
+    let hl = repo.join("host-local-surmount-2");
+    fs::create_dir_all(&hl).unwrap();
+    fs::write(
+        hl.join("default.nix"),
+        "{ ... }:\n{\n  imports = [ ./hardware-configuration.nix ./network.nix ];\n  users.users.root.openssh.authorizedKeys.keys = [ ];\n}\n",
+    )
+    .unwrap();
+    fs::write(hl.join("hardware-configuration.nix"), "{ ... }: { }\n").unwrap();
+    fs::write(hl.join("network.nix"), "{ ... }: { }\n").unwrap();
+    if with_key {
+        fs::write(hl.join("operator.pub"), FAKE_KEY).unwrap();
+    }
+    Home { dir, repo }
+}
+
+impl Home {
+    fn resolve(&self, args: &[&str]) -> Result<PipelineConfig, ToolError> {
+        let h = self.dir.display().to_string();
+        let env = move |k: &str| (k == "HOME").then(|| h.clone());
+        PipelineConfig::resolve(self.repo.clone(), &s(args), &env)
+    }
+}
+
+#[test]
+fn surmount_2_config_uses_repo_host_local_surmount_2_and_ssh_alias() {
+    let home = home_with_overlay(true);
+    let cfg = home.resolve(&["surmount-2"]).unwrap();
+    assert_eq!(cfg.deploy_target, DeployTarget::Surmount2);
+    assert_eq!(cfg.target.host, "surmount-2");
+    assert_eq!(cfg.target.root(), "root@surmount-2");
+    assert_eq!(cfg.host_local_src, home.repo.join("host-local-surmount-2"));
+    assert!(cfg.extra.is_empty());
+
+    let mail = home.resolve(&[]).unwrap();
+    assert_eq!(mail.deploy_target, DeployTarget::MailVps);
+    assert_eq!(
+        mail.host_local_src,
+        home.dir.join(".local/share/surmount/host-local")
+    );
+    fs::remove_dir_all(&home.dir).unwrap();
+}
+
+// ---------------------------------------------------------------- staging
+
+fn fake_archive_tree(root: &Path) -> PathBuf {
+    let src = root.join("src");
+    fs::create_dir_all(src.join("nix")).unwrap();
+    fs::write(src.join("flake.nix"), "{ }\n").unwrap();
+    fs::write(src.join("nix/path-flake-rsync-excludes.txt"), EXCLUDES).unwrap();
+    // Build leftovers that must never reach a path: flake.
+    fs::create_dir_all(src.join("target/debug")).unwrap();
+    fs::write(src.join("target/debug/big"), "x").unwrap();
+    fs::create_dir_all(src.join(".git")).unwrap();
+    fs::write(src.join("result"), "x").unwrap();
+    src
+}
+
+fn run_stage(src: &Path, staging: &Path, host_local: &Path) -> (bool, String) {
+    let script = stage_surmount_2_path_flake_script(
+        src,
+        staging,
+        host_local,
+        &src.join("nix/path-flake-rsync-excludes.txt"),
+    );
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn surmount_2_staging_places_overlay_and_drops_target_git_and_results() {
+    let root = tmp("s2-stage");
+    let src = fake_archive_tree(&root);
+    let home = home_with_overlay(true);
+    let staging = root.join("staging");
+    let (ok, err) = run_stage(&src, &staging, &home.repo.join("host-local-surmount-2"));
+    assert!(ok, "{err}");
+    assert!(staging.join("flake.nix").is_file());
+    assert!(staging.join("host-local-surmount-2/default.nix").is_file());
+    assert!(
+        staging
+            .join("host-local-surmount-2/hardware-configuration.nix")
+            .is_file()
+    );
+    assert!(
+        !staging.join("host-local").exists(),
+        "mail-vps overlay name must not be used"
+    );
+    for p in ["target", ".git", "result"] {
+        assert!(!staging.join(p).exists(), "staged flake still has {p}");
+    }
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&home.dir).unwrap();
+}
+
+#[test]
+fn surmount_2_staging_fails_closed_without_an_authorized_key() {
+    let root = tmp("s2-stage-nokey");
+    let src = fake_archive_tree(&root);
+    let home = home_with_overlay(false);
+    let staging = root.join("staging");
+    let (ok, err) = run_stage(&src, &staging, &home.repo.join("host-local-surmount-2"));
+    assert!(!ok, "staging must refuse an overlay without any SSH key");
+    assert!(err.contains("lockout risk"), "{err}");
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&home.dir).unwrap();
+}
+
+// ---------------------------------------------------------------- pipeline
+
+struct Responder {
+    seen: Vec<Cmd>,
+}
+
+impl Exec for Responder {
+    fn run(&mut self, cmd: &Cmd) -> Result<CmdOutput, ToolError> {
+        self.seen.push(cmd.clone());
+        let t = text(cmd);
+        let out = if t.contains("symbolic-ref") {
+            "HB-1\n".to_string()
+        } else if t.contains("rev-parse HEAD") {
+            format!("{HEAD}\n")
+        } else if t.contains("readlink -f") && t.contains("surmount-2-toplevel") {
+            format!("{TOPLEVEL}\n")
+        } else if t.contains("--print-out-paths") && t.contains("deploy.nodes.surmount-2") {
+            format!("{ACTIVATABLE}\n")
+        } else if t.contains("eval") && t.contains("deploy.nodes.surmount-2") {
+            ACTIVATABLE.to_string()
+        } else if t.contains("packages.") && t.contains("deploy-rs") {
+            "/nix/store/dddd-deploy-rs\n".to_string()
+        } else if t.contains("PAIR") {
+            "PAIR\tsw/bin/sshd\t/nix/store/s\t/nix/store/s\nDRYEC\t0\n".to_string()
+        } else {
+            String::new()
+        };
+        Ok(CmdOutput::ok(&out))
+    }
+}
+
+fn surmount_2_run(mode: DeployMode) -> Vec<Cmd> {
+    let home = home_with_overlay(true);
+    let cfg = home.resolve(&["surmount-2"]).unwrap();
+    let mut r = Responder { seen: Vec::new() };
+    run_pipeline(&mut r, &cfg, mode).unwrap();
+    fs::remove_dir_all(&home.dir).unwrap();
+    r.seen
+}
+
+fn all(cmds: &[Cmd]) -> Vec<String> {
+    cmds.iter().map(text).collect()
+}
+
+#[test]
+fn surmount_2_pipeline_never_touches_vendor_or_nixbuilder() {
+    let cmds = all(&surmount_2_run(DeployMode::DryRun));
+    for bad in [
+        "nixbuilder",
+        "/mnt/hdd/projects/server",
+        "deploy.nodes.mail-vps",
+        "#mail-vps",
+        "bundle",
+    ] {
+        assert!(
+            !cmds.iter().any(|c| c.contains(bad)),
+            "surmount-2 pipeline must not use {bad}: {cmds:#?}"
+        );
+    }
+    assert!(
+        cmds.iter().any(|c| c.contains("root@surmount-2")),
+        "{cmds:#?}"
+    );
+}
+
+#[test]
+fn surmount_2_pipeline_builds_head_archive_on_surmount_2_and_keeps_gc_roots() {
+    let cmds = all(&surmount_2_run(DeployMode::DryRun));
+    let find = |needle: &str| cmds.iter().position(|c| c.contains(needle));
+    let archive = cmds
+        .iter()
+        .find(|c| c.starts_with("git ") && c.contains("archive"))
+        .expect("git archive of HEAD");
+    assert!(archive.contains(HEAD), "archive must be of HEAD: {archive}");
+    let i_archive = find("archive").unwrap();
+    let build = find("--out-link '/nix/var/nix/gcroots/per-user/root/surmount-2-activatable'")
+        .expect("surmount-2 build rooted at surmount-2-activatable");
+    assert!(i_archive < build);
+    assert!(
+        cmds[build].contains("root@surmount-2")
+            && cmds[build].contains("#deploy.nodes.surmount-2.profiles.system.path"),
+        "{}",
+        cmds[build]
+    );
+    assert!(
+        cmds[build].contains("host-local-surmount-2"),
+        "remote staging must install host-local-surmount-2: {}",
+        cmds[build]
+    );
+    assert!(
+        find("surmount-2-toplevel").is_some(),
+        "toplevel GC root on surmount-2"
+    );
+    let copy = find("copy --from").expect("copy closure back to horizon");
+    assert!(
+        cmds[copy].contains("ssh-ng://root@surmount-2"),
+        "{}",
+        cmds[copy]
+    );
+    assert!(
+        find(".cache/ser-gcroots/surmount-2-activatable").is_some(),
+        "horizon GC root for the activatable"
+    );
+    assert!(
+        find(".cache/ser-gcroots/surmount-2-toplevel").is_some(),
+        "horizon GC root for the toplevel"
+    );
+    assert!(
+        find("PAIR").is_some(),
+        "preflight dry-activate on surmount-2"
+    );
+}
+
+#[test]
+fn surmount_2_pipeline_never_evaluates_a_path_flake_of_the_checkout() {
+    let cmds = all(&surmount_2_run(DeployMode::DryRun));
+    let repo = env!("CARGO_MANIFEST_DIR");
+    for c in &cmds {
+        if c.contains("path:") {
+            assert!(
+                !c.contains("path:.") && !c.contains("/surmount-server#") && !c.contains(repo),
+                "path: flake of the checkout would copy target/: {c}"
+            );
+        }
+    }
+}
+
+#[test]
+fn surmount_2_deploy_rs_uses_the_surmount_2_node() {
+    let cmds = surmount_2_run(DeployMode::DryRun);
+    let run = cmds
+        .iter()
+        .find(|c| c.program.ends_with("/bin/deploy"))
+        .expect("deploy-rs run");
+    assert!(
+        run.args
+            .iter()
+            .any(|a| a.starts_with("path:") && a.ends_with("#surmount-2")),
+        "{:?}",
+        run.args
+    );
+    assert!(run.args.iter().any(|a| a == "--dry-activate"));
+    assert!(run.args.iter().any(|a| a == "--remote-build"));
+    let t =
+        surmount_deploy_host::deploy_pipeline::Target::new("surmount-2", Path::new("/k")).unwrap();
+    let args = deploy_rs_args_for(
+        DeployTarget::Surmount2,
+        DeployMode::Deploy,
+        &t,
+        Path::new("/st"),
+        &[],
+    );
+    assert!(args.iter().any(|a| a == "path:/st#surmount-2"), "{args:?}");
+    assert!(!args.iter().any(|a| a == "--dry-activate"));
+}
+
+fn normalized(cmds: &[Cmd]) -> Vec<String> {
+    let tmp = std::env::temp_dir().display().to_string();
+    all(cmds)
+        .iter()
+        .map(|c| {
+            c.split_whitespace()
+                .map(|w| if w.contains(&tmp) { "<tmp>" } else { w })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+#[test]
+fn surmount_2_deploy_and_dry_run_differ_only_in_dry_activate() {
+    let deploy = normalized(&surmount_2_run(DeployMode::Deploy));
+    let dry = normalized(&surmount_2_run(DeployMode::DryRun));
+    assert_eq!(deploy.len(), dry.len());
+    let diffs: Vec<_> = deploy.iter().zip(&dry).filter(|(a, b)| a != b).collect();
+    assert_eq!(diffs.len(), 1, "{diffs:?}");
+    assert_eq!(diffs[0].1.replace(" --dry-activate", ""), *diffs[0].0);
+}
+
+#[test]
+fn surmount_2_dirty_tree_fails_before_any_remote_step() {
+    let home = home_with_overlay(true);
+    let cfg = home.resolve(&["surmount-2"]).unwrap();
+    struct Dirty(Vec<Cmd>);
+    impl Exec for Dirty {
+        fn run(&mut self, cmd: &Cmd) -> Result<CmdOutput, ToolError> {
+            self.0.push(cmd.clone());
+            Ok(CmdOutput::ok(" M justfile\n"))
+        }
+    }
+    let mut d = Dirty(Vec::new());
+    let err = run_pipeline(&mut d, &cfg, DeployMode::DryRun).unwrap_err();
+    fs::remove_dir_all(&home.dir).unwrap();
+    assert!(
+        err.to_string().contains("uncommitted tracked changes"),
+        "{err}"
+    );
+    assert_eq!(d.0.len(), 1);
+}
+
+// ------------------------------------------------------- signature gate
+
+/// Like `Responder`, but `git verify-commit HEAD` exits with `verify_code`.
+struct VerifyResponder {
+    seen: Vec<Cmd>,
+    verify_code: i32,
+}
+
+impl Exec for VerifyResponder {
+    fn run(&mut self, cmd: &Cmd) -> Result<CmdOutput, ToolError> {
+        let t = text(cmd);
+        if cmd.program == "git" && cmd.args.iter().any(|a| a == "verify-commit") {
+            self.seen.push(cmd.clone());
+            return Ok(CmdOutput {
+                code: self.verify_code,
+                stdout: String::new(),
+                stderr: if self.verify_code == 0 {
+                    String::new()
+                } else {
+                    "error: no signature found\n".to_string()
+                },
+            });
+        }
+        let mut inner = Responder { seen: Vec::new() };
+        let out = inner.run(cmd)?;
+        self.seen.extend(inner.seen);
+        let _ = t;
+        Ok(out)
+    }
+}
+
+fn surmount_2_verify_run(verify_code: i32) -> (Result<(), ToolError>, Vec<Cmd>) {
+    let home = home_with_overlay(true);
+    let cfg = home.resolve(&["surmount-2"]).unwrap();
+    let mut r = VerifyResponder {
+        seen: Vec::new(),
+        verify_code,
+    };
+    let res = run_pipeline(&mut r, &cfg, DeployMode::DryRun);
+    fs::remove_dir_all(&home.dir).unwrap();
+    (res, r.seen)
+}
+
+#[test]
+fn surmount_2_verifies_head_signature_before_staging_or_ssh() {
+    let (res, cmds) = surmount_2_verify_run(0);
+    res.unwrap();
+    let texts = all(&cmds);
+    let verify = cmds
+        .iter()
+        .position(|c| c.program == "git" && c.args == ["verify-commit", "HEAD"])
+        .expect("git verify-commit HEAD");
+    let clean = texts
+        .iter()
+        .position(|c| c.contains("status --porcelain"))
+        .expect("clean-tree check");
+    assert!(
+        clean < verify,
+        "signature check follows the clean-tree check"
+    );
+    for later in ["archive", "bash -s", "scp ", "ssh "] {
+        if let Some(i) = texts
+            .iter()
+            .position(|c| c.starts_with(later) || (later != "archive" && c.starts_with(later)))
+        {
+            assert!(
+                verify < i,
+                "{later} ran before git verify-commit HEAD: {texts:#?}"
+            );
+        }
+    }
+    assert!(texts.iter().any(|c| c.starts_with("scp ")), "{texts:#?}");
+}
+
+#[test]
+fn surmount_2_unsigned_head_stops_before_staging_or_ssh() {
+    let (res, cmds) = surmount_2_verify_run(1);
+    let err = res.expect_err("unsigned HEAD must stop the surmount-2 pipeline");
+    assert!(err.to_string().contains("git verify-commit HEAD"), "{err}");
+    let texts = all(&cmds);
+    for c in &texts {
+        assert!(
+            !c.starts_with("scp ")
+                && !c.starts_with("ssh ")
+                && !c.contains("archive")
+                && !c.starts_with("bash "),
+            "step ran after failed signature check: {c}"
+        );
+    }
+    assert!(
+        cmds.last()
+            .is_some_and(|c| c.program == "git" && c.args.iter().any(|a| a == "verify-commit")),
+        "verify-commit must be the last command: {texts:#?}"
+    );
+}

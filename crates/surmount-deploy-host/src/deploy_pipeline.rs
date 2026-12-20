@@ -129,6 +129,8 @@ impl Exec for RealExec {
     }
 }
 
+pub use crate::deploy_surmount_2::stage_surmount_2_path_flake_script;
+
 /// Quote one word for bash (single quotes).
 pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -203,7 +205,7 @@ fi
     s
 }
 
-fn bash_stdin(script: &str) -> Cmd {
+pub(crate) fn bash_stdin(script: &str) -> Cmd {
     Cmd {
         program: "bash".into(),
         args: vec!["-s".into()],
@@ -378,7 +380,7 @@ fn cap_stream(s: &str) -> String {
     format!("{}...[truncated, {} bytes total]", &s[..end], s.len())
 }
 
-fn checked(exec: &mut dyn Exec, cmd: &Cmd, what: &str) -> Result<String, ToolError> {
+pub(crate) fn checked(exec: &mut dyn Exec, cmd: &Cmd, what: &str) -> Result<String, ToolError> {
     let out = exec.run(cmd)?;
     if out.code != 0 {
         let mut reason = out.stderr.trim_end().to_string();
@@ -891,6 +893,78 @@ pub fn deploy_rs_args(
     args
 }
 
+/// deploy-rs argv for TARGET_KIND's deploy-rs node and the staged path
+/// flake. mail-vps is [`deploy_rs_args`] unchanged; surmount-2 swaps only
+/// the node name.
+pub fn deploy_rs_args_for(
+    target_kind: DeployTarget,
+    mode: DeployMode,
+    target: &Target,
+    stage: &Path,
+    extra: &[String],
+) -> Vec<String> {
+    let mut args = deploy_rs_args(mode, target, stage, extra);
+    if target_kind == DeployTarget::Surmount2 {
+        let mail = format!("path:{}#mail-vps", stage.display());
+        for a in &mut args {
+            if *a == mail {
+                *a = format!("path:{}#{}", stage.display(), target_kind.deploy_rs_node());
+            }
+        }
+    }
+    args
+}
+
+/// Which system a deploy builds and activates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeployTarget {
+    /// Default: the surmount-1 mail host (deploy-rs node mail-vps), built in
+    /// the vendor store on the target.
+    MailVps,
+    /// surmount-2 (deploy-rs node surmount-2), built on surmount-2 itself
+    /// from a `git archive` of HEAD plus `host-local-surmount-2`.
+    Surmount2,
+}
+
+impl DeployTarget {
+    /// deploy-rs node name in nix/deploy-node.nix.
+    pub fn deploy_rs_node(self) -> &'static str {
+        match self {
+            Self::MailVps => "mail-vps",
+            Self::Surmount2 => "surmount-2",
+        }
+    }
+}
+
+/// Positional target name that selects [`DeployTarget::Surmount2`].
+pub const SURMOUNT_2: &str = "surmount-2";
+
+/// Split deploy args into (target kind, SSH host, deploy-rs extras).
+/// A bare positional `surmount-2` selects surmount-2. Everything else keeps
+/// [`split_host_arg`] semantics: default surmount-1, `--host HOST`.
+pub fn split_deploy_args(
+    args: &[String],
+) -> Result<(DeployTarget, String, Vec<String>), ToolError> {
+    let (host, rest) = split_host_arg(args)?;
+    let positional = rest.iter().filter(|a| *a == SURMOUNT_2).count();
+    if positional == 0 {
+        return Ok((DeployTarget::MailVps, host, rest));
+    }
+    if positional > 1 {
+        return Err(ToolError::fail("deploy: surmount-2 given more than once"));
+    }
+    let host_flag_given = args
+        .iter()
+        .any(|a| a == "--host" || a.starts_with("--host="));
+    if host_flag_given && host != SURMOUNT_2 {
+        return Err(ToolError::fail(format!(
+            "deploy: positional surmount-2 conflicts with --host {host}"
+        )));
+    }
+    let rest = rest.into_iter().filter(|a| a != SURMOUNT_2).collect();
+    Ok((DeployTarget::Surmount2, SURMOUNT_2.to_string(), rest))
+}
+
 /// Resolve the SSH key path from HOME (optional SURMOUNT_SSH_KEY file
 /// path override).
 pub fn ssh_key_path(env: &dyn Fn(&str) -> Option<String>) -> Result<PathBuf, ToolError> {
@@ -957,6 +1031,10 @@ pub struct PipelineConfig {
     pub builder_key_file: PathBuf,
     pub target: Target,
     pub extra: Vec<String>,
+    /// Which system to build and activate (positional `surmount-2` or default).
+    pub deploy_target: DeployTarget,
+    /// Horizon GC root directory (`~/.cache/ser-gcroots`).
+    pub horizon_gcroots: PathBuf,
 }
 
 /// Builder signing public key (the private half stays on horizon).
@@ -974,7 +1052,7 @@ const STAGED_PROFILE: &str =
 const PATH_FLAKE_REF: &str = "path:/root/surmount-path-flake";
 
 /// Nix system of this build (horizon and surmount-1 share it).
-fn nix_system() -> Result<&'static str, ToolError> {
+pub(crate) fn nix_system() -> Result<&'static str, ToolError> {
     match std::env::consts::ARCH {
         "x86_64" => Ok("x86_64-linux"),
         "aarch64" => Ok("aarch64-linux"),
@@ -1022,20 +1100,26 @@ impl PipelineConfig {
                 || home.join(".ssh/surmount-builder-1.nix-signing.sec"),
                 PathBuf::from,
             );
-        let (host, extra) = split_host_arg(args)?;
+        let (deploy_target, host, extra) = split_deploy_args(args)?;
+        let host_local_src = match deploy_target {
+            DeployTarget::MailVps => home.join(".local/share/surmount/host-local"),
+            DeployTarget::Surmount2 => repo.join("host-local-surmount-2"),
+        };
         Ok(Self {
             repo,
-            host_local_src: home.join(".local/share/surmount/host-local"),
+            host_local_src,
             builder_key_file,
             target: Target::new(&host, &ssh_key)?,
             extra,
+            deploy_target,
+            horizon_gcroots: home.join(".cache/ser-gcroots"),
         })
     }
 }
 
 /// Step 1: local key and host-local validation. Never reads key contents
 /// beyond opening the file to prove it is readable.
-fn validate_local(cfg: &PipelineConfig) -> Result<(), ToolError> {
+pub(crate) fn validate_local(cfg: &PipelineConfig) -> Result<(), ToolError> {
     if std::fs::File::open(&cfg.builder_key_file).is_err() || !cfg.builder_key_file.is_file() {
         return Err(ToolError::fail(
             "deploy: builder signing key file is missing or unreadable (default ~/.ssh/surmount-builder-1.nix-signing.sec, override SURMOUNT_BUILDER_SECRET_KEY_FILE)",
@@ -1047,9 +1131,17 @@ fn validate_local(cfg: &PipelineConfig) -> Result<(), ToolError> {
         ));
     }
     if !cfg.host_local_src.is_dir() {
-        return Err(ToolError::fail(
-            "deploy: ~/.local/share/surmount/host-local is missing",
-        ));
+        return Err(ToolError::fail(match cfg.deploy_target {
+            DeployTarget::MailVps => {
+                "deploy: ~/.local/share/surmount/host-local is missing".to_string()
+            }
+            DeployTarget::Surmount2 => {
+                format!("deploy: {} is missing", cfg.host_local_src.display())
+            }
+        }));
+    }
+    if cfg.deploy_target == DeployTarget::Surmount2 {
+        crate::keys::check_host_local(&cfg.host_local_src, &mut std::io::stderr())?;
     }
     Ok(())
 }
@@ -1207,7 +1299,7 @@ fn require_headroom(exec: &mut dyn Exec, t: &Target, path: &str) -> Result<(), T
 }
 
 /// Removes horizon temp dirs on every exit path.
-struct TempDirs(Vec<PathBuf>);
+pub(crate) struct TempDirs(pub(crate) Vec<PathBuf>);
 
 impl Drop for TempDirs {
     fn drop(&mut self) {
@@ -1217,7 +1309,7 @@ impl Drop for TempDirs {
     }
 }
 
-fn fresh_temp(tag: &str) -> Result<PathBuf, ToolError> {
+pub(crate) fn fresh_temp(tag: &str) -> Result<PathBuf, ToolError> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -1234,6 +1326,9 @@ pub fn run_pipeline(
     cfg: &PipelineConfig,
     mode: DeployMode,
 ) -> Result<(), ToolError> {
+    if cfg.deploy_target == DeployTarget::Surmount2 {
+        return crate::deploy_surmount_2::run_surmount_2_pipeline(exec, cfg, mode);
+    }
     let t = &cfg.target;
     validate_local(cfg)?;
     let local_head = require_clean_branch(exec, &cfg.repo)?;
