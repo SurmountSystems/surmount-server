@@ -80,14 +80,11 @@ if [ -n "$classified" ]; then
 else
   : > "$allowed"
 fi
-check=$(command -v surmount-rustc-floor-check || true)
-if [ -z "$check" ] && [ -x "$toplevel/sw/bin/surmount-rustc-floor-check" ]; then
-  check="$toplevel/sw/bin/surmount-rustc-floor-check"
-fi
-if [ -z "$check" ] && [ -x "$toplevel/bin/surmount-rustc-floor-check" ]; then
+check="$toplevel/sw/bin/surmount-rustc-floor-check"
+if [ ! -x "$check" ]; then
   check="$toplevel/bin/surmount-rustc-floor-check"
 fi
-[ -n "$check" ] && [ -x "$check" ] || fail "surmount-rustc-floor-check is missing on surmount-2"
+[ -x "$check" ] || fail "surmount-rustc-floor-check is missing on surmount-2"
 "$check" --listing "$listing" --allowed "$allowed" \
   || fail "surmount-rustc-floor-check failed closed for $toplevel"
 echo "rustc-floor: $toplevel classified rustc cargo clippy rustfmt lzbt-systemd nanoda_bin con-ron leantar at {ver}"

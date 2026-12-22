@@ -34,6 +34,7 @@
   ../modules/options.nix
   ../modules/secrets.nix
   ../modules/bus-relay.nix
+  ../modules/surmount-2-rustc-floor-check.nix
   ../modules/hardening.nix
   ../modules/logging.nix
   ../modules/remote-builder.nix

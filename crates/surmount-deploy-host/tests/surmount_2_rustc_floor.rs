@@ -205,3 +205,83 @@ fn rustc_floor_script_is_valid_bash_syntax() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// PATH export may mention `/run/current-system/sw/bin` so remote `nix`
+/// works. That line is not the checker search order.
+fn remote_body_without_path_export(script: &str) -> String {
+    let remote = script.find("<<'REMOTE'").expect("quoted remote heredoc");
+    script[remote..]
+        .lines()
+        .filter(|line| {
+            !line
+                .trim_start()
+                .starts_with("export PATH=/run/current-system/sw/bin")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn rustc_floor_script_assigns_toplevel_sw_bin_checker_before_run_current_system() {
+    let s = script();
+    let without_path_export = remote_body_without_path_export(&s);
+    let toplevel_sw = without_path_export
+        .find("$toplevel/sw/bin/surmount-rustc-floor-check")
+        .expect("must assign $toplevel/sw/bin/surmount-rustc-floor-check");
+    if let Some(live) = without_path_export.find("/run/current-system/sw/bin") {
+        assert!(
+            toplevel_sw < live,
+            "checker must use $toplevel/sw/bin before /run/current-system/sw/bin (PATH export excluded): {s}"
+        );
+    }
+    let check_eq = without_path_export
+        .find("check=")
+        .expect("must assign check=");
+    let after = &without_path_export[check_eq..];
+    assert!(
+        after.starts_with("check=\"$toplevel/sw/bin/surmount-rustc-floor-check\"")
+            || after.starts_with("check='$toplevel/sw/bin/surmount-rustc-floor-check'"),
+        "first check= must assign $toplevel/sw/bin/surmount-rustc-floor-check, not live PATH: {s}"
+    );
+}
+
+#[test]
+fn rustc_floor_script_fails_closed_when_toplevel_checker_is_absent() {
+    let s = script();
+    assert!(
+        s.contains("surmount-rustc-floor-check is missing on surmount-2"),
+        "script must fail closed with missing checker: {s}"
+    );
+    let sw = s
+        .find("$toplevel/sw/bin/surmount-rustc-floor-check")
+        .expect("must try new toplevel sw/bin");
+    let bin = s
+        .find("$toplevel/bin/surmount-rustc-floor-check")
+        .expect("must try new toplevel bin");
+    let missing = s
+        .find("surmount-rustc-floor-check is missing on surmount-2")
+        .expect("missing fail");
+    assert!(
+        sw < missing && bin < missing,
+        "must try both new-toplevel paths before fail-closed: {s}"
+    );
+    let command_v = s.find("command -v surmount-rustc-floor-check");
+    assert!(
+        command_v.is_none() || command_v.unwrap() > missing,
+        "command -v ahead of fail-closed can skip missing-on-surmount-2 when live PATH has a checker: {s}"
+    );
+}
+
+#[test]
+fn rustc_floor_script_does_not_resolve_checker_with_command_v_ahead_of_new_toplevel() {
+    let s = script();
+    let toplevel_sw = s
+        .find("$toplevel/sw/bin/surmount-rustc-floor-check")
+        .expect("must name $toplevel/sw/bin/surmount-rustc-floor-check");
+    if let Some(command_v) = s.find("command -v surmount-rustc-floor-check") {
+        assert!(
+            command_v > toplevel_sw,
+            "must not resolve the checker with command -v ahead of the new toplevel: {s}"
+        );
+    }
+}

@@ -291,6 +291,7 @@
         # Ops bins (one callPackage file each; not a mega ops.nix).
         surmount-private-data = self.packages.${system}.surmount-private-data;
         surmount-bus-relay = self.packages.${system}.surmount-bus-relay;
+        surmount-rustc-floor-check = self.packages.${system}.surmount-rustc-floor-check;
         surmount-host-logs = self.packages.${system}.surmount-host-logs;
         surmount-shc = self.packages.${system}.surmount-shc;
         surmount-niced-builder = self.packages.${system}.surmount-niced-builder;
@@ -609,6 +610,9 @@
             inherit craneLib pkgsRust;
           };
           surmount-bus-relay = pkgs.callPackage ./nix/packages/surmount-bus-relay.nix {
+            inherit craneLib pkgsRust;
+          };
+          surmount-rustc-floor-check = pkgs.callPackage ./nix/packages/surmount-rustc-floor-check.nix {
             inherit craneLib pkgsRust;
           };
           surmount-host-logs = pkgs.callPackage ./nix/packages/surmount-host-logs.nix {
@@ -1437,6 +1441,12 @@
             in
             pkgs.writeText "bus-relay-surmount-2-host-local" result;
 
+          surmount-2-rustc-floor-check-package =
+            let
+              result = import ./tests/surmount-2-rustc-floor-check-package.nix;
+            in
+            pkgs.writeText "surmount-2-rustc-floor-check-package" result;
+
           rustc-floor-identity-a1 =
             let
               r = builtins.tryEval (import ./tests/rustc-floor-identity-1.99.1.nix);
@@ -1573,6 +1583,7 @@
             lean4-no-subfloor-bins
             bus-relay-surmount-2
             bus-relay-surmount-2-host-local
+            surmount-2-rustc-floor-check-package
             ;
 
           # Package build (also in ci).
