@@ -38,6 +38,8 @@ else if !hasInfix "passthru" pkgText || !hasInfix "rustc = pkgsRust.rustc" pkgTe
   throw "lzbt-systemd.nix must set passthru.rustc = pkgsRust.rustc"
 else if !hasInfix "1.100.1" pkgText then
   throw "lzbt-systemd.nix must name rustc 1.100.1"
+else if !hasInfix "version = \"1.2.0\"" pkgText then
+  throw "lzbt-systemd.nix must set Lanzaboote app version 1.2.0 (compiler floor is rustc 1.100.1)"
 else if !hasInfix "lanzabooteSrc" pkgText then
   throw "lzbt-systemd.nix must take lanzabooteSrc so Wire-2 can pass the flake input"
 else if !hasInfix "env.TEST_SYSTEMD = systemd" pkgText then

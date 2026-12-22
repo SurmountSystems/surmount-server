@@ -1,12 +1,21 @@
-//! Webhook signing key file: owner/group/mode gate, credential read, and
-//! rotation. Nothing here prints or logs key bytes.
+//! Webhook signing key file: owner/group/mode gate, credential read,
+//! init-key, and rotation. Nothing here prints or logs key bytes.
 
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-use crate::signature::SigningKey;
+use zeroize::Zeroizing;
+
+use crate::signature::{SigningKey, to_lower_hex};
+
+/// Raw CSPRNG length for `init-key` (64 lowercase hex chars on disk).
+const INIT_KEY_RAW_BYTES: usize = 32;
+/// Durable lib parent (`.../surmount`) created at this mode when missing.
+const LIB_DIR_MODE: u32 = 0o755;
+/// Secrets parent (`.../surmount/secrets`) created at this mode when missing.
+const SECRETS_DIR_MODE: u32 = 0o700;
 
 /// Required key file mode (root:root 0400 on the host).
 pub const KEY_FILE_MODE: u32 = 0o400;
@@ -133,4 +142,106 @@ fn write_key_tmp(tmp: &Path, key: &[u8], owner: Option<(u32, u32)>) -> io::Resul
     }
     file.write_all(key)?;
     file.sync_all()
+}
+
+/// Generate 32 kernel CSPRNG bytes as 64 lowercase hex chars and install at
+/// `path`. Creates a missing durable lib parent (0755) and secrets parent
+/// (0700). Fails closed if secrets already exists more open than 0700, or if
+/// `path` exists and `force` is false. Raw and hex buffers are zeroized after
+/// the write.
+pub fn init_key(path: &Path, force: bool, owner: Option<(u32, u32)>) -> io::Result<()> {
+    check_key_path_shape(path).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    ensure_key_parent_dirs(path)?;
+    if !force && path_exists_nofollow(path)? {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} already exists (pass --force to overwrite)",
+                path.display()
+            ),
+        ));
+    }
+
+    let mut raw = Zeroizing::new([0u8; INIT_KEY_RAW_BYTES]);
+    getrandom::fill(&mut *raw).map_err(|e| io::Error::other(format!("getrandom: {e}")))?;
+    let hex = Zeroizing::new(to_lower_hex(&*raw));
+    install_key(path, hex.as_bytes(), owner)?;
+    check_installed(path, owner)
+}
+
+fn path_exists_nofollow(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn ensure_key_parent_dirs(path: &Path) -> io::Result<()> {
+    let secrets = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "key path has no parent"))?;
+    let lib = secrets.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "key path has no durable lib parent",
+        )
+    })?;
+
+    match fs::symlink_metadata(lib) {
+        Ok(meta) => {
+            if !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{}: durable lib parent is not a directory", lib.display()),
+                ));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(lib)?;
+            fs::set_permissions(lib, Permissions::from_mode(LIB_DIR_MODE))?;
+        }
+        Err(e) => return Err(e),
+    }
+
+    match fs::symlink_metadata(secrets) {
+        Ok(meta) => {
+            if !meta.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "{}: secrets directory is not a directory",
+                        secrets.display()
+                    ),
+                ));
+            }
+            let mode = meta.mode() & 0o777;
+            if mode & !SECRETS_DIR_MODE != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "{}: secrets directory mode {mode:04o} is more open than 0700",
+                        secrets.display()
+                    ),
+                ));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(secrets)?;
+            fs::set_permissions(secrets, Permissions::from_mode(SECRETS_DIR_MODE))?;
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(())
+}
+
+fn check_installed(path: &Path, owner: Option<(u32, u32)>) -> io::Result<()> {
+    let (uid, gid) = match owner {
+        Some(pair) => pair,
+        None => {
+            let meta = fs::symlink_metadata(path)?;
+            (meta.uid(), meta.gid())
+        }
+    };
+    check_key_file_owned(path, uid, gid).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }

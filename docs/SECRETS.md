@@ -4,7 +4,9 @@ How Surmount handles secrets without mashing deploy crypto, human password
 managers, and disk encryption into one vague bucket. Custody also spans
 **operator workstation** vs **host at activation** (three domains below).
 
-**Last updated:** 2026-12-20 (bus-relay on surmount-2: host-local
+**Last updated:** 2026-12-22 (bus-relay mint is `init-key` only;
+living doc [bus-relay.md](bus-relay.md)).
+Prior 2026-12-20 (bus-relay on surmount-2: host-local
 overlay sets `busRelay.enable = true`; git flake eval stays false;
 dry-run key preflight fail-closed; [bus-relay.md](bus-relay.md)).
 Prior 2026-12-15 (bus-relay webhook HMAC key is Domain B
@@ -216,7 +218,7 @@ See section on disk below and
 | DiskStation AFP LAN password | yes (`kind=synology-afp`, host `DS1513` or `DS3018xs`; one item per NAS; host id is the label, not the AFP IPv4). Intake also writes GNOME NetworkPassword (`protocol=afp`, `server` = host id and `<id>.local`, never an IPv4) so Nautilus / raw gio remember | **never on VPS**; install bridge **always refuses** this kind | laptop `just diskstation-afp-mount -- --host DS1513` (optional `--afp-host` IPv4 / `--uri` for reach only); gio AFP |
 | SSH operator key / authorized_keys | SSH agent + host-local | host-local overlay (not public `hosts/`) | sshd / deploy lockout check |
 | Machine xAI console API key (grok-oss on surmount-1) | laptop L0 staging under `$GROK_HOME/l0-remote-console-key/<host>/` (never git) | `/home/grok/.grok/console.env` (`XAI_API_KEY`, mode **0600**) plus `/home/grok/.grok/machine-console-auth.toml` (`preferred_method = "api_key"` only; no key bytes) | guest grok-oss TUI. **Console API credits**, not included SuperGrok period limits, not SuperGrok dollar credits. Guest has no git and no GitHub SSH. Signed commits stay on the laptop. L0 workflow is grok-oss `remote-1`. See also [OPS.md](OPS.md) |
-| Bus relay webhook HMAC key | operator-held; rotate on the host that runs the unit | **durable** `/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec` (**root:root** **0400**; never git; never `/nix/store`). Missing file, wrong owner, or mode **0644** fail closed. Absent unit skips on dry-run. | `surmount-bus-relay` via systemd `LoadCredential=webhook-key:...` only. Horizon holds no webhook key. Git flake eval of `nixosConfigurations.surmount-2` has `busRelay.enable == false`. The option exists after Wire-2 imports the module list. The private overlay turns it on. See [bus-relay.md](bus-relay.md) |
+| Bus relay webhook HMAC key | operator-held; mint with `init-key` on the host that runs the unit (living doc [bus-relay.md](bus-relay.md)) | **durable** `/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec` (**root:root** **0400**; never git; never `/nix/store`). Missing file, wrong owner, or mode **0644** fail closed. Absent unit skips on dry-run. | `surmount-bus-relay` via systemd `LoadCredential=webhook-key:...` only. Horizon holds no webhook key. Git flake eval of `nixosConfigurations.surmount-2` has `busRelay.enable == false`. The option exists after Wire-2 imports the module list. The private overlay turns it on. See [bus-relay.md](bus-relay.md) |
 | LUKS unlock | separate | initrd (not Secret Service as sole unlock without explicit design) | disk |
 | Mail user passwords | domain C (human track/share) | Stalwart engine (hashes) | not deploy bridge v1 |
 | Edge hostnames / LE email | optional note only | **host-local public config** (not Domain B secret) | `managementUi.acme.domains` / email; render via host profile (section 1.0.2) |
@@ -1279,14 +1281,16 @@ restic still worth enabling before real mail.
 | `nix run .#surmount-host-cutover` | A0+V5 compose (inventory, install plan, ACME parents, optional `--host-profile` / `--free-443` / VW enable, smoke) |
 | crate tests in `checks.*.ci` | Hermetic red/green contracts for those bins (no live keyring/host) |
 | `modules/bus-relay.nix` | Webhook HMAC key: host path, `LoadCredential` only, `check-key-file` on activation and ExecStartPre. `services.surmount-bus-relay` is enabled when `config.surmount.busRelay.enable` is true (`enabled = relay.enable`). The relay can enable with `surmount.enable = false`. |
-| `nix run .#surmount-bus-relay -- rotate-key --path ...` | Install or rotate that key from stdin as root on the host that holds the file. Living doc: [bus-relay.md](bus-relay.md) |
+| `nix run .#surmount-bus-relay -- init-key --path ...` | Mint that key as root on the host that holds the file. `rotate-key` stays stdin-only. Living doc: [bus-relay.md](bus-relay.md) |
 
 ---
 
 ## 11. Bus relay webhook signing key
 
 The only secret for the Grok OSS session bus is the shared HMAC key
-on the host that runs the unit. Living operator doc:
+on the host that runs the unit. Mint it with `surmount-bus-relay
+init-key --path <path> [--force]`. `rotate-key` stays stdin-only. Do
+not dump a mint or rotate ritual here. Living operator doc:
 [bus-relay.md](bus-relay.md).
 
 | Fact | Value |
@@ -1302,8 +1306,8 @@ on the host that runs the unit. Living operator doc:
 | Unit enable | `services.surmount-bus-relay` is enabled when `config.surmount.busRelay.enable` is true (`enabled = relay.enable`). The relay can enable with `surmount.enable = false`. |
 | Dry-run key preflight | `bus_relay_key_preflight` on `just deploy-dry-run surmount-2`. Same class as bootloader and unit preflights. Missing file, wrong owner, or mode not `0400` fail closed (named tests include mode `0644`). Absent unit skips. Agents do not run that recipe. It is operator residual. |
 
-Place the key on the host first, then enable `surmount.busRelay.enable`
-from the private overlay on horizon. For **surmount-1** that overlay is
+Mint with `init-key` on the host first, then enable
+`surmount.busRelay.enable` from the private overlay on horizon. For **surmount-1** that overlay is
 `~/.local/share/surmount/host-local/` (directory, not a hostname).
 Deploy copies that directory to `/root/surmount-server/host-local/` on
 surmount-1. For **surmount-2** the overlay on horizon sets
@@ -1317,18 +1321,11 @@ than `0400` fails closed. `bus_relay_key_preflight` on `just
 deploy-dry-run surmount-2` fails closed on a missing file, a wrong
 owner, or a mode that is not `0400` when the unit is present (named
 tests include mode `0644`). An absent unit skips. Agents do not run
-that recipe. Rotate as root on the host that holds the file with the
-new key on stdin:
-
-```bash
-nix run .#surmount-bus-relay -- rotate-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
-```
-
-Then restart `surmount-bus-relay.service` so LoadCredential picks up
-the new file. Horizon holds no webhook key. Webhook URLs are not
+that recipe. Horizon holds no webhook key. Webhook URLs are not
 secrets. The Server route and the Grok OSS slot are both
 `sessionTitle`-only. Do not invent a URL for the Grok OSS slot. Do
 not set `sessionId` on that Grok OSS route. When Surmount supplies
 the webhook URL, the private overlay comment is
 `{ sessionTitle = "Grok OSS"; url = "https://..."; }` only. That
-placeholder is not a real URL.
+placeholder is not a real URL. Mint and rotate commands live in
+[bus-relay.md](bus-relay.md).

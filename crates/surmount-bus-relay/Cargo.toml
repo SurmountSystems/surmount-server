@@ -28,6 +28,8 @@ serde.workspace = true
 serde_json.workspace = true
 hmac.workspace = true
 sha2.workspace = true
+getrandom.workspace = true
+zeroize = "1.9"
 
 [lints]
 workspace = true

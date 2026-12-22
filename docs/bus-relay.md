@@ -11,7 +11,13 @@ On **surmount-1** (the mail host) that SSH target is `surmount-1`. On
 **surmount-2**, ingest uses the same binary after the private overlay
 enables the relay.
 
-**Last updated:** 2026-12-20 (surmount-2 host-local overlay sets
+**Last updated:** 2026-12-22 (`init-key` mints 32 CSPRNG bytes as 64
+lowercase hex through `install_key`; `rotate-key` stays stdin-only; no
+systemd oneshot writes a key on enable; HMAC-SHA256 RFC 2104 / RFC 4231
+over `"<unix>.<raw_body>"`; outbound HTTPS is reqwest -> tokio-rustls
+-> rustls -> aws-lc-rs; entropy is Linux kernel ChaCha20 CSPRNG via
+`getrandom(2)` seeded by `tpm-rng-0` on surmount-2).
+Prior 2026-12-20 (surmount-2 host-local overlay sets
 `busRelay.enable = true`; git flake eval stays false; Grok OSS
 `sessionTitle`-only slot; dry-run key preflight fail-closed).
 Prior 2026-12-15 (living operator doc for SER-19 Group E).
@@ -141,17 +147,23 @@ placeholder is not a real URL.
 ## 5. Signature
 
 The relay POSTs the raw event line as `Content-Type: application/json`
-with header `X-Grok-Oss-Signature`. The header value is:
+with header `X-Grok-Oss-Signature`. The MAC is HMAC-SHA256 per
+[RFC 2104](https://www.rfc-editor.org/rfc/rfc2104) (accessed:
+2026-12-22) with SHA-256 test vectors in
+[RFC 4231](https://www.rfc-editor.org/rfc/rfc4231) (accessed:
+2026-12-22). The signed message is `"<unix>.<raw_body>"` (decimal Unix
+seconds, a literal `.`, then the raw body bytes). The header value is:
 
 ```text
-t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">
+t=<unix>,v1=<hex HMAC-SHA256 of "<unix>.<raw_body>">
 ```
 
-`t` is Unix seconds. `v1` is lowercase hex HMAC-SHA256 of the
-concatenation of that decimal `t`, a literal `.`, and the raw body
-bytes. The key is the key file contents with trailing whitespace
-trimmed. Constants live in
+`t` is Unix seconds. `v1` is lowercase hex. The key is the key file
+contents with trailing whitespace trimmed. Constants live in
 `crates/surmount-bus-relay/src/signature.rs` (`SIGNATURE_HEADER`).
+
+Outbound HTTPS is reqwest -> tokio-rustls -> rustls -> aws-lc-rs.
+Libraries: hmac, sha2, getrandom, reqwest, rustls, aws-lc-rs.
 
 ---
 
@@ -161,9 +173,12 @@ trimmed. Constants live in
 |------|-------|
 | Default path | `/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec` |
 | Option | `surmount.busRelay.keyFile` (string, never a Nix path literal) |
+| `/var/lib/surmount` | `0755` |
+| `/var/lib/surmount/secrets` | `0700` |
 | Owner:group | `root:root` |
 | Mode | `0400` |
-| How the unit reads it | systemd `LoadCredential=webhook-key:<keyFile>` only |
+| File type | regular file; no symlinks |
+| How the unit reads it | systemd `LoadCredential=webhook-key:<path>` only |
 
 The webhook HMAC key never goes in git and never lands in `/nix/store`.
 Eval refuses a store path and a non-strict host path (charset
@@ -172,9 +187,11 @@ Eval refuses a store path and a non-strict host path (charset
 unit must not read the key from a world-readable path. The generated
 relay JSON names the credential. It does not inline key bytes.
 
-`check-key-file` fails closed when the file is missing, not a regular
-file (symlinks are refused), not `root:root`, not mode `0400`, empty,
-or larger than 4096 bytes. Activation
+There is no systemd oneshot that writes a key on enable. Enabling the
+unit does not mint a key. `check-key-file` stays fail-closed until the
+file exists as a regular file (symlinks are refused), `root:root`,
+mode `0400`. It also fails closed when the file is empty or larger
+than 4096 bytes. Activation
 (`system.activationScripts.surmountBusRelayKey`) and `ExecStartPre`
 (the `+` prefix so the gate runs as root) both run:
 
@@ -197,12 +214,56 @@ is `0400` (`root:root`). Dry-run does not run activation or
 
 ---
 
-## 7. Rotate the key
+## 7. Mint the key (init-key)
 
-New key on stdin. Run as root on the host that holds the file
-(**surmount-1** today; **surmount-2** when that overlay enables the
-relay). Horizon holds no webhook key. Do not run rotate-key on this
-laptop.
+The first key is minted on the host that holds the file. Run as root
+(**surmount-2** when that overlay enables the relay; **surmount-1**
+if that host runs the unit). Horizon holds no webhook key. Do not run
+`init-key` on this laptop.
+
+Explicit root command (`crates/surmount-bus-relay/src/keyfile.rs`
+`init_key` then `install_key`):
+
+```bash
+surmount-bus-relay init-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
+```
+
+`--force` overwrites an existing file through the same `install_key`
+path:
+
+```bash
+surmount-bus-relay init-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec --force
+```
+
+`init-key` mints 32 CSPRNG bytes as 64 lowercase hex through
+`install_key`. It creates `/var/lib/surmount` at `0755` and
+`/var/lib/surmount/secrets` at `0700` when those parents are missing.
+It refuses to write if `secrets` is more open than `0700`. Without
+`--force` it refuses to overwrite.
+
+Entropy is the Linux kernel ChaCha20 CSPRNG via `getrandom(2)`, seeded
+by hardware TPM RNG `tpm-rng-0` on **surmount-2**.
+
+There is no systemd oneshot that writes a key on enable. Enabling the
+unit does not mint a key. `check-key-file` stays fail-closed until the
+file exists as a regular file, `root:root`, mode `0400`.
+
+The flake app form is:
+
+```bash
+nix run .#surmount-bus-relay -- init-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
+```
+
+There is no just recipe for `init-key`. The justfile stays thin.
+
+---
+
+## 8. Rotate the key
+
+`rotate-key` stays stdin-only. New key on stdin. Run as root on the
+host that holds the file (**surmount-1** today; **surmount-2** when
+that overlay enables the relay). Horizon holds no webhook key. Do not
+run rotate-key on this laptop.
 
 The flake app (same binary as `bin/surmount-bus-relay`):
 
@@ -231,7 +292,7 @@ There is no just recipe for rotate-key. The justfile stays thin.
 
 ---
 
-## 8. Enable from private host-local
+## 9. Enable from private host-local
 
 `surmount.busRelay.enable` defaults to false.
 `services.surmount-bus-relay` is enabled when
@@ -248,8 +309,8 @@ host-local contents into this tree, this doc, or chat.
 That overlay keeps
 `users.users.nixbuilder.openssh.authorizedKeys.keyFiles = [ ./nixbuilder.pub ];`.
 
-For **surmount-1**, place the key on the mail host first. Then set
-enable in the private overlay on **horizon** at
+For **surmount-1**, mint the key on the mail host first with
+`init-key`. Then set enable in the private overlay on **horizon** at
 `~/.local/share/surmount/host-local/` (directory, not a hostname).
 Deploy copies that directory to `/root/surmount-server/host-local/`
 on **surmount-1**.
@@ -267,7 +328,7 @@ surmount-2` when the unit is present. Agents do not run that recipe.
 
 ---
 
-## 9. Durable queue (not a Stalwart store)
+## 10. Durable queue (not a Stalwart store)
 
 systemd `StateDirectory=surmount-bus-relay` mode `0700` is
 `/var/lib/surmount-bus-relay`. Layout from
@@ -288,7 +349,7 @@ then the record moves to `dead/`.
 
 ---
 
-## 10. Niceness and the unit
+## 11. Niceness and the unit
 
 `Nice=` is unset on `surmount-bus-relay.service`. Do not set Nice on
 this unit. Mail stays nice -20. The builder stays nice 19. This relay
@@ -303,9 +364,11 @@ capability bounding set, and `RestrictAddressFamilies` of `AF_UNIX`,
 
 ---
 
-## 11. Fail-closed summary
+## 12. Fail-closed summary
 
 1. Missing key file: activation and `ExecStartPre` fail.
+   `check-key-file` stays fail-closed until the file exists as a
+   regular file, `root:root`, mode `0400`.
 2. Not a regular file, including a symlink: `check-key-file` fails.
 3. Owner or group is not `root:root`: `check-key-file` fails.
 4. Mode is not `0400`: `check-key-file` fails.
@@ -314,7 +377,8 @@ capability bounding set, and `RestrictAddressFamilies` of `AF_UNIX`,
 7. `serve` without `LoadCredential`: `CREDENTIALS_DIRECTORY` unset,
    the process exits.
 8. Default `enable` is false until host-local turns it on after the
-   key is on disk.
+   key is on disk. There is no systemd oneshot that writes a key on
+   enable.
 9. Git flake eval of `nixosConfigurations.surmount-2` keeps
    `busRelay.enable` false until the overlay turns it on. The
    option exists after Wire-2 imports the module list.
@@ -324,3 +388,5 @@ capability bounding set, and `RestrictAddressFamilies` of `AF_UNIX`,
     0. Agents do not run that recipe.
 11. That dry-run preflight is the same class as the bootloader and
     unit preflights.
+12. `init-key` without `--force` refuses to overwrite an existing
+    file. `rotate-key` stays stdin-only.

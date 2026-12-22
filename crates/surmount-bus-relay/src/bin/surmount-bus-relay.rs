@@ -1,6 +1,7 @@
 //! surmount-bus-relay commands:
 //! - `serve`: the systemd unit (socket activation, key from LoadCredential)
 //! - `check-key-file`: activation and ExecStartPre gate (root:root 0400)
+//! - `init-key`: generate a 32-byte kernel CSPRNG key (64 lowercase hex)
 //! - `rotate-key`: operator key install or rotation (new key on stdin)
 
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ use surmount_bus_relay::relay::Relay;
 const USAGE: &str = "usage:
   surmount-bus-relay serve --config <relay.json> [--listen <socket path>]
   surmount-bus-relay check-key-file --path <key file>
+  surmount-bus-relay init-key --path <key file> [--force]   (generate a new key; run as root)
   surmount-bus-relay rotate-key --path <key file>   (new key on stdin; run as root)";
 
 /// First fd systemd passes for socket activation (sd_listen_fds).
@@ -32,6 +34,7 @@ fn main() -> ExitCode {
     let result = match command.as_str() {
         "serve" => serve(rest),
         "check-key-file" => check_key_file(rest),
+        "init-key" => init_key(rest),
         "rotate-key" => rotate_key(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -55,8 +58,16 @@ fn parse_flags(rest: &[String], allowed: &[&str]) -> Result<HashMap<String, Stri
         if !allowed.contains(&flag.as_str()) {
             return Err(format!("unknown argument {flag}\n{USAGE}"));
         }
-        let value = iter.next().ok_or_else(|| format!("{flag} needs a value"))?;
-        if flags.insert(flag.clone(), value.clone()).is_some() {
+        // --force is a boolean switch so both `init-key --force --path p`
+        // and `init-key --path p --force` work. Other flags take a value.
+        let value = if flag == "--force" {
+            String::new()
+        } else {
+            iter.next()
+                .ok_or_else(|| format!("{flag} needs a value"))?
+                .clone()
+        };
+        if flags.insert(flag.clone(), value).is_some() {
             return Err(format!("{flag} given twice"));
         }
     }
@@ -129,6 +140,19 @@ fn check_key_file(rest: &[String]) -> Result<(), String> {
     let path = required(&flags, "--path")?;
     keyfile::check_key_file(Path::new(path))?;
     eprintln!("surmount-bus-relay: key file {path} is root:root 0400");
+    Ok(())
+}
+
+fn init_key(rest: &[String]) -> Result<(), String> {
+    let flags = parse_flags(rest, &["--path", "--force"])?;
+    let path = Path::new(required(&flags, "--path")?);
+    let force = flags.contains_key("--force");
+    keyfile::init_key(path, force, Some((0, 0))).map_err(|e| format!("{}: {e}", path.display()))?;
+    keyfile::check_key_file(path)?;
+    eprintln!(
+        "surmount-bus-relay: initialized {} (root:root 0400). Restart surmount-bus-relay.service so LoadCredential picks it up.",
+        path.display()
+    );
     Ok(())
 }
 

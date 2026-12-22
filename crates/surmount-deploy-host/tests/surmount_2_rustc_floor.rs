@@ -135,6 +135,39 @@ fn rustc_floor_script_fails_closed_below_1_100_1() {
 }
 
 #[test]
+fn rustc_floor_script_allows_1_100_1_multi_output_suffixes() {
+    let s = script();
+    assert!(
+        s.contains("-(doc|man|dev|bin|lib|out)"),
+        "script must allow Nix multi-output suffixes on 1.100.1: {s}"
+    );
+    assert!(
+        !s.contains("grep -vE -- '-1\\.100\\.1(\\.drv)?$'"),
+        "bare -1.100.1(.drv) grep treats rustc-1.100.1-doc as below-floor: {s}"
+    );
+}
+
+#[test]
+fn rustc_floor_script_does_not_treat_lzbt_systemd_1_2_0_as_below_floor_by_store_path_version() {
+    let s = script();
+    assert!(
+        s.contains("lzbt-systemd")
+            && s.contains("nanoda_bin")
+            && s.contains("con-ron")
+            && s.contains("leantar"),
+        "script must still classify compiled apps: {s}"
+    );
+    assert!(
+        s.contains("toolchain=") || s.contains("app_re=") || s.contains("apps="),
+        "script must split toolchain vs compiled apps so lzbt-systemd-1.2.0 is not a rustc version: {s}"
+    );
+    assert!(
+        !s.contains("printf '%s\\n' \"$classified\" | grep -vE -- '-1\\.100\\.1"),
+        "below-floor grep on $classified treats lzbt-systemd-1.2.0 as rustc < 1.100.1: {s}"
+    );
+}
+
+#[test]
 fn rustc_floor_script_never_copies_listing_or_closure_to_horizon() {
     let s = script();
     for bad in [

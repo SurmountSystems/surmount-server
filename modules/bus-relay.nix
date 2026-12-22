@@ -13,11 +13,17 @@
 # and holds no webhook key.
 #
 # The only secret is the shared signing key: a host-local file, root:root
-# 0400, never in git or /nix/store. It reaches the relay only through
-# systemd LoadCredential. It is listed in surmount.secrets.requiredHostPaths,
-# and activation plus ExecStartPre run `surmount-bus-relay check-key-file`,
-# which fails closed on a missing key or a wrong owner, group, or mode.
-# Rotation: `surmount-bus-relay rotate-key` (docs/bus-relay.md).
+# 0400, never in git or /nix/store. Place it with
+# `surmount-bus-relay init-key --path`. No systemd oneshot writes a key
+# on enable. systemd-tmpfiles creates /var/lib/surmount 0755 and
+# /var/lib/surmount/secrets 0700 when enable is true (secrets.nix tmpfiles
+# are 0755 and gated on surmount.enable, so they are not reused). The key
+# reaches the relay only through systemd LoadCredential. It is listed in
+# surmount.secrets.requiredHostPaths, and activation plus ExecStartPre run
+# `surmount-bus-relay check-key-file`, which fails closed on a missing key
+# or a wrong owner, group, or mode. Dry-run uses bus_relay_key_preflight
+# with the same fail-closed gate. Rotation:
+# `surmount-bus-relay rotate-key` (docs/bus-relay.md).
 #
 # Routes hold webhook URLs, not secrets. Default off. Enable from private
 # host-local after the key file is on the host.
@@ -104,8 +110,10 @@ in
       description = ''
         Run surmount-bus-relay (socket-activated, StateDirectory queue) and
         install surmount-bus-ingest for the ingest user. Fails closed at
-        activation until keyFile exists as root:root 0400. Default false.
-        Enable from private host-local after placing the key.
+        activation until keyFile exists as root:root 0400. Place the key with
+        `surmount-bus-relay init-key --path`. No systemd oneshot writes the
+        key. Default false. Enable from private host-local after placing
+        the key.
       '';
     };
 
@@ -256,6 +264,15 @@ in
         }
       ];
 
+      # Parent dirs only. The key is placed with
+      # `surmount-bus-relay init-key --path`. No systemd oneshot writes it.
+      # check-key-file and bus_relay_key_preflight stay fail-closed until
+      # the file exists root:root 0400.
+      systemd.tmpfiles.rules = [
+        "d /var/lib/surmount 0755 root root - -"
+        "d /var/lib/surmount/secrets 0700 root root - -"
+      ];
+
       users.groups.${user} = { };
       users.groups.${ingestGroup}.members = [ br.ingestUser ];
       users.users.${user} = {
@@ -268,7 +285,7 @@ in
       };
 
       # surmount-bus-ingest on the ingest user's ssh PATH; root runs
-      # check-key-file and rotate-key from the same package.
+      # check-key-file, init-key, and rotate-key from the same package.
       environment.systemPackages = [ br.package ];
 
       # Fail closed on every switch: missing key or wrong owner, group, mode.

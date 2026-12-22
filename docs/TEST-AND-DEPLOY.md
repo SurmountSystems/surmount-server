@@ -9,7 +9,9 @@ Those failures belong on the agent. The operator runs the real switch
 in section 5 after the agent has already reported those gates green,
 and keeps Eternal Terminal open so activation cannot strand the box.
 
-**Last updated:** 2026-12-22 (cargo-llvm-cov on surmount-2 keeps
+**Last updated:** 2026-12-22 (bus-relay `init-key` on the host that
+holds the file; [bus-relay.md](bus-relay.md). cargo-llvm-cov on
+surmount-2 keeps
 `doCheck = true` and skips only issue520 and real1). Prior 2026-12-20 (bus-relay on surmount-2: host-local
 overlay sets `busRelay.enable = true`; git flake eval stays false;
 dry-run key preflight fail-closed; [bus-relay.md](bus-relay.md)).
@@ -612,23 +614,24 @@ Pass `--hook` so extra-zone TXT uses `acme-dns-hook-namecheap-dispatch`.
 `--live` does not add missing names. Namecheap ClientIp is laptop
 egress. Do not mint a second certificate.
 
-### 6.7 Bus relay webhook key (rotate-key)
+### 6.7 Bus relay webhook key (init-key)
 
 Living doc: [bus-relay.md](bus-relay.md). There is no just recipe. Run
 as root on the host that holds the file. Horizon holds no webhook key.
-New key on stdin:
+Mint with `init-key` (32 CSPRNG bytes as 64 lowercase hex through
+`install_key`):
 
 ```bash
-nix run .#surmount-bus-relay -- rotate-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
+surmount-bus-relay init-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
 ```
 
-Then restart `surmount-bus-relay.service` so LoadCredential picks up
-the new file. The live file is `root:root` mode `0400`. A missing
-file, a wrong owner, or a mode that is not `0400` fails closed (the
-named tests include mode `0644`). An absent unit skips. That gate
-is `bus_relay_key_preflight` on `just deploy-dry-run surmount-2`,
-the same class as the bootloader and unit preflights. Agents do not
-run that recipe.
+`rotate-key` stays stdin-only. There is no systemd oneshot that writes
+a key on enable. `check-key-file` stays fail-closed until the file
+exists `root:root` mode `0400`. A missing file, a wrong owner, or a
+mode that is not `0400` fails closed (the named tests include mode
+`0644`). An absent unit skips. That gate is `bus_relay_key_preflight`
+on `just deploy-dry-run surmount-2`, the same class as the bootloader
+and unit preflights. Agents do not run that recipe.
 
 ---
 

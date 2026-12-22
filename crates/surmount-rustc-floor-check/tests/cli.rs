@@ -382,3 +382,94 @@ fn help_names_drv_graph_mode() {
     assert!(stdout.contains("--drv-graph"), "{stdout}");
     assert!(stdout.contains("--pinned-drv"), "{stdout}");
 }
+
+/// `--help` must match floor_violations: toolchain `--allowed` is store-path
+/// identity; compiled apps (lzbt-systemd and siblings) pass by rustc 1.100.1
+/// provenance, not by putting every app path in `--allowed`.
+#[test]
+fn cli_help_describes_toolchain_allowed_and_compiled_app_provenance() {
+    let out = bin_cmd().arg("--help").output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("store-path identity"),
+        "toolchain --allowed is store-path identity: {stdout}"
+    );
+    assert!(
+        stdout.contains("-doc") && stdout.contains("-man"),
+        "1.100.1 multi-output suffix meets the floor: {stdout}"
+    );
+    assert!(
+        stdout.contains("compiled app") || stdout.contains("Compiled apps"),
+        "help must name compiled apps: {stdout}"
+    );
+    assert!(
+        stdout.contains("lzbt-systemd") && stdout.contains("app version"),
+        "lzbt-systemd store-path version is the app version: {stdout}"
+    );
+    assert!(
+        stdout.contains("rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"),
+        "pass is rustc 1.100.1 provenance identity: {stdout}"
+    );
+    assert!(
+        stdout.contains("provenance"),
+        "compiled apps pass by rustc provenance: {stdout}"
+    );
+    assert!(
+        stdout.contains("path scan") || stdout.contains("app path"),
+        "provenance includes app path scan: {stdout}"
+    );
+    assert!(
+        stdout.contains(".drv edge") || stdout.contains(".drv"),
+        "provenance includes a .drv edge: {stdout}"
+    );
+    assert!(
+        stdout.contains("sibling") && stdout.contains("not provenance"),
+        "a sibling rustc on the listing is not provenance: {stdout}"
+    );
+    let stale = "lzbt-systemd, nanoda_bin, con-ron, or leantar store path\n(bootstrap names included) is not in --allowed";
+    assert!(
+        !stdout.contains(stale),
+        "must not require every lzbt-systemd path in --allowed: {stdout}"
+    );
+}
+
+#[test]
+fn cli_rustc_1_100_1_doc_exits_0() {
+    let out = run_listing("rustc-1.100.1-doc.txt");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "rustc-1.100.1-doc must pass: {err}");
+}
+
+#[test]
+fn cli_rustc_1_100_1_man_exits_0() {
+    let out = run_listing("rustc-1.100.1-man.txt");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "rustc-1.100.1-man must pass: {err}");
+}
+
+#[test]
+fn cli_rustc_1_99_1_doc_exits_1() {
+    let out = run_listing("rustc-1.99.1-doc.txt");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("rustc-1.99.1-doc"), "{err}");
+}
+
+#[test]
+fn cli_lzbt_systemd_1_2_0_with_1_100_1_edge_exits_0() {
+    let out = run_listing("lzbt-systemd-1.2.0-graph-1.100.1.txt");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "lzbt-systemd-1.2.0 built with rustc 1.100.1 must pass: {err}"
+    );
+}
+
+#[test]
+fn cli_lzbt_systemd_1_2_0_with_1_99_1_edge_exits_1() {
+    let out = run_listing("lzbt-systemd-1.2.0-graph-1.99.1.txt");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("lzbt-systemd-1.2.0"), "{err}");
+}

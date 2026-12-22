@@ -1,7 +1,8 @@
 # Eval-only contracts for modules/bus-relay.nix: every unit hardening
 # setting, the socket and group, the requiredHostPaths entry, the
 # owner/group/mode gate on activation and ExecStartPre, LoadCredential as
-# the only key path into the unit, and eval-time refusal of store-path keys.
+# the only key path into the unit, eval-time refusal of store-path keys,
+# tmpfiles parent dirs when enable, and no oneshot that writes the key.
 # systemd.services.surmount-bus-relay is present iff
 # config.surmount.busRelay.enable (relay.enable), including when
 # surmount.enable is false. No build: the package is a writeText stand-in.
@@ -338,6 +339,71 @@ let
           == independent.config.surmount.busRelay.enable;
         "tbr14-enabled-equals-relay-enable-ok";
 
+      # Parent dirs via tmpfiles when enable. The key is placed with
+      # `surmount-bus-relay init-key --path`. No systemd oneshot writes it.
+      # ExecStartPre stays check-key-file (fail closed).
+      tbr15-tmpfiles-init-key-not-oneshot =
+        let
+          rules = on.config.systemd.tmpfiles.rules;
+          hasRule = needle: builtins.any (r: lib.hasInfix needle r) rules;
+          independent = evalRelayAt {
+            surmountEnable = false;
+            busRelay = {
+              enable = true;
+            };
+          };
+          independentRules = independent.config.systemd.tmpfiles.rules;
+          off = evalRelay { };
+          offRules = off.config.systemd.tmpfiles.rules;
+          execStartOf =
+            u:
+            let
+              v = u.serviceConfig.ExecStart or null;
+            in
+            if v == null then
+              [ ]
+            else if builtins.isList v then
+              v
+            else
+              [ v ];
+          execStartPreOf =
+            u:
+            let
+              v = u.serviceConfig.ExecStartPre or null;
+            in
+            if v == null then
+              [ ]
+            else if builtins.isList v then
+              v
+            else
+              [ v ];
+          oneshots = lib.filterAttrs (
+            _: u: (u.serviceConfig.Type or "") == "oneshot"
+          ) on.config.systemd.services;
+          oneshotTexts = lib.concatLists (
+            lib.mapAttrsToList (_: u: (execStartOf u) ++ (execStartPreOf u)) oneshots
+          );
+          moduleText = builtins.readFile ../modules/bus-relay.nix;
+        in
+        assert hasRule "d /var/lib/surmount 0755 root root";
+        assert hasRule "d /var/lib/surmount/secrets 0700 root root";
+        assert builtins.any (r: lib.hasInfix "d /var/lib/surmount 0755 root root" r) independentRules;
+        assert builtins.any (
+          r: lib.hasInfix "d /var/lib/surmount/secrets 0700 root root" r
+        ) independentRules;
+        assert !(builtins.any (r: lib.hasInfix "d /var/lib/surmount/secrets 0700" r) offRules);
+        assert sc.ExecStartPre == "+${keyCheck}";
+        assert lib.hasInfix "check-key-file" sc.ExecStartPre;
+        assert !(lib.hasInfix "init-key" sc.ExecStartPre);
+        assert !(lib.hasInfix "init-key" sc.ExecStart);
+        assert sc.Type == "simple";
+        assert !(on.config.systemd.services ? surmount-bus-relay-init-key);
+        assert !(builtins.any (s: lib.hasInfix "init-key" (toString s)) oneshotTexts);
+        assert !(builtins.any (s: lib.hasInfix "rotate-key" (toString s)) oneshotTexts);
+        assert lib.hasInfix "surmount-bus-relay init-key --path" moduleText;
+        assert lib.hasInfix "init-key" on.options.surmount.busRelay.enable.description;
+        "tbr15-tmpfiles-init-key-not-oneshot-ok";
+
       results = [
         tbr1-off-by-default
         tbr2-unit-hardening
@@ -353,6 +419,7 @@ let
         tbr12-service-config-keys
         tbr13-socket-config-keys
         tbr14-enabled-equals-relay-enable
+        tbr15-tmpfiles-init-key-not-oneshot
       ];
     in
     {

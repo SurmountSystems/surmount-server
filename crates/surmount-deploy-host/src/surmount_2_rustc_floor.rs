@@ -5,9 +5,11 @@
 //! on that host with `surmount-rustc-floor-check`. Classified names are
 //! rustc, cargo, rustc-wrapper, auditable-cargo, clippy, rustfmt,
 //! lzbt-systemd, nanoda_bin, con-ron, and leantar (not rust-analyzer,
-//! rustc-demangler, or rustfilt). Fail closed if any classified store
-//! path is below 1.100.1. The listing and the closure stay on
-//! surmount-2; they are never copied to horizon.
+//! rustc-demangler, or rustfilt). Toolchain paths fail closed below
+//! 1.100.1, including Nix multi-outputs (`-doc`/`-man`/`-dev`/`-bin`/
+//! `-lib`/`-out`) and optional `.drv`. Compiled-app store versions
+//! (lzbt-systemd-1.2.0) are not rustc versions. The listing and the
+//! closure stay on surmount-2; they are never copied to horizon.
 //!
 //! Wire-1 must run this via local bash after the toplevel GC root, not
 //! wrap it in `Target::bash` (that would nest SSH).
@@ -48,14 +50,33 @@ trap 'rm -f -- "$listing" "$allowed"' EXIT
 nix --extra-experimental-features nix-command path-info --recursive "$toplevel" > "$listing" \
   || fail "nix path-info --recursive failed for $toplevel"
 # Longest prefixes first so rustc-wrapper is not rustc.
-class_re='/nix/store/[0-9a-z]{{32}}-(auditable-cargo-bootstrap|rustc-bootstrap-wrapper|auditable-cargo|rustc-bootstrap|cargo-bootstrap|rustc-wrapper|lzbt-systemd|nanoda_bin|leantar|con-ron|rustfmt|clippy|rustc|cargo)-[0-9][^[:space:]]*'
-classified=$(grep -E "$class_re" "$listing" || true)
+# Split toolchain vs compiled apps: lzbt-systemd-1.2.0 is not rustc.
+toolchain_re='/nix/store/[0-9a-z]{{32}}-(auditable-cargo-bootstrap|rustc-bootstrap-wrapper|auditable-cargo|rustc-bootstrap|cargo-bootstrap|rustc-wrapper|rustfmt|clippy|rustc|cargo)-[0-9][^[:space:]]*'
+app_re='/nix/store/[0-9a-z]{{32}}-(lzbt-systemd|nanoda_bin|leantar|con-ron)-[0-9][^[:space:]]*'
+toolchain=$(grep -E "$toolchain_re" "$listing" || true)
+apps=$(grep -E "$app_re" "$listing" || true)
+classified=$toolchain
+if [ -n "$apps" ]; then
+  if [ -n "$classified" ]; then
+    classified="$classified
+$apps"
+  else
+    classified="$apps"
+  fi
+fi
 if [ -n "$classified" ]; then
-  below=$(printf '%s\n' "$classified" | grep -vE -- '-{ver_re}(\.drv)?$' || true)
+  below=
+  if [ -n "$toolchain" ]; then
+    below=$(printf '%s\n' "$toolchain" | grep -vE -- '-{ver_re}(-(doc|man|dev|bin|lib|out))?(\.drv)?$' || true)
+  fi
   if [ -n "$below" ]; then
     fail "classified Rust binary below {ver} in $toplevel: $below"
   fi
-  printf '%s\n' "$classified" | grep -E -- '-{ver_re}(\.drv)?$' > "$allowed" || true
+  if [ -n "$toolchain" ]; then
+    printf '%s\n' "$toolchain" | grep -E -- '-{ver_re}(-(doc|man|dev|bin|lib|out))?(\.drv)?$' > "$allowed" || true
+  else
+    : > "$allowed"
+  fi
 else
   : > "$allowed"
 fi

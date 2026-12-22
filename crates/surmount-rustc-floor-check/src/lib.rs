@@ -2,10 +2,14 @@
 //! rustfmt, lzbt-systemd, nanoda_bin, con-ron, and leantar store paths.
 //!
 //! Every classified toolchain path must equal a pinned toolchain output by
-//! store-path identity. rustc-wrapper is its own tool.
+//! store-path identity, except Nix multi-outputs of 1.100.1 (`-doc`,
+//! `-man`, `-dev`, `-bin`, `-lib`, `-out`). rustc-wrapper is its own tool.
 //! Matching `rustc-` plus a digit does not see `rustc-wrapper-1.99.1`.
-//! Unrelated store names are ignored. Pass/fail does not parse version
-//! strings: a `rustc-1.100.1` name with a different hash than the pin fails.
+//! Unrelated store names are ignored. A `rustc-1.100.1` name with a
+//! different hash than the pin fails. Compiled apps (lzbt-systemd,
+//! nanoda_bin, con-ron, leantar) pass by rustc provenance: the app
+//! path, ELF `rustc/<40 hex>`, or a .drv edge, not a sibling rustc on
+//! the toplevel listing.
 //!
 //! The same identity rule checks the build-time .drv graph. Nix
 //! `exportReferencesGraph` writes the closure of the toplevel .drv as the
@@ -60,6 +64,25 @@ pub const SPOOF_LZBT_SYSTEMD_1_100_1: &str =
     "/nix/store/acacacacacacacacacacacacacacacac-lzbt-systemd-1.100.1";
 pub const FAKE_LZBT_SYSTEMD_1_98_1: &str =
     "/nix/store/pppppppppppppppppppppppppppppppp-lzbt-systemd-1.98.1";
+
+/// rustc 1.100.1 commit in ELF/debug identity (`rustc/<40 hex>`).
+pub const RUSTC_1_100_1_COMMIT: &str = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf";
+pub const RUSTC_1_100_1_IDENTITY: &str = "rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf";
+/// A below-floor rustc commit must not pass as 1.100.1 provenance.
+pub const RUSTC_BELOW_FLOOR_IDENTITY: &str = "rustc/0000000000000000000000000000000000000000";
+
+pub const FIXTURE_RUSTC_1_100_1_DOC: &str =
+    "/nix/store/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd-rustc-1.100.1-doc";
+pub const FIXTURE_RUSTC_1_100_1_MAN: &str =
+    "/nix/store/efefefefefefefefefefefefefefefef-rustc-1.100.1-man";
+pub const FIXTURE_RUSTC_WRAPPER_1_100_1_DOC: &str =
+    "/nix/store/f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1-rustc-wrapper-1.100.1-doc";
+pub const FIXTURE_RUSTC_WRAPPER_1_100_1_MAN: &str =
+    "/nix/store/f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2-rustc-wrapper-1.100.1-man";
+pub const FAKE_RUSTC_1_99_1_DOC: &str =
+    "/nix/store/a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9-rustc-1.99.1-doc";
+pub const FIXTURE_LZBT_SYSTEMD_1_2_0: &str =
+    "/nix/store/abababababababababababababababab-lzbt-systemd-1.2.0";
 pub const FAKE_NANODA_BIN_1_94_0: &str =
     "/nix/store/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq-nanoda_bin-1.94.0";
 pub const FAKE_CON_RON_1_94_0: &str = "/nix/store/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr-con-ron-1.94.0";
@@ -120,12 +143,22 @@ Usage:
 
 Reads a nix path-info listing (store paths, why-depends trees, JSON, or a
 Nix exportReferencesGraph file of a .drv closure).
-Fails if any rustc, cargo, rustc-wrapper, auditable-cargo, clippy,
-rustfmt, lzbt-systemd, nanoda_bin, con-ron, or leantar store path
-(bootstrap names included) is not in --allowed.
-Build-time .drv paths are checked the same way: pass the toplevel .drv
-graph as the listing and the pinned toolchain .drv graph as --allowed.
-Comparison is store-path identity, not version strings.
+
+Toolchain names (rustc, cargo, rustc-wrapper, auditable-cargo, clippy,
+rustfmt, including bootstrap names) must equal a pin in --allowed by
+store-path identity. A 1.100.1 pin also covers its Nix multi-outputs
+(-doc, -man, -dev, -bin, -lib, -out) and optional .drv.
+
+Compiled apps (lzbt-systemd, nanoda_bin, con-ron, leantar) are not
+required in --allowed. The lzbt-systemd store-path version is the app version.
+They pass by rustc 1.100.1 provenance of that binary: an app
+path scan, ELF rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf, or a
+.drv edge. A sibling rustc on the listing is not provenance.
+Missing provenance and rustc below 1.100.1 fail closed.
+
+Build-time .drv paths for toolchain names are checked the same way:
+pass the toplevel .drv graph as the listing and the pinned toolchain
+.drv graph as --allowed.
 rustc-wrapper is checked as its own tool, not as rustc.
 Unrelated store paths are ignored.
 
@@ -176,6 +209,17 @@ impl Tool {
             Tool::ConRon => "con-ron",
             Tool::Leantar => "leantar",
         }
+    }
+
+    pub fn is_compiled_app(self) -> bool {
+        matches!(
+            self,
+            Tool::LzbtSystemd | Tool::NanodaBin | Tool::ConRon | Tool::Leantar
+        )
+    }
+
+    pub fn is_toolchain(self) -> bool {
+        !self.is_compiled_app()
     }
 }
 
@@ -413,6 +457,128 @@ pub fn allowed_set_from_text(text: &str) -> HashSet<String> {
         .collect()
 }
 
+/// ELF/debug rustc identities (`rustc/<40 hex>`) in fixture or binary bytes.
+pub fn rustc_identities_in_bytes(bytes: &[u8]) -> Vec<String> {
+    const PREFIX: &[u8] = b"rustc/";
+    const HASH_LEN: usize = 40;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + PREFIX.len() + HASH_LEN <= bytes.len() {
+        if bytes[i..].starts_with(PREFIX) {
+            let hash = &bytes[i + PREFIX.len()..i + PREFIX.len() + HASH_LEN];
+            if hash.iter().all(u8::is_ascii_hexdigit) {
+                out.push(format!(
+                    "rustc/{}",
+                    std::str::from_utf8(hash).expect("ascii hex")
+                ));
+                i += PREFIX.len() + HASH_LEN;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn is_floor_multi_output(version: &str) -> bool {
+    version
+        .strip_prefix(FLOOR_VERSION)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .is_some_and(|suf| matches!(suf, "doc" | "man" | "dev" | "bin" | "lib" | "out"))
+}
+
+fn collect_store_output_bytes(root: &Path, blob: &mut Vec<u8>) {
+    const MAX_FILES: u32 = 64;
+    const MAX_FILE: usize = 8 * 1024 * 1024;
+    fn walk(dir: &Path, blob: &mut Vec<u8>, n: &mut u32) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        for ent in rd.flatten() {
+            if *n >= MAX_FILES {
+                return;
+            }
+            let p = ent.path();
+            if p.is_dir() {
+                walk(&p, blob, n);
+            } else if p.is_file()
+                && let Ok(b) = fs::read(&p)
+                && b.len() <= MAX_FILE
+            {
+                blob.extend_from_slice(&b);
+                *n += 1;
+            }
+        }
+    }
+    let mut n = 0u32;
+    walk(root, blob, &mut n);
+}
+
+/// Scan a live store path for ELF rustc identity. None if the path is
+/// missing or has no `rustc/<40 hex>` marker.
+fn scan_app_path_provenance(path: &str) -> Option<bool> {
+    let p = Path::new(path);
+    if !p.exists() {
+        return None;
+    }
+    let mut blob = Vec::new();
+    if p.is_file() {
+        blob = fs::read(p).ok()?;
+    } else if p.is_dir() {
+        collect_store_output_bytes(p, &mut blob);
+    } else {
+        return None;
+    }
+    let ids = rustc_identities_in_bytes(&blob);
+    if ids.is_empty() {
+        return None;
+    }
+    Some(ids.iter().all(|id| id == RUSTC_1_100_1_IDENTITY))
+}
+
+fn compiler_ref_at_floor(path: &str, allowed: &HashSet<String>) -> Option<bool> {
+    let sp = find_store_paths(path).into_iter().next()?;
+    let (tool, ver) = classify(sp.name)?;
+    if !matches!(tool, Tool::Rustc | Tool::RustcWrapper) {
+        return None;
+    }
+    Some(store_path_is_allowed(sp.path, allowed) || is_floor_multi_output(ver))
+}
+
+fn app_graph_compiler_at_floor(
+    path: &str,
+    graph: &HashMap<&str, Vec<&str>>,
+    allowed: &HashSet<String>,
+) -> bool {
+    let Some(refs) = graph.get(path) else {
+        return false;
+    };
+    let mut saw = false;
+    for r in refs {
+        if let Some(ok) = compiler_ref_at_floor(r, allowed) {
+            saw = true;
+            if !ok {
+                return false;
+            }
+        }
+    }
+    saw
+}
+
+fn app_at_floor(
+    path: &str,
+    graph: Option<&HashMap<&str, Vec<&str>>>,
+    allowed: &HashSet<String>,
+) -> bool {
+    if let Some(ok) = scan_app_path_provenance(path) {
+        return ok;
+    }
+    if let Some(g) = graph {
+        return app_graph_compiler_at_floor(path, g, allowed);
+    }
+    false
+}
+
 /// Store-path identity: exact `/nix/store/<hash>-<name>`, or a prefix/equal
 /// of an allowed pin (nested `/bin/rustc` under that output). Pass/fail does
 /// not parse version strings out of the basename.
@@ -588,6 +754,8 @@ pub fn floor_violations(text: &str, allowed: &HashSet<String>) -> Vec<FloorHit> 
             && !store_path_is_allowed(sp.path, allowed)
             && !(tool == Tool::AuditableCargo
                 && wrapper_wraps_only_pins(sp.path, graph.as_ref(), allowed))
+            && !(tool.is_toolchain() && is_floor_multi_output(rest))
+            && !(tool.is_compiled_app() && app_at_floor(sp.path, graph.as_ref(), allowed))
             && seen.insert(sp.path)
         {
             hits.push(FloorHit {
