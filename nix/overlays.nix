@@ -1698,7 +1698,13 @@ let
     // (import ./protobuf-check-overlay.nix final prev)
     // (import ./bind-check-overlay.nix final prev)
     // (import ./eternal-terminal-check-overlay.nix final prev)
-    // (import ./sqlite-walsetlk-check-overlay.nix final prev);
+    // (import ./sqlite-walsetlk-check-overlay.nix final prev)
+    # cargo-llvm-cov keeps doCheck true and skips only issue520 and
+    # real1 (fixture-only on rustc 1.100.1 / Cargo v2).
+    // (import ./cargo-llvm-cov-check-overlay.nix final prev)
+    # btop 1.4.8: wait_idle so a paused terminal cout flush does not
+    # count toward the 30s runner stall (aristocratos/btop commit 66f4335e).
+    // (import ./btop-paused-terminal-overlay.nix final prev);
 
   # nixos-26.05 firewall-nftables.nix puts pkgs.nixos-firewall-tool on
   # systemPackages when the firewall backend is nftables. Do not call the

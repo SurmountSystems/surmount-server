@@ -9,7 +9,8 @@ Those failures belong on the agent. The operator runs the real switch
 in section 5 after the agent has already reported those gates green,
 and keeps Eternal Terminal open so activation cannot strand the box.
 
-**Last updated:** 2026-12-20 (bus-relay on surmount-2: host-local
+**Last updated:** 2026-12-22 (cargo-llvm-cov on surmount-2 keeps
+`doCheck = true` and skips only issue520 and real1). Prior 2026-12-20 (bus-relay on surmount-2: host-local
 overlay sets `busRelay.enable = true`; git flake eval stays false;
 dry-run key preflight fail-closed; [bus-relay.md](bus-relay.md)).
 Prior 2026-12-15 (bus-relay rotate-key is `nix run
@@ -450,6 +451,14 @@ activation or `ExecStartPre`.
 `services.surmount-bus-relay` is enabled when
 `config.surmount.busRelay.enable` is true (`enabled = relay.enable`).
 The relay can enable with `surmount.enable = false`.
+
+### 4.2 cargo-llvm-cov check overlay on surmount-2
+
+cargo-llvm-cov stays on surmount-2 with rustc 1.100.1, `doCheck = true`,
+and checkFlags skip only issue520 and real1 because those two tests are
+upstream fixtures (issue520 looks for a Cargo v2 `run/` unit that is
+not there; real1 golden JSON races under parallel cargo test). LLVM
+already matches 23.1.5. Do not skip the whole suite.
 
 ---
 

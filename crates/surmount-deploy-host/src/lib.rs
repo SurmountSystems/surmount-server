@@ -5,6 +5,7 @@
 mod args;
 mod audit_remote_nix;
 mod bus_relay_key_preflight;
+mod cap_stream;
 pub mod deploy_pipeline;
 mod deploy_surmount_2;
 mod error;

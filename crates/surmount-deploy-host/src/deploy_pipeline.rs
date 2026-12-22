@@ -12,6 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::cap_stream::cap_stream;
 use crate::error::ToolError;
 
 /// Vendor checkout on the deploy target. Git runs there as nixbuilder.
@@ -365,21 +366,6 @@ impl Target {
             ..Cmd::default()
         }
     }
-}
-
-/// Keep stderr (or stdout if stderr is empty) in the error. Never last-line
-/// truncation. Cap only a pathologically huge stream.
-const CHECKED_STREAM_CAP: usize = 64 * 1024;
-
-fn cap_stream(s: &str) -> String {
-    if s.len() <= CHECKED_STREAM_CAP {
-        return s.to_string();
-    }
-    let mut end = CHECKED_STREAM_CAP;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}...[truncated, {} bytes total]", &s[..end], s.len())
 }
 
 pub(crate) fn checked(exec: &mut dyn Exec, cmd: &Cmd, what: &str) -> Result<String, ToolError> {
