@@ -4,7 +4,10 @@ How the Surmount mail VPS should be operated, observed, and checked
 end-to-end. Aligned with [hygiene.md](hygiene.md). Architecture:
 [STACK.md](STACK.md).
 
-**Last updated:** 2026-10-23 (grok-oss and tau are not mail-host
+**Last updated:** 2026-12-20 (bus relay on surmount-2: host-local
+overlay sets `busRelay.enable = true`; git flake eval stays false;
+Grok OSS `sessionTitle`-only slot; dry-run key preflight fail-closed;
+[bus-relay.md](bus-relay.md)). Prior 2026-10-23 (grok-oss and tau are not mail-host
 packages; do not enable them from host-local). Prior 2026-10-10 (primary SPF is
 `v=spf1 a:mail.surmount.systems include:_spf.google.com -all`.
 DMARC stays `p=quarantine`. Detail:
@@ -2375,6 +2378,35 @@ only** in UI notes (no upstream body reflection).
 
 Local green with live directory is **not** host cutover.
 
+## Grok OSS session bus (surmount-2 overlay)
+
+Living doc: [bus-relay.md](bus-relay.md). Git flake eval of
+`nixosConfigurations.surmount-2` has `surmount.busRelay.enable ==
+false`. The option exists after Wire-2 imports the module list. The
+private overlay on horizon sets `busRelay.enable = true` for
+surmount-2. Do not paste host-local contents here.
+
+That overlay keeps
+`users.users.nixbuilder.openssh.authorizedKeys.keyFiles = [ ./nixbuilder.pub ];`.
+
+The Server route is `sessionTitle`-only. The Grok OSS slot is
+`sessionTitle`-only. Do not invent a URL for the Grok OSS slot. Do
+not set `sessionId` on that Grok OSS route. When Surmount supplies
+the webhook URL, the private overlay comment is
+`{ sessionTitle = "Grok OSS"; url = "https://..."; }` only. That
+placeholder is not a real URL.
+
+`services.surmount-bus-relay` is enabled when
+`config.surmount.busRelay.enable` is true (`enabled = relay.enable`).
+The relay can enable with `surmount.enable = false`.
+
+The webhook key file is `root:root` mode `0400`.
+`bus_relay_key_preflight` on `just deploy-dry-run surmount-2` fails
+closed on a missing key file, a wrong owner, or a mode that is not
+`0400` (named tests include mode `0644`). An absent unit skips. That
+gate is the same class as the bootloader and unit preflights. Agents
+do not run that recipe. It is operator residual.
+
 ## Related modules
 
 | Module | Ops relevance |
@@ -2385,3 +2417,4 @@ Local green with live directory is **not** host cutover.
 | `web.nix` | edge (nginx transitional-to-delete; Rust target) |
 | `mail.nix` | Stalwart + import helper |
 | `management-ui.nix` | UI service |
+| `bus-relay.nix` | Grok OSS session bus: ingest socket, HMAC webhook, LoadCredential. Overlay enable on surmount-2. [bus-relay.md](bus-relay.md) |

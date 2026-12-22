@@ -1,0 +1,65 @@
+# Surmount-2 NixOS module list. Do not import ../modules (that pulls the mail stack).
+#
+# Wire-2 replaces the inline nixosConfigurations.surmount-2 modules list in
+# flake.nix with:
+#   (import ./nix/surmount-2-nixos-modules.nix {
+#     inherit
+#       lanzaboote
+#       sops-nix
+#       surmountPins
+#       surmountTzdata
+#       surmountOverlay
+#       surmountNoHaskell
+#       glibcHeaderGenOverlay
+#       ;
+#   })
+#   ++ hostLocalSurmount2Modules
+#
+# Paths are relative to this file (nix/); ../ is the flake root. sops-nix is
+# required because modules/secrets.nix sets sops.age when surmount.enable is
+# true.
+
+{
+  lanzaboote,
+  sops-nix,
+  surmountPins,
+  surmountTzdata,
+  surmountOverlay,
+  surmountNoHaskell,
+  glibcHeaderGenOverlay,
+}:
+[
+  sops-nix.nixosModules.sops
+  lanzaboote.nixosModules.lanzaboote
+  ../modules/options.nix
+  ../modules/secrets.nix
+  ../modules/bus-relay.nix
+  ../modules/hardening.nix
+  ../modules/logging.nix
+  ../modules/remote-builder.nix
+  ../modules/btop.nix
+  ../modules/inxi.nix
+  ../modules/perf-tools.nix
+  ../modules/scram.nix
+  ../modules/systemd-mount-namespace-off.nix
+  ./mail-vps-disable-cinnamon.nix
+  # surmount-2 builds for x86-64-v3 like mail-vps (via ./modules there).
+  ../modules/mail-host-cpu.nix
+  ../modules/mail-host-rust-cpu.nix
+  ../hosts/surmount-2/configuration.nix
+  (
+    { ... }:
+    {
+      nixpkgs.overlays = import ./mail-host-overlays.nix {
+        inherit
+          surmountPins
+          surmountTzdata
+          surmountOverlay
+          surmountNoHaskell
+          glibcHeaderGenOverlay
+          ;
+        system = "x86_64-linux";
+      };
+    }
+  )
+]

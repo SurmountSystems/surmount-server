@@ -556,6 +556,10 @@ fn surmount_2_remote_build_allows_x86_64_v3_on_stock_nix() {
         "remote build must allow gccarch-x86-64-v3: {build}"
     );
     assert!(
+        build.contains("gccarch-x86-64-v4"),
+        "remote build must allow gccarch-x86-64-v4: {build}"
+    );
+    assert!(
         !build.contains("extra-system-features"),
         "Nix 2.34 on surmount-2 has no extra-system-features: {build}"
     );

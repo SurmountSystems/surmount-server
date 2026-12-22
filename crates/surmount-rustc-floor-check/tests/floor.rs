@@ -5,20 +5,22 @@ use std::path::PathBuf;
 
 use surmount_rustc_floor_check::{
     A1_CARGO_1_99_1, A1_RUSTC_1_99_1, A1_RUSTC_WRAPPER_1_99_1, DrvNode,
-    FAKE_AUDITABLE_CARGO_1_99_1, FAKE_CARGO_1_99_1_DRV, FAKE_CLIPPY_1_99_1, FAKE_RUSTFMT_1_99_1,
+    FAKE_AUDITABLE_CARGO_1_99_1, FAKE_CARGO_1_99_1_DRV, FAKE_CLIPPY_1_99_1, FAKE_CON_RON_1_94_0,
+    FAKE_LEANTAR_1_96_0, FAKE_LZBT_SYSTEMD_1_98_1, FAKE_NANODA_BIN_1_94_0, FAKE_RUSTFMT_1_99_1,
     FIXTURE_AUDITABLE_CARGO_1_100_1, FIXTURE_AUDITABLE_CARGO_1_100_1_DRV, FIXTURE_CARGO_1_100_1,
     FIXTURE_CARGO_1_100_1_DRV, FIXTURE_CARGO_BOOTSTRAP_1_100_1_DRV, FIXTURE_CLIPPY_1_100_1,
-    FIXTURE_CLIPPY_1_100_1_DRV, FIXTURE_RUSTC_1_100_1, FIXTURE_RUSTC_1_100_1_DRV,
-    FIXTURE_RUSTC_WRAPPER_1_100_1, FIXTURE_RUSTFMT_1_100_1, FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV,
-    SPOOF_CARGO_1_100_1, SPOOF_CLIPPY_1_100_1_DRV, SPOOF_RUSTC_1_100_1,
-    SPOOF_RUSTC_WRAPPER_1_100_1, SPOOF_WRAPPER_OF_1_99_1_CARGO_DRV,
-    TRACE_AUDITABLE_CARGO_1_99_1_DRV, TRACE_AUDITABLE_CARGO_BOOTSTRAP_1_99_1_DRV,
-    TRACE_CARGO_1_99_1_DRV, TRACE_CARGO_BOOTSTRAP_1_99_1_DRV, TRACE_CLIPPY_1_99_1_DRV,
-    TRACE_RUSTC_1_99_1_DRV, TRACE_RUSTC_BOOTSTRAP_1_99_1_DRV,
-    TRACE_RUSTC_BOOTSTRAP_WRAPPER_1_99_1_DRV, TRACE_RUSTC_WRAPPER_1_99_1_DRV,
-    TRACE_RUSTFMT_1_99_1_DRV, TRACE_TOPLEVEL_DRV, Tool, allowed_set_from_text, check_listing_text,
-    classify, drv_graph, drv_refs, fixture_allowed, floor_violations, listing_meets_floor,
-    parse_references_graph, read_listing_file, render_references_graph, store_path_is_allowed,
+    FIXTURE_CLIPPY_1_100_1_DRV, FIXTURE_LZBT_SYSTEMD_1_100_1, FIXTURE_RUSTC_1_100_1,
+    FIXTURE_RUSTC_1_100_1_DRV, FIXTURE_RUSTC_WRAPPER_1_100_1, FIXTURE_RUSTFMT_1_100_1,
+    FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV, SPOOF_CARGO_1_100_1, SPOOF_CLIPPY_1_100_1_DRV,
+    SPOOF_LZBT_SYSTEMD_1_100_1, SPOOF_RUSTC_1_100_1, SPOOF_RUSTC_WRAPPER_1_100_1,
+    SPOOF_WRAPPER_OF_1_99_1_CARGO_DRV, TRACE_AUDITABLE_CARGO_1_99_1_DRV,
+    TRACE_AUDITABLE_CARGO_BOOTSTRAP_1_99_1_DRV, TRACE_CARGO_1_99_1_DRV,
+    TRACE_CARGO_BOOTSTRAP_1_99_1_DRV, TRACE_CLIPPY_1_99_1_DRV, TRACE_RUSTC_1_99_1_DRV,
+    TRACE_RUSTC_BOOTSTRAP_1_99_1_DRV, TRACE_RUSTC_BOOTSTRAP_WRAPPER_1_99_1_DRV,
+    TRACE_RUSTC_WRAPPER_1_99_1_DRV, TRACE_RUSTFMT_1_99_1_DRV, TRACE_TOPLEVEL_DRV, Tool,
+    allowed_set_from_text, check_listing_text, classify, drv_graph, drv_refs, fixture_allowed,
+    floor_violations, listing_meets_floor, parse_references_graph, read_listing_file,
+    render_references_graph, store_path_is_allowed,
 };
 
 fn testdata() -> PathBuf {
@@ -310,6 +312,137 @@ fn pinned_clippy_rustfmt_auditable_cargo_1_100_1_pass_identity() {
         listing_meets_floor(&format!("{FAKE_CLIPPY_1_99_1}\n"), &pin).is_err(),
         "clippy-1.99.1 is not a pin"
     );
+}
+
+#[test]
+fn below_floor_binaries_are_classified() {
+    for (name, want, ver) in [
+        ("lzbt-systemd-1.98.1", Tool::LzbtSystemd, "1.98.1"),
+        ("nanoda_bin-1.94.0", Tool::NanodaBin, "1.94.0"),
+        ("con-ron-1.94.0", Tool::ConRon, "1.94.0"),
+        ("leantar-1.96.0", Tool::Leantar, "1.96.0"),
+        ("lzbt-systemd-1.100.1", Tool::LzbtSystemd, "1.100.1"),
+        ("lzbt-systemd-1.98.1.drv", Tool::LzbtSystemd, "1.98.1"),
+        ("nanoda_bin-1.94.0.drv", Tool::NanodaBin, "1.94.0"),
+        ("con-ron-1.94.0.drv", Tool::ConRon, "1.94.0"),
+        ("leantar-1.96.0.drv", Tool::Leantar, "1.96.0"),
+    ] {
+        let (tool, got) = classify(name).unwrap_or_else(|| panic!("{name} must be classified"));
+        assert_eq!(tool, want, "{name}");
+        assert_eq!(got, ver, "{name}");
+    }
+}
+
+#[test]
+fn rust_analyzer_rustc_demangler_and_rustfilt_are_ignored() {
+    for name in [
+        "rust-analyzer-1.94.0",
+        "rustc-demangler-0.1.24",
+        "rustfilt-0.2.1",
+    ] {
+        assert_eq!(classify(name), None, "{name}");
+    }
+}
+
+#[test]
+fn below_floor_four_listing_fails_floor() {
+    let text = load("below-floor-four.txt");
+    assert!(
+        text.contains(FAKE_LZBT_SYSTEMD_1_98_1),
+        "fixture must contain exact lzbt-systemd-1.98.1"
+    );
+    assert!(
+        text.contains(FAKE_NANODA_BIN_1_94_0),
+        "fixture must contain exact nanoda_bin-1.94.0"
+    );
+    assert!(
+        text.contains(FAKE_CON_RON_1_94_0),
+        "fixture must contain exact con-ron-1.94.0"
+    );
+    assert!(
+        text.contains(FAKE_LEANTAR_1_96_0),
+        "fixture must contain exact leantar-1.96.0"
+    );
+    let pin = allowed_file("allowed-lzbt-systemd-1.100.1.txt");
+    let hits = floor_violations(&text, &pin);
+    assert_eq!(hits.len(), 4, "{hits:?}");
+    let tools: Vec<_> = hits.iter().map(|h| h.tool).collect();
+    assert!(tools.contains(&Tool::LzbtSystemd), "{hits:?}");
+    assert!(tools.contains(&Tool::NanodaBin), "{hits:?}");
+    assert!(tools.contains(&Tool::ConRon), "{hits:?}");
+    assert!(tools.contains(&Tool::Leantar), "{hits:?}");
+    let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert!(paths.contains(&FAKE_LZBT_SYSTEMD_1_98_1), "{hits:?}");
+    assert!(paths.contains(&FAKE_NANODA_BIN_1_94_0), "{hits:?}");
+    assert!(paths.contains(&FAKE_CON_RON_1_94_0), "{hits:?}");
+    assert!(paths.contains(&FAKE_LEANTAR_1_96_0), "{hits:?}");
+    assert!(listing_meets_floor(&text, &pin).is_err());
+}
+
+#[test]
+fn below_floor_names_absent_listing_passes_floor() {
+    let text = load("below-floor-absent.txt");
+    assert!(
+        !text.contains("lzbt-systemd"),
+        "absent listing must not name lzbt-systemd"
+    );
+    assert!(
+        !text.contains("nanoda_bin"),
+        "absent listing must not name nanoda_bin"
+    );
+    assert!(
+        !text.contains("con-ron"),
+        "absent listing must not name con-ron"
+    );
+    assert!(
+        !text.contains("leantar-"),
+        "absent listing must not name leantar"
+    );
+    assert!(text.contains("lean-4.36.0"), "{text}");
+    assert!(text.contains("lake-4.36.0"), "{text}");
+    assert!(text.contains("leanc-4.36.0"), "{text}");
+    assert!(text.contains("leanmake-4.36.0"), "{text}");
+    let pin = allowed_file("allowed-lzbt-systemd-1.100.1.txt");
+    assert!(
+        listing_meets_floor(&text, &pin).is_ok(),
+        "listing without the four names must pass: {:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn lzbt_systemd_1_100_1_only_listing_passes_floor() {
+    let text = load("lzbt-systemd-1.100.1.txt");
+    assert!(
+        text.contains(FIXTURE_LZBT_SYSTEMD_1_100_1),
+        "fixture must contain exact lzbt-systemd-1.100.1 pin"
+    );
+    assert!(
+        !text.contains("lzbt-systemd-1.98.1"),
+        "1.100.1-only listing must not include 1.98.1"
+    );
+    assert!(!text.contains("nanoda_bin"), "{text}");
+    assert!(!text.contains("con-ron"), "{text}");
+    assert!(!text.contains("leantar-"), "{text}");
+    let pin = allowed_file("allowed-lzbt-systemd-1.100.1.txt");
+    assert!(pin.contains(FIXTURE_LZBT_SYSTEMD_1_100_1));
+    assert!(
+        listing_meets_floor(&text, &pin).is_ok(),
+        "1.100.1 lzbt-systemd pin must pass: {:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn spoof_lzbt_systemd_1_100_1_wrong_hash_fails_identity() {
+    let pin = allowed_file("allowed-lzbt-systemd-1.100.1.txt");
+    let text = format!("{SPOOF_LZBT_SYSTEMD_1_100_1}\n");
+    let hits = floor_violations(&text, &pin);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].tool, Tool::LzbtSystemd);
+    assert_eq!(hits[0].path, SPOOF_LZBT_SYSTEMD_1_100_1);
+    assert_eq!(hits[0].version, "1.100.1");
+    assert!(listing_meets_floor(&text, &pin).is_err());
 }
 
 #[test]

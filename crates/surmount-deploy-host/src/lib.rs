@@ -4,6 +4,7 @@
 
 mod args;
 mod audit_remote_nix;
+mod bus_relay_key_preflight;
 pub mod deploy_pipeline;
 mod deploy_surmount_2;
 mod error;
@@ -27,6 +28,8 @@ mod run;
 mod smoke;
 mod smoke_generation;
 mod smoke_unit_wait;
+mod surmount_2_rustc_floor;
+mod surmount_2_system_features;
 mod tool_path;
 mod update_flakes_leave_commit_pin;
 mod update_maintenance;
@@ -40,6 +43,7 @@ pub use audit_remote_nix::{
     command_output, missing_program_message, nix_build_args, nix_build_command,
     spawn_failure_message, spawn_nix_build_command, try_nix_build_command,
 };
+pub use bus_relay_key_preflight::bus_relay_key_preflight_script;
 pub use error::ToolError;
 pub use flake_system::flake_system_command;
 pub use keys::{check_host_local, count_authorized_key_lines};
@@ -64,6 +68,8 @@ pub use paths::{
 pub use pinned_nix::pinned_nix_executable;
 pub use run::{nix_build_exit, run, tree_rsync_argv};
 pub use smoke::{SMOKE_USAGE, parse_listen_to_loopback_health, run_smoke};
+pub use surmount_2_rustc_floor::rustc_floor_script;
+pub use surmount_2_system_features::REMOTE_SYSTEM_FEATURES;
 pub use tool_path::{default_bash_binary, default_ssh_binary, resolve_tool};
 pub use update_maintenance::flake_lock_update_input_command;
 pub use vendor_jq_on_path::{first_missing_vendor_tool, vendor_required_tools};

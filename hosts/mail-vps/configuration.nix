@@ -416,6 +416,7 @@
   programs.fish.enable = true;
   programs.fish.generateCompletions = false;
   programs.fish.package = pkgs.fish.override { usePython = false; };
+  programs.fish.interactiveShellInit = "set -g fish_greeting";
   users.users.root.shell = config.programs.fish.package;
 
   # nixpkgs nixos/modules/programs/fish.nix (release-26.11, rev 823a281)

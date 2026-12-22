@@ -311,6 +311,8 @@
         surmount-rekey = self.packages.${system}.surmount-rekey;
         # Official Lean 4.35.0 linux x86_64. Not channel pkgs.lean4.
         surmount-lean4 = self.packages.${system}.surmount-lean4;
+        # Crane lzbt-systemd on rustc 1.100.1. Not lanzaboote rust-overlay 1.98.1.
+        lzbt-systemd = self.packages.${system}.lzbt-systemd;
         # Flake-input packages. Upstream crane src omits .cargo/config.toml
         # (laptop cargo still uses Menhera). Do not wrap src again here.
         splora = self.packages.${system}.splora;
@@ -507,39 +509,19 @@
         surmount-2 = nixpkgs.lib.nixosSystem {
           system = "x86_64-linux";
           specialArgs = { inherit self; };
-          modules = [
-            lanzaboote.nixosModules.lanzaboote
-            ./modules/options.nix
-            ./modules/hardening.nix
-            ./modules/logging.nix
-            ./modules/remote-builder.nix
-            ./modules/btop.nix
-            ./modules/inxi.nix
-            ./modules/perf-tools.nix
-            ./modules/scram.nix
-            ./modules/systemd-mount-namespace-off.nix
-            ./nix/mail-vps-disable-cinnamon.nix
-            # surmount-2 builds for x86-64-v3 like mail-vps (via ./modules there).
-            ./modules/mail-host-cpu.nix
-            ./modules/mail-host-rust-cpu.nix
-            ./hosts/surmount-2/configuration.nix
-            (
-              { ... }:
-              {
-                nixpkgs.overlays = import ./nix/mail-host-overlays.nix {
-                  inherit
-                    surmountPins
-                    surmountTzdata
-                    surmountOverlay
-                    surmountNoHaskell
-                    glibcHeaderGenOverlay
-                    ;
-                  system = "x86_64-linux";
-                };
-              }
-            )
-          ]
-          ++ hostLocalSurmount2Modules;
+          modules =
+            (import ./nix/surmount-2-nixos-modules.nix {
+              inherit
+                lanzaboote
+                sops-nix
+                surmountPins
+                surmountTzdata
+                surmountOverlay
+                surmountNoHaskell
+                glibcHeaderGenOverlay
+                ;
+            })
+            ++ hostLocalSurmount2Modules;
         };
       };
 
@@ -741,6 +723,14 @@
           bitcoind-mutinynet = pkgs.callPackage ./nix/packages/bitcoind-mutinynet.nix { };
           # Official Lean v4.35.0 linux x86_64 release. Not pkgs.lean4.
           surmount-lean4 = pkgs.callPackage ./nix/packages/lean4.nix { };
+          # Crane source-build of lanzaboote lzbt-systemd on rustc 1.100.1.
+          # stub EFI stays the lanzaboote flake package. Do not use that
+          # flake's rust-overlay lzbt installer.
+          lzbt-systemd = pkgs.callPackage ./nix/packages/lzbt-systemd.nix {
+            inherit craneLib pkgsRust;
+            lanzabooteSrc = lanzaboote;
+            stub = lanzaboote.packages.${system}.stub;
+          };
           # Ookla Speedtest CLI with --accept-license --accept-gdpr.
           # Unfree predicate is only ookla-speedtest. nix run .#speedtest
           speedtest =
@@ -1421,6 +1411,32 @@
             in
             pkgs.writeText "rustc-floor-identity" result;
 
+          # Dest-evals only. Do not instantiate the surmount-2 toplevel.
+          # Attr name cannot contain 1.100.1 (Nix parses that as a float).
+          lzbt-systemd-rustc-1-100-1 =
+            let
+              result = import ./tests/lzbt-systemd-rustc-1.100.1.nix;
+            in
+            pkgs.writeText "lzbt-systemd-rustc-1.100.1" result;
+
+          lean4-no-subfloor-bins =
+            let
+              result = import ./tests/lean4-no-subfloor-bins.nix;
+            in
+            pkgs.writeText "lean4-no-subfloor-bins" result;
+
+          bus-relay-surmount-2 =
+            let
+              result = import ./tests/bus-relay-surmount-2.nix;
+            in
+            pkgs.writeText "bus-relay-surmount-2" result;
+
+          bus-relay-surmount-2-host-local =
+            let
+              result = import ./tests/bus-relay-surmount-2-host-local.nix;
+            in
+            pkgs.writeText "bus-relay-surmount-2-host-local" result;
+
           rustc-floor-identity-a1 =
             let
               r = builtins.tryEval (import ./tests/rustc-floor-identity-1.99.1.nix);
@@ -1553,6 +1569,10 @@
             rustc-floor-identity-a1
             rustc-floor-mail-vps
             rustc-floor-mail-vps-build-graph
+            lzbt-systemd-rustc-1-100-1
+            lean4-no-subfloor-bins
+            bus-relay-surmount-2
+            bus-relay-surmount-2-host-local
             ;
 
           # Package build (also in ci).

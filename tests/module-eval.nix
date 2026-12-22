@@ -3763,13 +3763,18 @@ let
       stdenvArch = e: e.pkgs.stdenv.hostPlatform.gcc.arch or null;
     in
     assert mailCpu.enable == true;
+    assert lib.assertMsg (
+      mailCpu.arch == "x86-64-v3"
+    ) "mail-vps stays x86-64-v3 and must not be x86-64-v4";
     assert mailCpu.gccArch == "x86-64-v3";
     assert mailCpu.rustTargetCpu == "x86-64-v3";
     assert mailCpu.nixCflagsCompile == "-march=x86-64-v3";
     assert mailCpu.cargoBuildRustflags == "-C target-cpu=x86-64-v3";
     assert !(lib.hasInfix "native" mailCpu.nixCflagsCompile);
     assert !(lib.hasInfix "native" mailCpu.cargoBuildRustflags);
-    assert !(lib.hasInfix "x86-64-v4" mailCpu.gccArch);
+    assert lib.assertMsg (
+      !(lib.hasInfix "x86-64-v4" mailCpu.gccArch)
+    ) "mail-vps stays x86-64-v3 and must not be x86-64-v4";
     assert !(lib.hasInfix "avx512" mailCpu.cargoBuildRustflags);
     assert builtins.elem "surmount-management-ui" mailCpu.tunedPackages;
     assert builtins.elem "splora" mailCpu.tunedPackages;
@@ -3781,7 +3786,9 @@ let
     assert mail.config.surmount.lake.enable == false;
     assert stdenvArch mail == "x86-64-v3";
     assert hostArch mail == "x86-64-v3";
-    assert hostArch mail != "x86-64-v4";
+    assert lib.assertMsg (
+      hostArch mail != "x86-64-v4"
+    ) "mail-vps stays x86-64-v3 and must not be x86-64-v4";
     assert !(lib.hasInfix "native" (if hostArch mail == null then "" else hostArch mail));
     assert !(lib.hasInfix "avx512" (if hostArch mail == null then "" else hostArch mail));
     assert localArch mail != "x86-64-v3";
@@ -3841,6 +3848,61 @@ let
     assert builtins.elem "kvm" (sysOf mail);
     assert builtins.elem "nixos-test" (sysOf mail);
     "t62-gccarch-feature-ok";
+
+  # surmount-2 requests x86-64-v4. mail-vps stays v3 in t62 above.
+  # evalSurmount plus the host file, not nixosConfigurations.surmount-2
+  # toplevel. boot.lanzaboote is a stub so this eval does not import the
+  # lanzaboote flake or copy a surmount-2 closure onto horizon.
+  t62-surmount-2-cpu-v4 =
+    let
+      s2 = evalSurmount {
+        __extraModules = [
+          (
+            { lib, ... }:
+            {
+              options.boot.lanzaboote = lib.mkOption {
+                type = lib.types.attrs;
+                default = { };
+                description = "Eval stub. Product lanzaboote lives on the host.";
+              };
+            }
+          )
+          ../hosts/surmount-2/configuration.nix
+        ];
+      };
+      s2Cpu = s2.config.surmount.mailHostCpu;
+      hostArch =
+        e:
+        if e.options.nixpkgs.hostPlatform.isDefined then
+          e.config.nixpkgs.hostPlatform.gcc.arch or null
+        else
+          null;
+      stdenvArch = e: e.pkgs.stdenv.hostPlatform.gcc.arch or null;
+      featureList =
+        v:
+        if v == null then
+          [ ]
+        else if builtins.isList v then
+          v
+        else
+          lib.splitString " " (toString v);
+      extraOf = e: featureList (e.config.nix.settings.extra-system-features or [ ]);
+      s2Extra = extraOf s2;
+    in
+    assert s2Cpu.enable == true;
+    assert lib.assertMsg (
+      s2Cpu.arch == "x86-64-v4"
+    ) "surmount-2 must set surmount.mailHostCpu.arch to x86-64-v4";
+    assert s2Cpu.gccArch == "x86-64-v4";
+    assert s2Cpu.rustTargetCpu == "x86-64-v4";
+    assert s2Cpu.nixCflagsCompile == "-march=x86-64-v4";
+    assert s2Cpu.cargoBuildRustflags == "-C target-cpu=x86-64-v4";
+    assert stdenvArch s2 == "x86-64-v4";
+    assert lib.assertMsg (
+      hostArch s2 == "x86-64-v4"
+    ) "surmount-2 must set nixpkgs.hostPlatform.gcc.arch to x86-64-v4";
+    assert builtins.elem "gccarch-x86-64-v4" s2Extra;
+    "t62-surmount-2-cpu-v4-ok";
 
   # Mail sample (hosts/mail-vps/configuration.nix, no host-local).
   # Asserts only units this sample instantiates. Default-off units stay
@@ -5251,6 +5313,7 @@ let
     t61-splora-portal-host-and-onion-extras
     t62-mail-host-cpu-v3
     t62-gccarch-feature
+    t62-surmount-2-cpu-v4
     t43-scram-watch-highest-priority
     t63-mail-vps-security-logging
     t64-nginx-no-public-stalwart-admin

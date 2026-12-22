@@ -1,14 +1,20 @@
 # Grok OSS session bus relay
 
-The surmount-1 side of the elephant webhook. grok-oss on **horizon** (this
-laptop) holds no webhook key and runs no bus daemon. It SSHes to
-**surmount-1** (the mail host) as **nixbuilder** and writes one JSON event
-per stdin line. The ingest binary validates the line and hands it to
-`surmount-bus-relay` over a Unix socket. The relay queues the event on
-disk, routes it, and POSTs the raw line to the elephant webhook with an
-HMAC-SHA256 signature.
+The elephant webhook relay. grok-oss on **horizon** (this laptop) holds
+no webhook key and runs no bus daemon. It SSHes to the ingest host as
+**nixbuilder** and writes one JSON event per stdin line. The ingest
+binary validates the line and hands it to `surmount-bus-relay` over a
+Unix socket. The relay queues the event on disk, routes it, and POSTs
+the raw line to the elephant webhook with an HMAC-SHA256 signature.
 
-**Last updated:** 2026-12-15 (living operator doc for SER-19 Group E).
+On **surmount-1** (the mail host) that SSH target is `surmount-1`. On
+**surmount-2**, ingest uses the same binary after the private overlay
+enables the relay.
+
+**Last updated:** 2026-12-20 (surmount-2 host-local overlay sets
+`busRelay.enable = true`; git flake eval stays false; Grok OSS
+`sessionTitle`-only slot; dry-run key preflight fail-closed).
+Prior 2026-12-15 (living operator doc for SER-19 Group E).
 **Module:** [`modules/bus-relay.nix`](../modules/bus-relay.nix).
 **Crate:** [`crates/surmount-bus-relay`](../crates/surmount-bus-relay)
 (bins `surmount-bus-ingest` and `surmount-bus-relay`).
@@ -17,8 +23,12 @@ HMAC-SHA256 signature.
 [COMPACTION-PIN.md](COMPACTION-PIN.md),
 [deploy-host-local.md](deploy-host-local.md).
 
-Default off. Enable from the private overlay after the signing key is on
-disk as `root:root` mode `0400`. Routes hold webhook URLs. URLs are not
+Default off. Git flake eval of `nixosConfigurations.surmount-2` has
+`surmount.busRelay.enable == false`. The option exists after Wire-2
+imports the module list. The private overlay on horizon sets
+`busRelay.enable = true` for surmount-2.
+Enable from that overlay after the signing key is on disk as
+`root:root` mode `0400`. Routes hold webhook URLs. URLs are not
 secrets.
 
 ---
@@ -115,8 +125,16 @@ Public default first route, quoted from `modules/bus-relay.nix`
 }
 ```
 
-That Cursor webhook URL is not a secret. Do not invent a different URL
-in docs or host-local unless the operator changes the route.
+That Server route is `sessionTitle`-only. Do not set `sessionId` on
+that route. That Cursor webhook URL is not a secret. Do not invent a
+different URL in docs or host-local unless the operator changes the
+route.
+
+The Grok OSS slot is also `sessionTitle`-only. Do not invent a URL
+for that slot. Do not set `sessionId` on that same route. When
+Surmount supplies the webhook URL, the private overlay comment is
+`{ sessionTitle = "Grok OSS"; url = "https://..."; }` only. That
+placeholder is not a real URL.
 
 ---
 
@@ -167,13 +185,24 @@ surmount-bus-relay check-key-file --path /var/lib/surmount/secrets/surmount-bus-
 The same path is listed in `surmount.secrets.requiredHostPaths` when
 the unit is enabled.
 
+`just deploy-dry-run surmount-2` runs `bus_relay_key_preflight` in
+the same class as the bootloader and unit preflights. Agents do not
+run that recipe. It is operator residual. If the rooted toplevel has
+no `surmount-bus-relay.service`, that preflight prints a skip line
+and exits 0. If the unit is present, the preflight fails closed when
+the key file is missing, the owner is not root, or the mode is not
+`0400` (the named tests include mode `0644`). The required live mode
+is `0400` (`root:root`). Dry-run does not run activation or
+`ExecStartPre`.
+
 ---
 
 ## 7. Rotate the key
 
-New key on stdin. Run as root on **surmount-1**. The path is a host
-file on the mail host. Horizon holds no webhook key. Do not run
-rotate-key on this laptop.
+New key on stdin. Run as root on the host that holds the file
+(**surmount-1** today; **surmount-2** when that overlay enables the
+relay). Horizon holds no webhook key. Do not run rotate-key on this
+laptop.
 
 The flake app (same binary as `bin/surmount-bus-relay`):
 
@@ -181,7 +210,7 @@ The flake app (same binary as `bin/surmount-bus-relay`):
 nix run .#surmount-bus-relay -- rotate-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
 ```
 
-After the unit is enabled, the package is on PATH on surmount-1:
+After the unit is enabled, the package is on PATH on that host:
 
 ```bash
 surmount-bus-relay rotate-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
@@ -204,15 +233,26 @@ There is no just recipe for rotate-key. The justfile stays thin.
 
 ## 8. Enable from private host-local
 
-`surmount.busRelay.enable` defaults to false. The socket and service
-exist only when both `surmount.enable` and `surmount.busRelay.enable`
-are true.
+`surmount.busRelay.enable` defaults to false.
+`services.surmount-bus-relay` is enabled when
+`config.surmount.busRelay.enable` is true (`enabled = relay.enable`).
+The relay can enable with `surmount.enable = false`.
 
-Place the key on surmount-1 first. Then set enable in the private
-overlay on **horizon** at `~/.local/share/surmount/host-local/`
-(directory, not a hostname). Deploy copies that directory to
-`/root/surmount-server/host-local/` on **surmount-1**. Do not paste
+Git flake eval of `nixosConfigurations.surmount-2` has
+`busRelay.enable == false`. The option exists after Wire-2 imports
+the module list. The private overlay on **horizon** sets
+`busRelay.enable = true` for **surmount-2**. That overlay is not in
+git. Git flake evaluations do not include it. Do not paste
 host-local contents into this tree, this doc, or chat.
+
+That overlay keeps
+`users.users.nixbuilder.openssh.authorizedKeys.keyFiles = [ ./nixbuilder.pub ];`.
+
+For **surmount-1**, place the key on the mail host first. Then set
+enable in the private overlay on **horizon** at
+`~/.local/share/surmount/host-local/` (directory, not a hostname).
+Deploy copies that directory to `/root/surmount-server/host-local/`
+on **surmount-1**.
 
 A public-tree example of the option (not a host-local dump):
 
@@ -220,9 +260,10 @@ A public-tree example of the option (not a host-local dump):
 surmount.busRelay.enable = true;
 ```
 
-Do not enable until `check-key-file` would pass. A missing key, a
-wrong owner, a wrong group, or a wrong mode fails the switch and
-fails `ExecStartPre`.
+A missing key, a wrong owner, a wrong group, or a mode that is not
+`0400` fails the switch and fails `ExecStartPre`. The same class of
+failure closes `bus_relay_key_preflight` on `just deploy-dry-run
+surmount-2` when the unit is present. Agents do not run that recipe.
 
 ---
 
@@ -274,3 +315,12 @@ capability bounding set, and `RestrictAddressFamilies` of `AF_UNIX`,
    the process exits.
 8. Default `enable` is false until host-local turns it on after the
    key is on disk.
+9. Git flake eval of `nixosConfigurations.surmount-2` keeps
+   `busRelay.enable` false until the overlay turns it on. The
+   option exists after Wire-2 imports the module list.
+10. `bus_relay_key_preflight` on `just deploy-dry-run surmount-2`:
+    missing file, owner not root, or mode not `0400` fails closed
+    (named tests include mode `0644`). Absent unit skips with exit
+    0. Agents do not run that recipe.
+11. That dry-run preflight is the same class as the bootloader and
+    unit preflights.

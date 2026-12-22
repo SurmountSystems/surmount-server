@@ -9,7 +9,10 @@ Those failures belong on the agent. The operator runs the real switch
 in section 5 after the agent has already reported those gates green,
 and keeps Eternal Terminal open so activation cannot strand the box.
 
-**Last updated:** 2026-12-15 (bus-relay rotate-key is `nix run
+**Last updated:** 2026-12-20 (bus-relay on surmount-2: host-local
+overlay sets `busRelay.enable = true`; git flake eval stays false;
+dry-run key preflight fail-closed; [bus-relay.md](bus-relay.md)).
+Prior 2026-12-15 (bus-relay rotate-key is `nix run
 .#surmount-bus-relay -- rotate-key`; [bus-relay.md](bus-relay.md)).
 Prior 2026-12-13 (host channel nixos-unstable a349d4b3;
 `just deploy` and `just deploy-dry-run` share the four-step pipeline;
@@ -415,6 +418,39 @@ On a dry-run, `--install-secrets` only prints the install plan and does
 not copy secrets. A real deploy with that flag does copy them. Schema:
 [SECRETS.md](SECRETS.md).
 
+### 4.1 Bus-relay key preflight on surmount-2
+
+This subsection is not agent work. Agents do not run `just
+deploy-dry-run surmount-2`. That recipe is operator residual. The
+mail-host dry-run in section 4 stays agent work.
+
+Living doc: [bus-relay.md](bus-relay.md). Git flake eval of
+`nixosConfigurations.surmount-2` has `surmount.busRelay.enable ==
+false`. The option exists after Wire-2 imports the module list. The
+private overlay on horizon sets `busRelay.enable = true` for
+surmount-2. That overlay is not in git.
+That overlay keeps
+`users.users.nixbuilder.openssh.authorizedKeys.keyFiles = [ ./nixbuilder.pub ];`.
+
+The Server route is `sessionTitle`-only. The Grok OSS slot is
+`sessionTitle`-only. Do not invent a URL for the Grok OSS slot. Do
+not set `sessionId` on that Grok OSS route. When Surmount supplies
+the webhook URL, the private overlay comment is
+`{ sessionTitle = "Grok OSS"; url = "https://..."; }` only.
+
+`just deploy-dry-run surmount-2` runs `bus_relay_key_preflight` in
+the same class as the bootloader and unit preflights. If the rooted
+toplevel has no `surmount-bus-relay.service`, that preflight prints
+a skip line and exits 0. If the unit is present, the preflight fails
+closed when the key file is missing, the owner is not root, or the
+mode is not `0400` (the named tests include mode `0644`). The
+required live mode is `0400` (`root:root`). Dry-run does not run
+activation or `ExecStartPre`.
+
+`services.surmount-bus-relay` is enabled when
+`config.surmount.busRelay.enable` is true (`enabled = relay.enable`).
+The relay can enable with `surmount.enable = false`.
+
 ---
 
 ## 5. Real switch (operator only)
@@ -570,15 +606,20 @@ egress. Do not mint a second certificate.
 ### 6.7 Bus relay webhook key (rotate-key)
 
 Living doc: [bus-relay.md](bus-relay.md). There is no just recipe. Run
-as root on **surmount-1**. Horizon holds no webhook key. New key on
-stdin:
+as root on the host that holds the file. Horizon holds no webhook key.
+New key on stdin:
 
 ```bash
 nix run .#surmount-bus-relay -- rotate-key --path /var/lib/surmount/secrets/surmount-bus-relay.webhook.sec
 ```
 
 Then restart `surmount-bus-relay.service` so LoadCredential picks up
-the new file.
+the new file. The live file is `root:root` mode `0400`. A missing
+file, a wrong owner, or a mode that is not `0400` fails closed (the
+named tests include mode `0644`). An absent unit skips. That gate
+is `bus_relay_key_preflight` on `just deploy-dry-run surmount-2`,
+the same class as the bootloader and unit preflights. Agents do not
+run that recipe.
 
 ---
 

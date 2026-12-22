@@ -31,6 +31,7 @@
 let
   cfg = config.surmount;
   br = cfg.busRelay;
+  relay = config.surmount.busRelay;
   inherit (lib)
     mkIf
     mkMerge
@@ -202,7 +203,7 @@ in
   config = mkMerge [
     { surmount.busRelay.generatedConfig = generatedConfig; }
 
-    (mkIf (cfg.enable && br.enable) {
+    (mkIf relay.enable {
       assertions = [
         {
           assertion = hostPaths.strictHostPath br.keyFile;

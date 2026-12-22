@@ -1,5 +1,5 @@
 //! Floor check for rustc, cargo, rustc-wrapper, auditable-cargo, clippy,
-//! and rustfmt store paths.
+//! rustfmt, lzbt-systemd, nanoda_bin, con-ron, and leantar store paths.
 //!
 //! Every classified toolchain path must equal a pinned toolchain output by
 //! store-path identity. rustc-wrapper is its own tool.
@@ -53,6 +53,17 @@ pub const FAKE_CLIPPY_1_99_1: &str = "/nix/store/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 pub const FAKE_RUSTFMT_1_99_1: &str = "/nix/store/iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-rustfmt-1.99.1";
 pub const FAKE_AUDITABLE_CARGO_1_99_1: &str =
     "/nix/store/jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj-auditable-cargo-1.99.1";
+
+pub const FIXTURE_LZBT_SYSTEMD_1_100_1: &str =
+    "/nix/store/ffffffffffffffffffffffffffffffff-lzbt-systemd-1.100.1";
+pub const SPOOF_LZBT_SYSTEMD_1_100_1: &str =
+    "/nix/store/acacacacacacacacacacacacacacacac-lzbt-systemd-1.100.1";
+pub const FAKE_LZBT_SYSTEMD_1_98_1: &str =
+    "/nix/store/pppppppppppppppppppppppppppppppp-lzbt-systemd-1.98.1";
+pub const FAKE_NANODA_BIN_1_94_0: &str =
+    "/nix/store/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq-nanoda_bin-1.94.0";
+pub const FAKE_CON_RON_1_94_0: &str = "/nix/store/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr-con-ron-1.94.0";
+pub const FAKE_LEANTAR_1_96_0: &str = "/nix/store/ssssssssssssssssssssssssssssssss-leantar-1.96.0";
 
 /// Build-time .drv names from the 2026-12-16 trace of the host-local
 /// surmount-1 toplevel at 085adbe (8717 drvs, 17 named 1.99.1).
@@ -109,8 +120,9 @@ Usage:
 
 Reads a nix path-info listing (store paths, why-depends trees, JSON, or a
 Nix exportReferencesGraph file of a .drv closure).
-Fails if any rustc, cargo, rustc-wrapper, auditable-cargo, clippy, or
-rustfmt store path (bootstrap names included) is not in --allowed.
+Fails if any rustc, cargo, rustc-wrapper, auditable-cargo, clippy,
+rustfmt, lzbt-systemd, nanoda_bin, con-ron, or leantar store path
+(bootstrap names included) is not in --allowed.
 Build-time .drv paths are checked the same way: pass the toplevel .drv
 graph as the listing and the pinned toolchain .drv graph as --allowed.
 Comparison is store-path identity, not version strings.
@@ -144,6 +156,10 @@ pub enum Tool {
     AuditableCargo,
     Clippy,
     Rustfmt,
+    LzbtSystemd,
+    NanodaBin,
+    ConRon,
+    Leantar,
 }
 
 impl Tool {
@@ -155,6 +171,10 @@ impl Tool {
             Tool::AuditableCargo => "auditable-cargo",
             Tool::Clippy => "clippy",
             Tool::Rustfmt => "rustfmt",
+            Tool::LzbtSystemd => "lzbt-systemd",
+            Tool::NanodaBin => "nanoda_bin",
+            Tool::ConRon => "con-ron",
+            Tool::Leantar => "leantar",
         }
     }
 }
@@ -352,6 +372,10 @@ const TOOL_PREFIXES: &[(&str, Tool)] = &[
     ("rustc-bootstrap-", Tool::Rustc),
     ("cargo-bootstrap-", Tool::Cargo),
     ("rustc-wrapper-", Tool::RustcWrapper),
+    ("lzbt-systemd-", Tool::LzbtSystemd),
+    ("nanoda_bin-", Tool::NanodaBin),
+    ("leantar-", Tool::Leantar),
+    ("con-ron-", Tool::ConRon),
     ("rustfmt-", Tool::Rustfmt),
     ("clippy-", Tool::Clippy),
     ("rustc-", Tool::Rustc),
@@ -708,6 +732,32 @@ mod classify_order {
     #[test]
     fn cargo_audit_is_ignored() {
         assert_eq!(classify("cargo-audit-0.21.0"), None);
+    }
+
+    #[test]
+    fn below_floor_binaries_are_classified() {
+        for (name, want, ver) in [
+            ("lzbt-systemd-1.98.1", Tool::LzbtSystemd, "1.98.1"),
+            ("nanoda_bin-1.94.0", Tool::NanodaBin, "1.94.0"),
+            ("con-ron-1.94.0", Tool::ConRon, "1.94.0"),
+            ("leantar-1.96.0", Tool::Leantar, "1.96.0"),
+            ("lzbt-systemd-1.100.1", Tool::LzbtSystemd, "1.100.1"),
+        ] {
+            let (tool, got) = classify(name).expect(name);
+            assert_eq!(tool, want, "{name}");
+            assert_eq!(got, ver, "{name}");
+        }
+    }
+
+    #[test]
+    fn rust_analyzer_rustc_demangler_and_rustfilt_are_ignored() {
+        for name in [
+            "rust-analyzer-1.94.0",
+            "rustc-demangler-0.1.24",
+            "rustfilt-0.2.1",
+        ] {
+            assert_eq!(classify(name), None, "{name}");
+        }
     }
 }
 

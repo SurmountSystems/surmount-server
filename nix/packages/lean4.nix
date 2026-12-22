@@ -65,6 +65,11 @@ stdenv.mkDerivation {
     # Official tarball bins are not user-writable. patchelf --set-interpreter
     # needs u+w on those ELFs.
     chmod -R u+w "$out"
+    # Official extra bins leantar, nanoda_bin, con-ron are below the rustc
+    # floor. v4.36.0 ships them under bin/; extra-packages is absent.
+    # Remove both locations if either exists. Keep lean, lake, leanc, leanmake.
+    rm -f "$out/bin/leantar" "$out/bin/nanoda_bin" "$out/bin/con-ron"
+    rm -f "$out/extra-packages/leantar" "$out/extra-packages/nanoda_bin" "$out/extra-packages/con-ron"
     dyn="$(cat "${stdenv.cc}/nix-support/dynamic-linker")"
     find "$out/bin" -type f -print0 | while IFS= read -r -d "" f; do
       if patchelf --print-interpreter "$f" >/dev/null 2>&1; then

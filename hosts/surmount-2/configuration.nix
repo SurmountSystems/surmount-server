@@ -95,6 +95,7 @@ in
       allowUnsigned = false;
       autoGenerateKeys.enable = false;
       autoEnrollKeys.enable = false;
+      package = pkgs.lzbt-systemd;
     };
     # Lanzaboote's lzbt reads ${systemd.package}/lib/systemd/boot/efi/systemd-bootx64.efi
     # and installs it as the UEFI boot loader. The mail-host systemd overlay builds
@@ -232,8 +233,8 @@ in
     # Base Surmount hardening, logging, and remote Nix builder (no mail/web/splora).
     surmount = {
       enable = true;
-      # x86-64-v3 source builds, same as mail-vps.
       mailHostCpu.enable = true;
+      mailHostCpu.arch = "x86-64-v4";
       # No management UI on this base host. Left at its default (true),
       # remote-builder would define an empty surmount-management-ui unit.
       managementUi.enable = false;
@@ -258,6 +259,7 @@ in
     programs.fish.enable = true;
     programs.fish.generateCompletions = false;
     programs.fish.package = pkgs.fish.override { usePython = false; };
+    programs.fish.interactiveShellInit = "set -g fish_greeting";
     users.users.root.shell = config.programs.fish.package;
 
     documentation.nixos.enable = false;
@@ -272,8 +274,6 @@ in
       ];
       trusted-users = lib.mkForce [ "root" ];
       extra-trusted-users = lib.mkForce [ ];
-      # Merges with surmount-remote and gccarch-x86-64-v3 from modules/remote-builder.nix.
-      extra-system-features = [ "gccarch-x86-64-v4" ];
       substituters = [ "https://cache.nixos.org" ];
       trusted-public-keys = [
         "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
@@ -299,6 +299,38 @@ in
       sbctl
       openssl
       sbsigntool
+      # Full Rust 1.100.1 + cargo/linker dev suite so remote builds and tests
+      # run on surmount-2's 80 cores instead of horizon's 8-core laptop.
+      rustc
+      cargo
+      clippy
+      rustfmt
+      cargo-nextest
+      cargo-audit
+      cargo-deny
+      cargo-edit
+      cargo-fuzz
+      cargo-geiger
+      cargo-vet
+      cargo-clean-all
+      cargo-duplicates
+      cargo-binutils
+      cargo-llvm-cov
+      cargo-machete
+      cargo-expand
+      cargo-semver-checks
+      cargo-outdated
+      cargo-bloat
+      cargo-watch
+      mold
+      lld
+      clang
+      llvm
+      pkg-config
+      just
+      sccache
+      mdbook
+      wasm-pack
     ];
   };
 }

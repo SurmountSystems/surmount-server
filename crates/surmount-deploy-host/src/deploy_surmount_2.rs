@@ -22,12 +22,15 @@
 
 use std::path::Path;
 
+use crate::bus_relay_key_preflight::bus_relay_key_preflight_script;
 use crate::deploy_pipeline::{
     Cmd, DeployMode, DeployTarget, Exec, PipelineConfig, TempDirs, bash_stdin, checked,
     deploy_rs_args_for, fresh_temp, nix_system, preflight, require_clean_branch, sh_quote,
     validate_local,
 };
 use crate::error::ToolError;
+use crate::surmount_2_rustc_floor::rustc_floor_script;
+use crate::surmount_2_system_features::REMOTE_SYSTEM_FEATURES;
 
 /// Overlay directory name inside the repo and inside the staged flake.
 /// Where surmount-2 unpacks the HEAD archive.
@@ -46,13 +49,6 @@ pub const REMOTE_TOPLEVEL_ROOT: &str = "/nix/var/nix/gcroots/per-user/root/surmo
 
 const PROFILE_ATTR: &str = "deploy.nodes.surmount-2.profiles.system.path";
 const NIXF: &str = "--extra-experimental-features 'nix-command flakes'";
-/// The stock NixOS installer on surmount-2 runs Nix 2.34: its daemon
-/// advertises only the default features and has no extra-system-features.
-/// The v3 stdenv requires gccarch-x86-64-v3 (Xeon Gold 6138 has avx2, bmi1,
-/// bmi2, fma), so the remote build names the features itself. After the
-/// switch, modules/remote-builder.nix advertises them on the daemon.
-const REMOTE_SYSTEM_FEATURES: &str =
-    "benchmark big-parallel kvm nixos-test gccarch-x86-64-v2 gccarch-x86-64-v3";
 
 /// Bash that stages a 0700 path: flake for surmount-2: SRC (a `git archive`
 /// tree or any checkout) copied without `target/`, `.git`, `vendor/` and
@@ -297,6 +293,33 @@ fn unit_preflight(
     Ok(())
 }
 
+/// Run the bus-relay webhook key preflight for the rooted toplevel on TARGET.
+fn bus_relay_key_preflight(
+    exec: &mut dyn Exec,
+    target: &crate::deploy_pipeline::Target,
+    toplevel_root: &str,
+) -> Result<(), ToolError> {
+    let out = checked(
+        exec,
+        &target.bash(&bus_relay_key_preflight_script(toplevel_root)),
+        "bus-relay key preflight",
+    )?;
+    print!("{out}");
+    Ok(())
+}
+
+/// Local bash after the toplevel GC root. The script SSHes to surmount-2;
+/// wrapping it in Target::bash would nest SSH.
+fn rustc_floor(exec: &mut dyn Exec, toplevel_root: &str) -> Result<(), ToolError> {
+    let out = checked(
+        exec,
+        &bash_stdin(&rustc_floor_script(toplevel_root)),
+        "rustc floor",
+    )?;
+    print!("{out}");
+    Ok(())
+}
+
 /// The surmount-2 deploy. See the module docs for the steps.
 pub fn run_surmount_2_pipeline(
     exec: &mut dyn Exec,
@@ -407,6 +430,8 @@ pub fn run_surmount_2_pipeline(
     // Bootloader installer inputs exist on surmount-2 (dry run and deploy).
     bootloader_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     unit_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
+    bus_relay_key_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
+    rustc_floor(exec, REMOTE_TOPLEVEL_ROOT)?;
 
     // The closure stays on surmount-2, rooted there: nothing is signed for
     // or copied back to horizon, and horizon pins no surmount-2 GC roots.

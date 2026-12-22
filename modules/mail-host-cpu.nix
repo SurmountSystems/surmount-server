@@ -1,17 +1,18 @@
 # Mail-host C and C++ builds, including their libraries, request
-# x86-64-v3. When this module is enabled it sets
-# nixpkgs.hostPlatform.gcc.arch. The cc-wrapper reads that into
-# cc-cflags-before, so dependency builds (nixpkgs RocksDB, libsodium,
-# bitcoind and elementsd libraries, and the rest of this host's
-# stdenv) get -march=x86-64-v3. The next switch rebuilds that closure.
-# CI, the generic eval host, and flake packages.* (mkPkgsBare) leave
-# the module off, so they stay untuned.
+# surmount.mailHostCpu.arch (default x86-64-v3). When this module is
+# enabled it sets nixpkgs.hostPlatform.gcc.arch. The cc-wrapper reads
+# that into cc-cflags-before, so dependency builds (nixpkgs RocksDB,
+# libsodium, bitcoind and elementsd libraries, and the rest of this
+# host's stdenv) get -march for that arch. The next switch rebuilds
+# that closure. CI, the generic eval host, and flake packages.*
+# (mkPkgsBare) leave the module off, so they stay untuned.
 #
 # This nixpkgs does not map gcc.arch to rustc -C target-cpu. Named
 # top-level derivations still get CARGO_BUILD_RUSTFLAGS. Stalwart is
 # a release binary (dontBuild). Do not retune that tarball or the
-# RocksDB inside it. Do not use -march=native. Do not request
-# x86-64-v4 or avx512.
+# RocksDB inside it. Do not use -march=native. Do not request a
+# separate avx512 token. x86-64-v4 is allowed only when arch is
+# x86-64-v4.
 
 {
   config,
@@ -21,7 +22,7 @@
 let
   cfg = config.surmount.mailHostCpu;
   inherit (lib) mkIf mkOption types;
-  march = "x86-64-v3";
+  march = cfg.arch;
   nixCflagsCompile = "-march=${march}";
   cargoBuildRustflags = "-C target-cpu=${march}";
   # Source builds that can land in the mail-host closure.
@@ -132,17 +133,32 @@ in
 {
   options.surmount.mailHostCpu = {
     enable = lib.mkEnableOption ''
-      compile mail-host C and C++ for x86-64-v3, including libraries
-      built for this host. Sets nixpkgs.hostPlatform.gcc.arch when
-      enabled. Off for the generic CI host and for flake packages.*.
+      compile mail-host C and C++ for surmount.mailHostCpu.arch,
+      including libraries built for this host. Sets
+      nixpkgs.hostPlatform.gcc.arch when enabled. Off for the generic
+      CI host and for flake packages.*.
     '';
+
+    arch = mkOption {
+      type = types.enum [
+        "x86-64-v3"
+        "x86-64-v4"
+      ];
+      default = "x86-64-v3";
+      description = ''
+        Instruction-set baseline for mail-host source builds when
+        enable is true. Default x86-64-v3. x86-64-v4 is allowed only
+        when this option is set to x86-64-v4.
+      '';
+    };
 
     gccArch = mkOption {
       type = types.str;
       default = "";
       description = ''
         gcc.arch token for mail-host source builds. Empty when enable
-        is false. When enable is true this is also
+        is false. When enable is true this equals
+        surmount.mailHostCpu.arch and is also
         nixpkgs.hostPlatform.gcc.arch, which the cc-wrapper applies
         to every C and C++ compile in this host's package set.
       '';
@@ -203,8 +219,8 @@ in
       gcc.arch = march;
     };
 
-    # The v3 stdenv requires gccarch-x86-64-v3. extra-system-features is
-    # a freeform list and concatenates, so this does not drop
+    # The selected arch stdenv requires gccarch-${arch}. extra-system-features
+    # is a freeform list and concatenates, so this does not drop
     # surmount-remote or the daemon's system-features defaults.
     # This list is the next generation. It does not change the daemon
     # that builds that generation. surmount-deploy-host bootstraps the
@@ -222,18 +238,26 @@ in
           && cfg.cargoBuildRustflags == cargoBuildRustflags
           && !(lib.hasInfix "native" cfg.nixCflagsCompile)
           && !(lib.hasInfix "native" cfg.cargoBuildRustflags)
-          && !(lib.hasInfix "x86-64-v4" cfg.gccArch)
+          && (cfg.arch == "x86-64-v4" || !(lib.hasInfix "x86-64-v4" cfg.gccArch))
           && !(lib.hasInfix "avx512" cfg.cargoBuildRustflags);
-        message = "surmount.mailHostCpu must request x86-64-v3, not native, v4, or avx512.";
+        message =
+          if cfg.arch == "x86-64-v4" then
+            "surmount.mailHostCpu must request x86-64-v4 when arch is x86-64-v4, not native or avx512."
+          else
+            "surmount.mailHostCpu must request x86-64-v3, not native, v4, or avx512.";
       }
       {
         assertion =
           (config.nixpkgs.hostPlatform.gcc.arch or null) == march
           && (config.nixpkgs.hostPlatform.system or "") == "x86_64-linux"
           && !(lib.hasInfix "native" (config.nixpkgs.hostPlatform.gcc.arch or ""))
-          && (config.nixpkgs.hostPlatform.gcc.arch or "") != "x86-64-v4"
+          && (cfg.arch == "x86-64-v4" || (config.nixpkgs.hostPlatform.gcc.arch or "") != "x86-64-v4")
           && !(lib.hasInfix "avx512" (config.nixpkgs.hostPlatform.gcc.arch or ""));
-        message = "surmount.mailHostCpu must set nixpkgs.hostPlatform.gcc.arch to x86-64-v3 on x86_64-linux, not native, v4, or avx512.";
+        message =
+          if cfg.arch == "x86-64-v4" then
+            "surmount.mailHostCpu must set nixpkgs.hostPlatform.gcc.arch to x86-64-v4 on x86_64-linux, not native or avx512."
+          else
+            "surmount.mailHostCpu must set nixpkgs.hostPlatform.gcc.arch to x86-64-v3 on x86_64-linux, not native, v4, or avx512.";
       }
     ];
   };
