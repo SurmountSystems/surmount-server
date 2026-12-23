@@ -1,0 +1,21 @@
+[package]
+name = "surmount-nix-hdd-cutover"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dest Nix store cutover onto /mnt/hdd (pre-sync, cutover, cleanup)"
+publish = false
+
+[[bin]]
+name = "dest-nix-hdd-cutover"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_nix_hdd_cutover"
+path = "src/lib.rs"
+
+[dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

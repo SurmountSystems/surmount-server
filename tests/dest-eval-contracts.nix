@@ -3,6 +3,7 @@
 # Do not dest-eval module-eval-contract separately.
 # Optional dest-evals use pathExists so this file does not wait on
 # other writers. Existing siblings are required toToken loads.
+# tests/surmount-2-nix-hdd.nix is a required toToken load, not optionalToken.
 # A red sibling dest-eval throws. Do not tryEval-swallow.
 #
 #   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
@@ -80,6 +81,7 @@ let
   scram = optionalToken ./scram-avail-floor.nix;
   wraps = optionalToken ./make-binary-wrapper.nix;
   pythonZero = optionalToken ./runtime-python-zero.nix;
+  nixHdd = toToken (load ./surmount-2-nix-hdd.nix);
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -96,6 +98,7 @@ let
     scram
     wraps
     pythonZero
+    nixHdd
   ];
 in
 builtins.concatStringsSep " " parts

@@ -671,6 +671,9 @@
           surmount-host-cutover = pkgs.callPackage ./nix/packages/surmount-host-cutover.nix {
             inherit craneLib pkgsRust;
           };
+          surmount-nix-hdd-cutover = pkgs.callPackage ./nix/packages/surmount-nix-hdd-cutover.nix {
+            inherit craneLib pkgsRust;
+          };
           surmount-acme-namecheap = pkgs.callPackage ./nix/packages/surmount-acme-namecheap.nix {
             inherit craneLib pkgsRust;
           };
@@ -976,6 +979,12 @@
         }
         // import ./nix/just-recipe-apps.nix { inherit self system; }
         // {
+          # Dest store wrap of dest-nix-hdd-cutover. Not dest overlay
+          # official-dist cargo/rustfmt. Not mail-vps overlay.
+          dest-nix-hdd-cutover = {
+            type = "app";
+            program = "${self.packages.${system}.surmount-nix-hdd-cutover}/bin/dest-nix-hdd-cutover";
+          };
           # Leftover vendor switcher app. just deploy must not call it.
           # Horizon nix run .#deploy must not interpolate this file
           # (unsigned vendor cargo).

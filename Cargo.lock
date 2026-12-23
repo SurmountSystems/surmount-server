@@ -3463,6 +3463,13 @@ name = "surmount-niced-builder"
 version = "0.1.0"
 
 [[package]]
+name = "surmount-nix-hdd-cutover"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "surmount-private-data"
 version = "0.1.0"
 

@@ -53,6 +53,9 @@ check-ci: ci
 dest-eval-contracts *args:
     nix run .#dest-eval-contracts -- "$@"
 
+dest-nix-hdd-cutover *args:
+    nix run .#dest-nix-hdd-cutover -- "$@"
+
 fmt:
     nix run .#fmt -- "$@"
 

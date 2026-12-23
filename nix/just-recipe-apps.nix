@@ -102,3 +102,11 @@ builtins.listToAttrs (
     value = appFor name;
   }) names
 )
+// {
+  # Dest store wrap. Not the deploy-host farm. ELF PATH is dest rsync
+  # and dest systemctl from nix/packages/surmount-nix-hdd-cutover.nix.
+  dest-nix-hdd-cutover = {
+    type = "app";
+    program = "${self.packages.${system}.surmount-nix-hdd-cutover}/bin/dest-nix-hdd-cutover";
+  };
+}

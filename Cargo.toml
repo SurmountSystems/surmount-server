@@ -13,6 +13,7 @@ members = [
   "crates/surmount-e2e",
   "crates/surmount-vendor-store",
   "crates/surmount-host-cutover",
+  "crates/surmount-nix-hdd-cutover",
   "crates/surmount-host-logs",
   "crates/surmount-host-probe",
   "crates/surmount-leftover-homes",
