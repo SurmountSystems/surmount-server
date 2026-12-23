@@ -151,15 +151,15 @@ in
     nix.settings.max-jobs = if isDest then 80 else rb.maxJobs;
     nix.settings.cores = if isDest then 80 else rb.buildCores;
     # Client machines-file lists surmount-remote and gccarch-x86-64-v3.
-    # dest also lists gccarch-x86-64-v4. The builder nix-daemon must
-    # list those tokens or those jobs are not eligible here. extra-
-    # keeps NixOS auto-detected features (benchmark, big-parallel).
-    # Do not drop gcc.arch to hide the feature.
+    # dest still advertises gccarch-x86-64-v4 from mail-host-cpu.nix
+    # (surmount.mailHostCpu.arch = x86-64-v4). Do not add a dest-only
+    # gccarch-x86-64-v4 extra here; that duplicates the mail-host-cpu
+    # token. extra- keeps NixOS auto-detected features (benchmark,
+    # big-parallel). Do not drop gcc.arch to hide the feature.
     nix.settings.extra-system-features = [
       "surmount-remote"
       "gccarch-x86-64-v3"
-    ]
-    ++ lib.optionals isDest [ "gccarch-x86-64-v4" ];
+    ];
 
     # Untrusted ssh-ng builds run rustc here. Cap and nice this cgroup.
     # Do not Nice= mail, management-ui, sshd, Arti, or networking.

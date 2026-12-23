@@ -5,6 +5,12 @@
 # other writers. Existing siblings are required toToken loads.
 # tests/surmount-2-nix-hdd.nix is a required toToken load, not optionalToken.
 # tests/nix-mount-preflight.nix is a required toToken load, not optionalToken.
+# tests/runtime-headless-zero.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval contracts in that file:
+# runtime_headless_zero_ok_clean_dest
+# runtime_headless_zero_throws_on_injected_python3
+# runtime_headless_zero_throws_on_injected_ghc
+# runtime_headless_zero_throws_on_injected_shared_mime_info
 # A red sibling dest-eval throws. Do not tryEval-swallow.
 #
 #   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
@@ -84,6 +90,7 @@ let
   pythonZero = optionalToken ./runtime-python-zero.nix;
   nixHdd = toToken (load ./surmount-2-nix-hdd.nix);
   nixMount = toToken (load ./nix-mount-preflight.nix);
+  headlessZero = toToken (load ./runtime-headless-zero.nix);
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -102,6 +109,7 @@ let
     pythonZero
     nixHdd
     nixMount
+    headlessZero
   ];
 in
 builtins.concatStringsSep " " parts

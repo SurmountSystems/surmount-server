@@ -30,6 +30,7 @@ use crate::deploy_pipeline::{
 };
 use crate::error::ToolError;
 use crate::nix_mount_preflight::{log_deploy_rs_rollback_state, nix_mount_preflight};
+use crate::runtime_closure_preflight::runtime_closure_preflight;
 use crate::surmount_2_rustc_floor::rustc_floor_script;
 use crate::surmount_2_system_features::REMOTE_SYSTEM_FEATURES;
 
@@ -432,6 +433,7 @@ pub fn run_surmount_2_pipeline(
     bootloader_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     // Same call for dry-run and deploy. No DeployMode branch.
     nix_mount_preflight(exec, t, REMOTE_TOPLEVEL_ROOT, &activatable)?;
+    runtime_closure_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     unit_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     bus_relay_key_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     rustc_floor(exec, REMOTE_TOPLEVEL_ROOT)?;

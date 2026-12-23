@@ -101,6 +101,7 @@
     ../../nix/mail-vps-disable-toothspin.nix
     ../../nix/mail-vps-disable-home-assistant.nix
     ../../nix/mail-vps-disable-cinnamon.nix
+    ../../nix/headless-hermetic.nix
   ];
 
   # nixos/lib/eval-config.nix imports nixos/modules/module-list.nix, and

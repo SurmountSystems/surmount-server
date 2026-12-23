@@ -28,6 +28,7 @@ mod recipe_batch_03;
 mod recipe_batch_04;
 mod recipe_batch_05;
 mod run;
+pub mod runtime_closure_preflight;
 mod smoke;
 mod smoke_generation;
 mod smoke_unit_wait;
