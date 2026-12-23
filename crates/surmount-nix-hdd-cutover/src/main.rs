@@ -6,7 +6,7 @@ use surmount_nix_hdd_cutover::{USAGE, parse_args, run};
 
 fn main() -> ExitCode {
     match parse_args(std::env::args()) {
-        Ok(phase) => match run(phase) {
+        Ok(args) => match run(args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("dest-nix-hdd-cutover: {e}");

@@ -20,16 +20,25 @@ pub const LIVE_NIX: &str = "/nix";
 pub const CURRENT_SYSTEM: &str = "/run/current-system";
 pub const DB_SQLITE_REL: &str = "var/nix/db/db.sqlite";
 
+mod fail_closed;
+pub use fail_closed::{
+    ACTIVATABLE_GCROOT, CUTOVER_PASS_LINE, TOPLEVEL_GCROOT, cutover_fail_closed,
+};
+
 pub const USAGE: &str = "\
 Usage:
   dest-nix-hdd-cutover pre-sync
-  dest-nix-hdd-cutover cutover
+  dest-nix-hdd-cutover cutover [--require-path STORE-PATH]...
   dest-nix-hdd-cutover cleanup
   dest-nix-hdd-cutover --help
 
 Copy dest /nix onto dest /mnt/hdd, then cut over, then delete the old
 root copy. pre-sync is allowed while dest rustc/cargo/nix clients run.
 cutover and cleanup refuse those clients (nix-daemon is allowed).
+After rsync, cutover fails closed unless backing db.sqlite is a non-empty
+file, /run/current-system and surmount-2-activatable resolve under
+/mnt/hdd/nix/store, surmount-2-toplevel does the same when present, and
+each --require-path exists under /mnt/hdd/nix/store.
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +47,12 @@ pub enum Phase {
     PreSync,
     Cutover,
     Cleanup,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Args {
+    pub phase: Phase,
+    pub require_paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +76,7 @@ impl Error {
     }
 }
 
-pub fn parse_args<I, S>(args: I) -> Result<Phase, Error>
+pub fn parse_args<I, S>(args: I) -> Result<Args, Error>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -74,19 +89,74 @@ where
             "subcommand required: pre-sync | cutover | cleanup",
         ));
     }
-    if rest.len() != 1 {
-        return Err(Error::msg(format!(
-            "unexpected arguments: {}",
-            rest.join(" ")
-        )));
+    let mut phase = None;
+    let mut require_paths = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let tok = rest[i].as_str();
+        match tok {
+            "-h" | "--help" | "help" => {
+                if phase.is_some() || !require_paths.is_empty() {
+                    return Err(Error::msg(format!("unexpected arguments: {tok}")));
+                }
+                phase = Some(Phase::Help);
+            }
+            "pre-sync" => {
+                if phase.is_some() {
+                    return Err(Error::msg(format!("unexpected arguments: {tok}")));
+                }
+                phase = Some(Phase::PreSync);
+            }
+            "cutover" => {
+                if phase.is_some() {
+                    return Err(Error::msg(format!("unexpected arguments: {tok}")));
+                }
+                phase = Some(Phase::Cutover);
+            }
+            "cleanup" => {
+                if phase.is_some() {
+                    return Err(Error::msg(format!("unexpected arguments: {tok}")));
+                }
+                phase = Some(Phase::Cleanup);
+            }
+            "--require-path" => {
+                i += 1;
+                if i >= rest.len() {
+                    return Err(Error::msg("missing value for --require-path"));
+                }
+                let p = rest[i].as_str();
+                if p.is_empty() || p.starts_with('-') {
+                    return Err(Error::msg("missing value for --require-path"));
+                }
+                require_paths.push(PathBuf::from(p));
+            }
+            other if let Some(p) = other.strip_prefix("--require-path=") => {
+                if p.is_empty() {
+                    return Err(Error::msg("missing value for --require-path"));
+                }
+                require_paths.push(PathBuf::from(p));
+            }
+            other if other.starts_with('-') => {
+                return Err(Error::msg(format!("unexpected arguments: {other}")));
+            }
+            other => {
+                return Err(Error::msg(format!("unknown subcommand: {other}")));
+            }
+        }
+        i += 1;
     }
-    match rest[0].as_str() {
-        "-h" | "--help" | "help" => Ok(Phase::Help),
-        "pre-sync" => Ok(Phase::PreSync),
-        "cutover" => Ok(Phase::Cutover),
-        "cleanup" => Ok(Phase::Cleanup),
-        other => Err(Error::msg(format!("unknown subcommand: {other}"))),
+    let Some(phase) = phase else {
+        return Err(Error::msg(
+            "subcommand required: pre-sync | cutover | cleanup",
+        ));
+    };
+    if !require_paths.is_empty() && phase != Phase::Cutover {
+        return Err(Error::msg("--require-path is only valid with cutover"));
     }
+    Ok(Args {
+        phase,
+        require_paths,
+    })
 }
 
 pub fn rsync_argv() -> Vec<String> {
@@ -335,14 +405,14 @@ fn run_argv(argv: &[String]) -> Result<(), Error> {
     }
 }
 
-pub fn run(phase: Phase) -> Result<(), Error> {
-    match phase {
+pub fn run(args: Args) -> Result<(), Error> {
+    match args.phase {
         Phase::Help => {
             print!("{USAGE}");
             Ok(())
         }
         Phase::PreSync => run_pre_sync(),
-        Phase::Cutover => run_cutover(),
+        Phase::Cutover => run_cutover(&args.require_paths),
         Phase::Cleanup => run_cleanup(),
     }
 }
@@ -356,7 +426,7 @@ fn run_pre_sync() -> Result<(), Error> {
     run_argv(&rsync_argv())
 }
 
-fn run_cutover() -> Result<(), Error> {
+fn run_cutover(require_paths: &[PathBuf]) -> Result<(), Error> {
     preflight_uuid(&live_uuid(HDD_ROOT)?)?;
     let (hdd_free, _) = statvfs_bytes(Path::new(HDD_ROOT))?;
     let (_, nix_used) = statvfs_bytes(Path::new(LIVE_NIX))?;
@@ -366,15 +436,14 @@ fn run_cutover() -> Result<(), Error> {
     run_argv(&systemctl_stop_argv())?;
     let _ = fs::create_dir_all(NIX_DST);
     run_argv(&rsync_argv())?;
-    let hdd_nix = Path::new("/mnt/hdd/nix");
-    if !db_sqlite_path(hdd_nix).is_file() {
-        return Err(Error::msg(format!(
-            "missing {}",
-            db_sqlite_path(hdd_nix).display()
-        )));
-    }
-    current_system_copied(Path::new(CURRENT_SYSTEM), hdd_nix)?;
-    println!("deploy then reboot");
+    let line = cutover_fail_closed(
+        Path::new("/mnt/hdd/nix"),
+        Path::new(CURRENT_SYSTEM),
+        Path::new(ACTIVATABLE_GCROOT),
+        Path::new(TOPLEVEL_GCROOT),
+        require_paths,
+    )?;
+    println!("{line}");
     Ok(())
 }
 

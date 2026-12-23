@@ -15,6 +15,7 @@ mod keys;
 mod local_on_target;
 mod mail_host_nix_pin;
 mod nix_conf;
+pub mod nix_mount_preflight;
 mod nix_store_flags;
 mod nixos_rebuild_bin;
 mod path_flake_staging;

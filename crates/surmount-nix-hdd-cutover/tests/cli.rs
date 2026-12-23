@@ -51,19 +51,27 @@ fn scratch() -> PathBuf {
 #[test]
 fn cli_parse_pre_sync_cutover_cleanup() {
     assert_eq!(
-        parse_args(["dest-nix-hdd-cutover", "pre-sync"]).unwrap(),
+        parse_args(["dest-nix-hdd-cutover", "pre-sync"])
+            .unwrap()
+            .phase,
         Phase::PreSync
     );
     assert_eq!(
-        parse_args(["dest-nix-hdd-cutover", "cutover"]).unwrap(),
+        parse_args(["dest-nix-hdd-cutover", "cutover"])
+            .unwrap()
+            .phase,
         Phase::Cutover
     );
     assert_eq!(
-        parse_args(["dest-nix-hdd-cutover", "cleanup"]).unwrap(),
+        parse_args(["dest-nix-hdd-cutover", "cleanup"])
+            .unwrap()
+            .phase,
         Phase::Cleanup
     );
     assert_eq!(
-        parse_args(["dest-nix-hdd-cutover", "--help"]).unwrap(),
+        parse_args(["dest-nix-hdd-cutover", "--help"])
+            .unwrap()
+            .phase,
         Phase::Help
     );
     assert!(parse_args(["dest-nix-hdd-cutover", "nope"]).is_err());

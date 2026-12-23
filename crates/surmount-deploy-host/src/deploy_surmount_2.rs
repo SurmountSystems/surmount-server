@@ -29,6 +29,7 @@ use crate::deploy_pipeline::{
     validate_local,
 };
 use crate::error::ToolError;
+use crate::nix_mount_preflight::{log_deploy_rs_rollback_state, nix_mount_preflight};
 use crate::surmount_2_rustc_floor::rustc_floor_script;
 use crate::surmount_2_system_features::REMOTE_SYSTEM_FEATURES;
 
@@ -429,6 +430,8 @@ pub fn run_surmount_2_pipeline(
 
     // Bootloader installer inputs exist on surmount-2 (dry run and deploy).
     bootloader_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
+    // Same call for dry-run and deploy. No DeployMode branch.
+    nix_mount_preflight(exec, t, REMOTE_TOPLEVEL_ROOT, &activatable)?;
     unit_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     bus_relay_key_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     rustc_floor(exec, REMOTE_TOPLEVEL_ROOT)?;
@@ -492,7 +495,7 @@ pub fn run_surmount_2_pipeline(
     let code = exec.stream(&run)?;
     drop(temps);
     if code != 0 {
-        return Err(ToolError::fail(format!("deploy: deploy-rs exited {code}")));
+        return log_deploy_rs_rollback_state(exec, t, code);
     }
     Ok(())
 }
