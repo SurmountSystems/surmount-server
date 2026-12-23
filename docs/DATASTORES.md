@@ -22,11 +22,14 @@ leftover RSA files on a live host are not deleted by hostKeys). Prior
 > Historical 0.11.8 only:
 > [research/stalwart-stores-evidence-2026-07-30.md](research/stalwart-stores-evidence-2026-07-30.md).
 
-> **Engine version (2026-12-12):** the live engine is Stalwart **0.16.27** and
-> the migration target is **1.2.4**, both release-binary FODs
-> (`nix/packages/stalwart-mail.nix`, `modules/stalwart-service.nix`). The live
-> store is pre-1.0 and 1.x refuses it, so 1.2.4 only runs after the gated
-> cutover in `modules/stalwart-store-migrate.nix`
+> **Engine version (2026-12-22):** the live server is Stalwart **1.2.4**.
+> The 1.x target is repository pin **1.3.2** (`stalwart-mail-v1`) because
+> upstream withdrew v1.2.4, and upgrading the live server is a separate
+> decision. **0.16.27** remains in tree as the default package argument.
+> Both are release-binary FODs
+> (`nix/packages/stalwart-mail.nix`, `modules/stalwart-service.nix`). The
+> 0.16 store is pre-1.0 and 1.x refuses it, so the 1.x package only runs
+> after the gated cutover in `modules/stalwart-store-migrate.nix`
 > ([MIGRATION.md](MIGRATION.md)). Host
 > channel is **nixos-26.05**; engine is not the channel package. Early scaffold
 > briefly used channel **0.11.8** on host **25.05** (historical only).

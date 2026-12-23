@@ -30,7 +30,7 @@ let
           nixpkgs.overlays = [
             (_final: _prev: {
               stalwart-mail = fakeBin "stalwart";
-              stalwart-mail-v1 = fakeV1 "1.2.4";
+              stalwart-mail-v1 = fakeV1 "1.3.2";
               stalwart-migrate = fakeBin "stalwart-migrate";
               stalwart-cli = fakeBin "stalwart-cli";
               vandelay = fakeBin "vandelay";

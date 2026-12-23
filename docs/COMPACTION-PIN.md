@@ -645,7 +645,9 @@ justfile lines 75 through 82 argv shape. See also:
 
 ## Stalwart 1.2.4 is live (operator 2026-12-13)
 
-Live Stalwart is 1.2.4. `surmount.stalwartStoreMigrate.cutover` stays true.
+Live Stalwart is 1.2.4. The repository pin moved to 1.3.2 on 2026-12-22
+because upstream withdrew v1.2.4, and upgrading the live server is a
+separate decision. `surmount.stalwartStoreMigrate.cutover` stays true.
 Do not delete, replace, reimport, or migrate the live Stalwart data
 directory. See also: [../AGENTS.md](../AGENTS.md) section *Stalwart 1.2.4
 is live (operator 2026-12-13)*.
@@ -864,8 +866,9 @@ Source of truth for FODs: `nix/packages/*.nix`. Audit:
 
 | Pin | Tree (as of audit) | Notes |
 |-----|--------------------|-------|
-| Stalwart server | **1.2.4** live | Living pin 2026-12-13. cutover stays true. Do not delete, replace, or reimport the live Stalwart data directory. Not nixpkgs stalwart |
+| Stalwart server | **1.2.4** live | Living pin 2026-12-13. cutover stays true. Do not delete, replace, or reimport the live Stalwart data directory. Not nixpkgs stalwart. The repository pin for `stalwart-mail-v1` moved to 1.3.2 on 2026-12-22 because upstream withdrew v1.2.4, and upgrading the live server is a separate decision. |
 | Live engine on surmount-1 | **1.2.4** | After the 2026-12-12 cutover. |
+| Repository pin stalwart-mail-v1 | **1.3.2** | As of 2026-12-22. Upstream withdrew v1.2.4. Upgrading the live server is a separate decision. Not live. |
 | stalwart-cli | **2.0.1** | Tree pin in `nix/packages/stalwart-cli.nix`. Maildir import is still Vandelay. |
 | vandelay | **1.0.14** | Latest tag on 2026-11-03 (`v1.0.14`, published 2026-11-01T16:43:01Z). Official Maildir++ / JMAP import |
 | Stalwart WebUI | **2.2.0** | Tree pin in `nix/packages/stalwart-webui.nix`, checked 2026-12-10. Asset name is still `webui.zip`. |
@@ -882,7 +885,7 @@ Source of truth for FODs: `nix/packages/*.nix`. Audit:
 | SurmountSystems/pqconnect | Fork / packaging mirror | Path input after human commit |
 | Binary FOD RocksDB | Embedded in Stalwart release binary | System `pkgs.rocksdb` is **design goal** on source build |
 
-Live Stalwart is **1.2.4**. `surmount.stalwartStoreMigrate.cutover` stays true. Do not delete, replace, or reimport the live Stalwart data directory. Never point a second engine at `/var/lib/stalwart-mail/db`. 0.16.27 remains in tree as the default package argument. nixpkgs lag is not a reason to stay old on engines we own.
+Live Stalwart is **1.2.4**. The repository pin moved to 1.3.2 on 2026-12-22 because upstream withdrew v1.2.4, and upgrading the live server is a separate decision. `surmount.stalwartStoreMigrate.cutover` stays true. Do not delete, replace, or reimport the live Stalwart data directory. Never point a second engine at `/var/lib/stalwart-mail/db`. 0.16.27 remains in tree as the default package argument. nixpkgs lag is not a reason to stay old on engines we own.
 
 ---
 
@@ -918,7 +921,10 @@ directory on surmount-1 stays. Do not delete it, replace it, reimport
 over it, migrate into it, or point the service at a new empty store.
 Stopping the unit is allowed. `cargo update` in this repo does not
 upgrade the Stalwart tarball and does not open that directory. The
-living pin is 1.2.4. cutover stays true. Do not migrate the live store
+living pin is 1.2.4. The repository pin moved to 1.3.2 on 2026-12-22
+because upstream withdrew v1.2.4, and upgrading the live server is a
+separate decision. cutover stays true. Do not delete, replace, or
+reimport the live Stalwart data directory. Do not migrate the live store
 this pass. See also `AGENTS.md`.
 
 Depth: [DATASTORES.md](DATASTORES.md),

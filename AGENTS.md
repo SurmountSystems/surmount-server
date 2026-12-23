@@ -200,7 +200,9 @@ Living maps: [docs/DNS.md](docs/DNS.md), [docs/SECURITY.md](docs/SECURITY.md),
   overrides, or vendored FODs are fine when upstream is ahead of the channel.
 - Stalwart is pinned in `nix/packages/stalwart-mail.nix` (not channel 0.11.8).
   Compatibility with old Stalwart is **not** a goal. The living server pin is
-  **1.2.4**. `surmount.stalwartStoreMigrate.cutover` stays true. Do not
+  **1.2.4**. The repository pin moved to 1.3.2 on 2026-12-22 because
+  upstream withdrew v1.2.4, and upgrading the live server is a separate
+  decision. `surmount.stalwartStoreMigrate.cutover` stays true. Do not
   delete, replace, or reimport the live Stalwart data directory.
 - On source builds, prefer system libs with fixed ABI (for example
   `pkgs.rocksdb`) over crate-bundled native trees when practical. Binary FOD
@@ -428,7 +430,9 @@ fix. Stopping `stalwart-mail` is allowed so a failing process stops
 retrying a write. A `cargo update` of this repo rewrites this repo's
 lock. It does not upgrade the Stalwart binary and it does not open that
 data directory. The binary in `nix/packages/stalwart-mail.nix` is the
-upstream tarball. The living pin is 1.2.4. cutover stays true. See also:
+upstream tarball. The living pin is 1.2.4. The repository pin moved to
+1.3.2 on 2026-12-22 because upstream withdrew v1.2.4, and upgrading the
+live server is a separate decision. cutover stays true. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) and
 *Stalwart 1.2.4 is live (operator 2026-12-13)*.
 
@@ -1052,7 +1056,9 @@ justfile lines 75 through 82 argv shape. See also:
 
 ## Stalwart 1.2.4 is live (operator 2026-12-13)
 
-Live Stalwart is 1.2.4. `surmount.stalwartStoreMigrate.cutover` stays true.
+Live Stalwart is 1.2.4. The repository pin moved to 1.3.2 on 2026-12-22
+because upstream withdrew v1.2.4, and upgrading the live server is a
+separate decision. `surmount.stalwartStoreMigrate.cutover` stays true.
 Do not delete, replace, reimport, or migrate the live Stalwart data
 directory. Never point a second engine at `/var/lib/stalwart-mail/db`.
 See also: [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) and

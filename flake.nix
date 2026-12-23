@@ -568,13 +568,13 @@
             inherit craneLib pkgsRust;
           };
           # Release binaries, not cargo source builds. Do not pass
-          # rustPlatform here. stalwart-mail is the live 0.16.27 engine: the
-          # store under /var/lib/stalwart-mail is pre-1.0 and Stalwart 1.x
-          # refuses it. stalwart-mail-v1 is the 1.2.4 migration target. It runs
-          # only after surmount.stalwartStoreMigrate.cutover (modules/
+          # rustPlatform here. stalwart-mail is the 0.16.27 default package.
+          # 1.3.2 is the repository pin for stalwart-mail-v1. The live mail
+          # server stays on 1.2.4 until a separately approved mail-vps upgrade.
+          # Do not call 1.3.2 live. cutover stays true (modules/
           # stalwart-store-migrate.nix). stalwart-migrate copies the store.
           stalwart-mail = pkgs.callPackage ./nix/packages/stalwart-mail.nix { };
-          stalwart-mail-v1 = pkgs.callPackage ./nix/packages/stalwart-mail.nix { version = "1.2.4"; };
+          stalwart-mail-v1 = pkgs.callPackage ./nix/packages/stalwart-mail.nix { version = "1.3.2"; };
           stalwart-migrate = pkgs.callPackage ./nix/packages/stalwart-migrate.nix { };
           stalwart = self.packages.${system}.stalwart-mail;
           stalwart-cli = pkgs.callPackage ./nix/packages/stalwart-cli.nix { };
@@ -1452,6 +1452,12 @@
             in
             pkgs.writeText "surmount-2-rustc-floor-check-package" result;
 
+          stalwart-mail-v1-pin =
+            let
+              result = import ./tests/stalwart-mail-v1-pin.nix;
+            in
+            pkgs.writeText "stalwart-mail-v1-pin" result;
+
           surmount-rustc-floor-check-src-testdata =
             let
               result = import ./tests/surmount-rustc-floor-check-src-testdata.nix;
@@ -1537,6 +1543,7 @@
               rustc-floor-mail-vps
               self.packages.${system}.surmount-rustc-floor-check
               rustc-floor-mail-vps-build-graph
+              stalwart-mail-v1-pin
               rustcFloor.graphFixtureCheck
               module-eval-contract
               mail-host-ripgrep
@@ -1596,6 +1603,7 @@
             bus-relay-surmount-2
             bus-relay-surmount-2-host-local
             surmount-2-rustc-floor-check-package
+            stalwart-mail-v1-pin
             surmount-rustc-floor-check-src-testdata
             ;
 
@@ -1681,7 +1689,7 @@
               echo "  nix run .#surmount-leftover-homes -- --tree"
               echo "  nix build .#management-ui"
               echo "  nix build .#stalwart-mail   # release binary 0.16.27 (live)"
-              echo "  nix build .#stalwart-mail-v1   # release binary 1.2.4 (cutover target)"
+              echo "  nix build .#stalwart-mail-v1   # release binary 1.3.2 (cutover-target package)"
             '';
           };
         }

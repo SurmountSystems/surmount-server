@@ -18,9 +18,11 @@
 #   0.16.27 (default)  remains in tree as packages.stalwart-mail.
 #                      The live store was created before 1.0. Do not
 #                      point this binary at that store after cutover.
-#   1.2.4              live engine when surmount.stalwartStoreMigrate.cutover
-#                      is true (packages.stalwart-mail-v1). cutover stays
-#                      true. Do not delete, replace, or reimport the live
+#   1.3.2              repository pin for packages.stalwart-mail-v1
+#                      (the cutover-target package). The live mail server
+#                      stays on 1.2.4 until a separately approved mail-vps
+#                      upgrade. Do not call 1.3.2 live. cutover stays true.
+#                      Do not delete, replace, or reimport the live
 #                      Stalwart data directory.
 #
 # Bump procedure:
@@ -51,15 +53,13 @@
 
 let
   # Release asset hashes (gnu libc). musl variants exist upstream if needed.
-  # Checked 2026-12-12 against GitHub releases (asset digests match the
-  # tarballs fetched on surmount-1 for the rehearsal):
+  # v0.16.27 hashes checked 2026-12-12 against GitHub releases.
   #   v0.16.27 (published 2026-10-18) is the newest 0.16.x. Added and Changed
   #     are empty, so the settings schema did not change from 0.16.26.
-  #   v1.2.4 (published 2026-12-07T15:15:36Z) is the newest 1.x. Its upgrade
-  #     notes ask for the WebUI 2.2.0 pin (nix/packages/stalwart-webui.nix) and
-  #     for the new Administrator role permissions, which a first start with
-  #     STALWART_UPDATE_ROLE_PERMISSIONS=true adds (see
-  #     surmount.stalwartStoreMigrate.updateRolePermissions).
+  # v1.3.2 hashes from dest nix store prefetch-file on 2026-12-23.
+  #   1.3.2 is the repository pin for stalwart-mail-v1. The live mail
+  #   server stays on 1.2.4 until a separately approved mail-vps upgrade.
+  #   Do not call 1.3.2 live. Upstream withdrew v1.2.4 (GitHub 404).
   # v1.0.0 notes: an existing v0.16.x deployment cannot be upgraded in place;
   # stalwart-migrate (nix/packages/stalwart-migrate.nix) copies the store.
   pins = {
@@ -67,9 +67,9 @@ let
       x86_64-linux = "sha256-PUVIBT5xMM3GKIE04orsxQBPIlScxSodvaDKSP8LMBo=";
       aarch64-linux = "sha256-IVMByESeO/jv1MOc1VfcZdw37Fvtq0fxXCLvJGMRANc=";
     };
-    "1.2.4" = {
-      x86_64-linux = "sha256-ToG2Zr5X6ZlFsVHejfymnEkeD+umS4r5hIWlIKzF3H0=";
-      aarch64-linux = "sha256-uxhXmb0H2MC19wuVBYcvGRa44QuAWnlHM+Ep6c+bjtQ=";
+    "1.3.2" = {
+      x86_64-linux = "sha256-k/Z9qgT0Rts+0HdUnhFvCqjNJeI/yNJmFvz83FxWqkU=";
+      aarch64-linux = "sha256-tdW0TBKAkyWVyhTQHOcRTf9MbFpRxS/Eh+96Y8v5Fvk=";
     };
   };
 

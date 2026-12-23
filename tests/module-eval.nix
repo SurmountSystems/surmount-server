@@ -68,7 +68,7 @@ let
     # keeps its store path distinct from the 0.16 fake.
     stalwart-mail-v1 = (prev.writeShellScriptBin "stalwart" "exit 3") // {
       pname = "stalwart-mail-v1-fake";
-      version = "1.2.4";
+      version = "1.3.2";
     };
     # mail.nix puts pkgs.vandelay on systemPackages. t36 (and any
     # systemPackages walk) forces that attr; keep it a cheap fake.
@@ -2364,7 +2364,7 @@ let
     assert toString st.storePath == v1;
     assert toString m.v1StorePath == v1;
     assert st.package.pname == "stalwart-mail-v1-fake";
-    assert st.package.version == "1.2.4";
+    assert st.package.version == "1.3.2";
     assert !(env ? STALWART_UPDATE_ROLE_PERMISSIONS);
     assert builtins.elem "d '${v1}' 0750 stalwart-mail stalwart-mail - -" rules;
     assert builtins.elem "Z '${v1}/*' ~0700 stalwart-mail stalwart-mail - -" rules;

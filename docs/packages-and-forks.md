@@ -39,7 +39,7 @@ package bumps in this repo.
 
 | Path | Role |
 |------|------|
-| `nix/packages/stalwart-mail.nix` | Stalwart server pins: 1.2.4 live when cutover is true, 0.16.27 remains in tree as the default package argument, release binaries |
+| `nix/packages/stalwart-mail.nix` | Stalwart server pins: live server 1.2.4 when cutover is true, repository pin `stalwart-mail-v1` 1.3.2 as of 2026-12-22 because upstream withdrew v1.2.4 (upgrading the live server is a separate decision), 0.16.27 remains in tree as the default package argument, release binaries |
 | `nix/packages/stalwart-migrate.nix` | `stalwart-migrate` 1.1.0 release binary (0.16 to 1.x store copy) |
 | `nix/packages/stalwart-cli.nix` | CLI pin (admin only; no Maildir import on 1.0.x) |
 | `nix/packages/vandelay.nix` | Official 0.16 Maildir++ / JMAP importer-exporter |
@@ -209,10 +209,12 @@ policy: [DNS.md](DNS.md), [SECURITY.md](SECURITY.md).
   (`stalwart-<arch>-unknown-linux-gnu.tar.gz`) and patches the ELF
   interpreter and rpath. It holds two pins, picked by its `version`
   argument: **1.2.4** is the live engine when
-  `surmount.stalwartStoreMigrate.cutover` is true (flake package
-  `stalwart-mail-v1`). **0.16.27** remains in tree as the default
+  `surmount.stalwartStoreMigrate.cutover` is true. The repository pin
+  for flake package `stalwart-mail-v1` moved to **1.3.2** on 2026-12-22
+  because upstream withdrew v1.2.4, and upgrading the live server is a
+  separate decision. **0.16.27** remains in tree as the default
   package argument (flake package `stalwart-mail`). cutover stays true.
-  Checked 2026-12-12: 1.2.4 is the newest 1.x tag (2026-12-07), 0.16.27
+  Checked 2026-12-22: 1.3.2 is the newest 1.x tag, 0.16.27
   the newest 0.16.x.
 - `nix/packages/stalwart-migrate.nix` pins the upstream `stalwart-migrate`
   release binary (**1.1.0**, 2026-12-04, standard build). 1.1.0 writes stores
@@ -300,10 +302,13 @@ ref/stalwart/   # submodule or manual clone; operator maintains
 
 #### Release binaries for the live and target server packages
 
-The live server package is the upstream 0.16.27 release binary and the
-cutover target is the 1.2.4 release binary, both from
+The live server is 1.2.4. The default package argument is the upstream
+0.16.27 release binary and the cutover-target package is the 1.3.2
+release binary, both from
 `nix/packages/stalwart-mail.nix`. A fork flake input is not required for
-either.
+either. The repository pin moved to 1.3.2 on 2026-12-22 because
+upstream withdrew v1.2.4, and upgrading the live server is a separate
+decision.
 
 1. Fork tracks/mirrors upstream tags (or Surmount-tagged releases).
 2. While the package is a release binary, `nix/packages/stalwart-mail.nix`

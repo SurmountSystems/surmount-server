@@ -5,7 +5,7 @@ survive compaction live here, in [operator-direction.md](operator-direction.md),
 and in [open-choices.md](open-choices.md). Implementation detail stays in Nix
 modules and Rust crates.
 
-**Last updated:** 2026-12-15 (Grok OSS session bus: [bus-relay.md](bus-relay.md)). Prior 2026-12-13 (host channel nixos-unstable a349d4b3; Stalwart 1.2.4 live). Prior 2026-10-16 (mail hostname `/` is the services console, not a redirect). Prior 2026-09-11 (per-site v3 onions; Onion-Location is each Host's onion root plus path). Prior 2026-08-17 (Onion-Location + Alt-Svc on Axum edge; live Arti unit)
+**Last updated:** 2026-12-22 (repository pin `stalwart-mail-v1` 1.3.2; live server stays 1.2.4). Prior 2026-12-15 (Grok OSS session bus: [bus-relay.md](bus-relay.md)). Prior 2026-12-13 (host channel nixos-unstable a349d4b3; Stalwart 1.2.4 live). Prior 2026-10-16 (mail hostname `/` is the services console, not a redirect). Prior 2026-09-11 (per-site v3 onions; Onion-Location is each Host's onion root plus path). Prior 2026-08-17 (Onion-Location + Alt-Svc on Axum edge; live Arti unit)
 
 Operator direction 2026-07-30 is working product direction (dated, not eternal
 law). Scaffold defaults still describe what code does today when they differ.
@@ -15,7 +15,9 @@ law). Scaffold defaults still describe what code does today when they differ.
 Run mail, light static web, admin console, and v1 webmail on a **single
 operator-chosen VPS** (size/plan open; **Q-HOST-1**; do not invent SKUs). **Stalwart**
 is the mail engine (version from `nix/packages/stalwart-mail.nix`; currently
-**1.2.4** live, cutover true). **RocksDB** for all store roles is **fine for now**.
+**1.2.4** live, cutover true; the repository pin for `stalwart-mail-v1` is
+**1.3.2** as of 2026-12-22 because upstream withdrew v1.2.4, and upgrading
+the live server is a separate decision). **RocksDB** for all store roles is **fine for now**.
 Our Rust product layer (**Axum + Leptos SSR**) is operator admin first, then
 real webmail, with **Nostr** authentication at the product edge. HTTPS must
 move to an **Axum-first** edge we own (nginx is transitional-to-delete; no
