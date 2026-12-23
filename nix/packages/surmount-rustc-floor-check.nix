@@ -16,7 +16,10 @@ let
 
   src = lib.cleanSourceWith {
     src = craneLib'.path ../..;
-    filter = path: type: craneLib'.filterCargoSources path type;
+    filter =
+      path: type:
+      (craneLib'.filterCargoSources path type)
+      || (builtins.match ".*/crates/surmount-rustc-floor-check/testdata(/.*)?" (toString path) != null);
   };
 
   commonArgs = {

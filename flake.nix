@@ -1397,9 +1397,14 @@
               lib
               pkgs
               craneLib
-              commonArgs
               cargoArtifacts
               ;
+            # destTests cannot add .bin fixtures onto mkManagementUiCrane
+            # src (that filter keeps .txt and drops .bin). Use the crane
+            # package src, which is the one testdata keep.
+            commonArgs = commonArgs // {
+              src = self.packages.${system}.surmount-rustc-floor-check.src;
+            };
           };
 
           overlayPkgs = mkPkgsBare system;
@@ -1446,6 +1451,12 @@
               result = import ./tests/surmount-2-rustc-floor-check-package.nix;
             in
             pkgs.writeText "surmount-2-rustc-floor-check-package" result;
+
+          surmount-rustc-floor-check-src-testdata =
+            let
+              result = import ./tests/surmount-rustc-floor-check-src-testdata.nix;
+            in
+            pkgs.writeText "surmount-rustc-floor-check-src-testdata" result;
 
           rustc-floor-identity-a1 =
             let
@@ -1524,6 +1535,7 @@
               rustc-floor-identity
               rustc-floor-identity-a1
               rustc-floor-mail-vps
+              self.packages.${system}.surmount-rustc-floor-check
               rustc-floor-mail-vps-build-graph
               rustcFloor.graphFixtureCheck
               module-eval-contract
@@ -1584,6 +1596,7 @@
             bus-relay-surmount-2
             bus-relay-surmount-2-host-local
             surmount-2-rustc-floor-check-package
+            surmount-rustc-floor-check-src-testdata
             ;
 
           # Package build (also in ci).
