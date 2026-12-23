@@ -17,6 +17,9 @@ let
   cfg = config.surmount;
   rb = cfg.remoteBuilder;
   inherit (lib) mkIf;
+  # dest (surmount-2) advertises v3 and v4 so it can build mail-vps v3
+  # and dest v4. Mail-vps stays v3-only. Dest daemon jobs are 80.
+  isDest = config.networking.hostName == "surmount-2";
   sliceName = "surmount-builder";
   userSliceName = "user-${toString rb.uid}";
   helperEtc = "surmount/niced-builder";
@@ -144,16 +147,19 @@ in
     # is intended.
     # Job slots stay under MemoryMax. Half the measured mail-host CPUs,
     # not one slot per CPU. Laptop machines max-jobs must match.
-    nix.settings.max-jobs = rb.maxJobs;
-    nix.settings.cores = rb.buildCores;
+    # dest daemon is 80 cores; mail-vps stays rb.maxJobs (32).
+    nix.settings.max-jobs = if isDest then 80 else rb.maxJobs;
+    nix.settings.cores = if isDest then 80 else rb.buildCores;
     # Client machines-file lists surmount-remote and gccarch-x86-64-v3.
-    # The builder nix-daemon must list both or those jobs are not
-    # eligible here. extra- keeps NixOS auto-detected features
-    # (benchmark, big-parallel). Do not drop gcc.arch to hide the feature.
+    # dest also lists gccarch-x86-64-v4. The builder nix-daemon must
+    # list those tokens or those jobs are not eligible here. extra-
+    # keeps NixOS auto-detected features (benchmark, big-parallel).
+    # Do not drop gcc.arch to hide the feature.
     nix.settings.extra-system-features = [
       "surmount-remote"
       "gccarch-x86-64-v3"
-    ];
+    ]
+    ++ lib.optionals isDest [ "gccarch-x86-64-v4" ];
 
     # Untrusted ssh-ng builds run rustc here. Cap and nice this cgroup.
     # Do not Nice= mail, management-ui, sshd, Arti, or networking.

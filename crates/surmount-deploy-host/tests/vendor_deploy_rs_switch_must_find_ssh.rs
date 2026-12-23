@@ -163,7 +163,9 @@ fn vendor_deploy_rs_switch_must_find_ssh() {
         "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining {UNIQUE_COPY}"
     );
     assert!(
-        app.contains("writeShellScriptBin \"ssh\"") && app_cmd.contains("SURMOUNT_FROZEN_SSH"),
+        app_cmd.contains("SURMOUNT_FROZEN_SSH")
+            && app_cmd.contains("makeBinaryWrapper")
+            && app_cmd.contains("ln -s deploy-rs-switch $out/bin/ssh"),
         "child ssh must exec real frozen ssh via writeShellScriptBin ssh, not pkgs.openssh; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(

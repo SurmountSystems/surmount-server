@@ -1,4 +1,4 @@
-//! Hermetic DiskStation CLI contracts. Fake gio/secret-tool/avahi. No live NAS.
+//! Hermetic DiskStation CLI contracts. Fake gio/avahi. oo7 file keyring. No live NAS.
 
 use std::fs;
 use std::path::PathBuf;
@@ -29,6 +29,23 @@ fn temp_dir(label: &str) -> PathBuf {
 }
 
 const SYNTH: &str = "SYNTHETIC-AFP-PASSWORD-not-real-9f3c";
+const KEYRING_UNLOCK: &str = "surmount-test-keyring-unlock-9f3c";
+
+fn seed_file_keyring(path: &std::path::Path, label: &str, attrs: &[(&str, &str)], secret: &str) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let kr = oo7::Keyring::sandboxed_with_path(path, oo7::Secret::text(KEYRING_UNLOCK))
+            .await
+            .expect("create file keyring");
+        let owned: Vec<(&str, &str)> = attrs.to_vec();
+        kr.create_item(label, &owned, oo7::Secret::text(secret), true)
+            .await
+            .expect("seed keyring item");
+    });
+}
 
 #[test]
 fn mount_help() {
@@ -38,7 +55,12 @@ fn mount_help() {
     assert!(t.contains("afp://hunter@DS1513.local/MailPlus"));
     assert!(t.contains("DS3018xs"));
     assert!(t.contains("synology-afp"));
-    assert!(t.contains("secret-tool lookup"));
+    assert!(
+        !t.contains("secret-tool"),
+        "help must not document secret-tool as the runtime path: {t}"
+    );
+    assert!(t.contains("Secret Service"), "{t}");
+    assert!(t.contains("surmount.kind"), "{t}");
     assert!(!has_ipv4(&t));
 }
 
@@ -53,14 +75,17 @@ fn mount_reuses_existing() {
     let st_log = dir.join("secret-tool.log");
     write_exec_via_child_sh(
         bindir.join("secret-tool"),
-        "#!/bin/sh\necho unexpected >&2; exit 1\n",
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>{}\necho unexpected >&2; exit 1\n",
+            st_log.display()
+        ),
     );
     write_exec_via_child_sh(bindir.join("gio"), "#!/bin/sh\nexit 0\n");
     let path = format!("{}:{}", bindir.display(), std::env::var("PATH").unwrap());
     let out = Command::new(mount())
         .args(["mount", "--host", "DS1513"])
         .env("PATH", path)
-        .env("SURMOUNT_SECRET_TOOL", bindir.join("secret-tool"))
+        .env_remove("SURMOUNT_SECRET_TOOL")
         .env("SURMOUNT_AFP_GIO", bindir.join("gio"))
         .env("SURMOUNT_AFP_GVFS_ROOT", &gvfs)
         .env("SURMOUNT_AFP_HINT_FILE", dir.join("no-hint"))
@@ -92,10 +117,20 @@ fn mount_fresh_stdin_not_argv() {
     let st_log = dir.join("st.log");
     let gio_argv = dir.join("gio.argv");
     let gio_log = dir.join("gio.log");
+    let keyring = dir.join("keyring.keyring");
+    seed_file_keyring(
+        &keyring,
+        "surmount synology-afp DS1513",
+        &[
+            ("surmount.kind", "synology-afp"),
+            ("surmount.host", "DS1513"),
+        ],
+        SYNTH,
+    );
     write_exec_via_child_sh(
         bindir.join("secret-tool"),
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>{}\nif echo \" $* \" | grep -q ' {SYNTH} '; then echo leak >&2; exit 3; fi\nif [ \"$1\" = lookup ]; then printf '%s\\n' '{SYNTH}'; exit 0; fi\nif [ \"$1\" = store ]; then cat >/dev/null; exit 0; fi\nexit 2\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>{}\necho 'secret-tool must not be the runtime path' >&2; exit 3\n",
             st_log.display()
         ),
     );
@@ -118,7 +153,9 @@ fn mount_fresh_stdin_not_argv() {
     let out = Command::new(mount())
         .args(["mount", "--host", "DS1513"])
         .env("PATH", path)
-        .env("SURMOUNT_SECRET_TOOL", bindir.join("secret-tool"))
+        .env_remove("SURMOUNT_SECRET_TOOL")
+        .env("SURMOUNT_OO7_KEYRING", &keyring)
+        .env("SURMOUNT_OO7_KEYRING_SECRET", KEYRING_UNLOCK)
         .env("SURMOUNT_AFP_GIO", bindir.join("gio"))
         .env("SURMOUNT_AFP_GVFS_ROOT", &gvfs)
         .env("SURMOUNT_AFP_HINT_FILE", dir.join("no-hint"))
@@ -130,7 +167,7 @@ fn mount_fresh_stdin_not_argv() {
         String::from_utf8_lossy(&out.stderr)
     );
     let st = fs::read_to_string(&st_log).unwrap_or_default();
-    assert!(st.contains("lookup") && st.contains("synology-afp") && st.contains("DS1513"));
+    assert!(st.is_empty(), "secret-tool must not be invoked: {st}");
     let argv = fs::read_to_string(&gio_argv).unwrap_or_default();
     assert!(argv.contains("afp://hunter@DS1513.local/MailPlus"));
     assert!(!argv.contains(SYNTH));

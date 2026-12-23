@@ -16,8 +16,9 @@
 # (SAMPLE=2026-12-09T04:55:33Z EXTRA_HAS_LIVE_SSH=no). Vendor
 # --store bind makes live ssh dangle. Wrap PATH must not add OpenSSH.
 # Wrap PATH has pkgs.coreutils. Frozen live ssh is SURMOUNT_FROZEN_SSH
-# via writeShellScriptBin ssh. Do not stub dry-run ssh with eval of
-# the remote command. Do not skip copy on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE.
+# via the Rust wrap (ln -s deploy-rs-switch ssh). Do not stub dry-run
+# ssh with eval of the remote command. Do not skip copy on
+# SURMOUNT_DEPLOY_RS_DRY_ACTIVATE.
 # Do not nsenter pid 1. Do not overrideAttrs wrap. Do not set
 # require-sigs false. See also GitHub issue 50.
 #
@@ -104,9 +105,11 @@ assert
     "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining " + uniqueCopy
   );
 assert
-  hasInfix "SURMOUNT_FROZEN_SSH" commandText && hasInfix "writeShellScriptBin \"ssh\"" commandText
+  hasInfix "SURMOUNT_FROZEN_SSH" commandText
+  && hasInfix "makeBinaryWrapper" commandText
+  && hasInfix "ln -s deploy-rs-switch $out/bin/ssh" commandText
   || throw (
-    "child ssh must exec real frozen ssh via writeShellScriptBin ssh, not pkgs.openssh; unique remaining "
+    "child ssh must exec real frozen ssh via the Rust wrap (ln -s deploy-rs-switch ssh), not pkgs.openssh; unique remaining "
     + uniqueRemaining
   );
 assert

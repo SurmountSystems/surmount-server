@@ -71,6 +71,7 @@ let
     "audit:"
     "deny:"
     "check-ci: ci"
+    "dest-eval-contracts *args:"
     "fmt:"
     "fmt-write:"
     "test:"
@@ -135,6 +136,7 @@ let
   directApps = [
     "e2e"
     "e2e-host"
+    "dest-eval-contracts"
     "setup-git-hook"
     "add-stalwart-token"
     "stalwart-recovery-unlock"

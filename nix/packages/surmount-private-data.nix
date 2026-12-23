@@ -58,7 +58,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-private-data";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   # Wrap only the scanner. setup-git-hook uses PATH git.
   postBuild = ''
     wrapProgram $out/bin/surmount-private-data \

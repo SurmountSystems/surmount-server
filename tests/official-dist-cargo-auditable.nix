@@ -1,15 +1,18 @@
 # Dest-contract: official-dist cargo 1.100.1 accepts cargo.override
 # { auditable = false } (cargo-auditable bootstrap) and wraps through
 # cargo-auditable-cargo-wrapper when auditable=true. Does not drop
-# cargo-auditable. Overlay default stays unwrapped cargo-1.100.1.
+# cargo-auditable. Overlay file on disk stays unwrapped cargo-1.100.1.
+# Does not apply that overlay through mkPkgsBare.
 #
-#   nix --option builders '' --option max-jobs 0 eval --impure --raw --file tests/official-dist-cargo-auditable.nix
+#   nix --option builders '' --option max-jobs 0 eval --impure --raw --expr 'import ./tests/official-dist-cargo-auditable.nix {}'
 #
 # Instantiate only. Do not nix build. Do not just deploy. Do not
 # instantiate mail-vps or surmount-1 toplevels.
+{
+  flake ? builtins.getFlake (toString ./..),
+}:
 let
   hasInfix = needle: hay: builtins.replaceStrings [ needle ] [ "" ] hay != hay;
-  flake = builtins.getFlake (toString ./..);
   pkgs = import flake.inputs.nixpkgs {
     system = "x86_64-linux";
     overlays = [ (import ../nix/horizon-rust-1.100.1-overlay.nix) ];

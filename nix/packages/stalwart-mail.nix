@@ -43,7 +43,6 @@
   stdenv,
   fetchurl,
   patchelf,
-  makeWrapper,
   openssl,
   zlib,
   callPackage,
@@ -96,7 +95,6 @@ stdenv.mkDerivation (finalAttrs: {
 
   nativeBuildInputs = [
     patchelf
-    makeWrapper
   ];
 
   buildInputs = [

@@ -11,7 +11,7 @@
 #   no such identity: /root/.ssh/id_ed25519: No such file or directory
 # Wrap leftover 4 closed: vendor wrap no longer uses nsenter -t 1 -m
 # in childSsh. Already-root vendor helper does not pass ssh IdentityFile.
-# Frozen live ssh is writeShellScriptBin ssh exec of SURMOUNT_FROZEN_SSH.
+# Frozen live ssh is the Rust wrap exec of SURMOUNT_FROZEN_SSH.
 # Do not stub dry-run ssh with eval of the remote command. Do not skip
 # copy on SURMOUNT_DEPLOY_RS_DRY_ACTIVATE. Do not nsenter. Do not put
 # pkgs.openssh on wrap PATH. Do not overrideAttrs wrap pkgs.openssh.
@@ -61,9 +61,11 @@ let
 in
 assert hasInfix uniqueRemaining uniqueRemaining;
 assert
-  hasInfix "writeShellScriptBin \"ssh\"" commandText && hasInfix "SURMOUNT_FROZEN_SSH" commandText
+  hasInfix "SURMOUNT_FROZEN_SSH" commandText
+  && hasInfix "makeBinaryWrapper" commandText
+  && hasInfix "ln -s deploy-rs-switch $out/bin/ssh" commandText
   || throw (
-    "child ssh must exec real frozen ssh via writeShellScriptBin ssh; unique remaining "
+    "child ssh must exec real frozen ssh via the Rust wrap (ln -s deploy-rs-switch ssh); unique remaining "
     + uniqueRemaining
   );
 assert
@@ -93,7 +95,7 @@ assert
 assert
   !(hasInfix "pkgs.openssh" commandText)
   || throw (
-    "do not put pkgs.openssh on vendor wrap PATH; frozen live ssh is writeShellScriptBin ssh; unique remaining "
+    "do not put pkgs.openssh on vendor wrap PATH; frozen live ssh is SURMOUNT_FROZEN_SSH via the Rust wrap; unique remaining "
     + uniqueRemaining
   );
 assert

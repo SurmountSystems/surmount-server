@@ -53,6 +53,8 @@ pub struct Snapshot {
 pub struct Cfg {
     pub avail_floor_kib: u64,
     pub nixbuilder_uid: Option<u32>,
+    pub poll_interval_secs: u64,
+    pub log_idle: bool,
 }
 
 impl Default for Cfg {
@@ -60,6 +62,8 @@ impl Default for Cfg {
         Self {
             avail_floor_kib: AVAIL_FLOOR_KIB,
             nixbuilder_uid: None,
+            poll_interval_secs: 1,
+            log_idle: false,
         }
     }
 }
@@ -74,6 +78,13 @@ impl Plan {
     pub fn is_idle(&self) -> bool {
         self.pids.is_empty() && self.slice.is_none()
     }
+}
+
+/// --now always logs. --watch logs on change, or every poll when log_idle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogMode<'a> {
+    Now,
+    Watch { last: Option<&'a Plan> },
 }
 
 pub fn parse_meminfo(text: &str) -> Option<u64> {
@@ -216,12 +227,45 @@ pub fn slice_unit(uid: u32) -> String {
     format!("user-{uid}.slice")
 }
 
-pub fn log_plan(mut w: impl Write, plan: &Plan, avail: u64) -> io::Result<()> {
+/// Watch: idle Plan is silent unless log_idle. Unchanged Plan is silent
+/// unless log_idle. Transition and kill still write.
+pub fn should_log_watch(cfg: &Cfg, last: Option<&Plan>, plan: &Plan) -> bool {
+    if cfg.log_idle {
+        return true;
+    }
+    if plan.is_idle() {
+        return false;
+    }
+    last != Some(plan)
+}
+
+/// Write one plan line when the mode says to. --now always writes.
+/// Returns whether a line was written.
+pub fn log_plan(
+    mut w: impl Write,
+    cfg: &Cfg,
+    plan: &Plan,
+    avail: u64,
+    mode: LogMode<'_>,
+) -> io::Result<bool> {
+    let should = match mode {
+        LogMode::Now => true,
+        LogMode::Watch { last } => should_log_watch(cfg, last, plan),
+    };
+    if !should {
+        return Ok(false);
+    }
     writeln!(
         w,
         "surmount-scram: MemAvailable={avail} KiB floor={} KiB pids={:?} slice={:?}",
-        AVAIL_FLOOR_KIB, plan.pids, plan.slice
-    )
+        cfg.avail_floor_kib, plan.pids, plan.slice
+    )?;
+    Ok(true)
+}
+
+/// --now: always one line, including idle Plan.
+pub fn log_plan_now(w: impl Write, cfg: &Cfg, plan: &Plan, avail: u64) -> io::Result<bool> {
+    log_plan(w, cfg, plan, avail, LogMode::Now)
 }
 
 pub fn proc_root_from_env() -> PathBuf {

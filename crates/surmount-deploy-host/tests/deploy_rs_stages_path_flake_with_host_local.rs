@@ -18,6 +18,7 @@ use surmount_deploy_host::deploy_pipeline::stage_path_flake;
 const APP: &str = include_str!("../../../nix/deploy-app.nix");
 const FLAKE: &str = include_str!("../../../flake.nix");
 const PIPELINE: &str = include_str!("../src/deploy_pipeline.rs");
+const CHILD: &str = include_str!("../src/child_nix.rs");
 const STAGING_DIR: &str = "/root/surmount-path-flake";
 const HOST_LOCAL_DEFAULT: &str = "/root/surmount-server/host-local";
 const FAKE_KEY: &str =
@@ -134,61 +135,53 @@ fn deploy_app_evaluates_path_flake_of_staging_not_vendor_checkout() {
             "every deploy exec must keep --checksigs and use nodeArg: {line}"
         );
     }
-    // The path: flake is staged once, at the top level of the wrapper
-    // script (same indentation as the `if [ "$dry_activate" ... ]` that
-    // picks the exec), before either deploy exec. Every branch therefore
-    // runs against a freshly staged flake.
-    let lines: Vec<&str> = APP.lines().collect();
-    let indent = |l: &str| l.len() - l.trim_start().len();
-    let stage_at: Vec<usize> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l.trim() == "${stagePathFlake}")
-        .map(|(i, _)| i)
-        .collect();
+    assert!(
+        !APP.contains("writeShellScriptBin") && !APP.contains("writeShellScript "),
+        "deploy-app.nix must not wrap with writeShellScriptBin; wrappers live in surmount-deploy-host"
+    );
+    assert!(
+        APP.contains("SURMOUNT_PATH_FLAKE_STAGING ${stagingDir}")
+            && APP.contains("SURMOUNT_HOST_LOCAL_DEFAULT ${hostLocalDefault}")
+            && APP.contains("SURMOUNT_PATH_FLAKE_EXCLUDES ${./path-flake-rsync-excludes.txt}"),
+        "leftover wrap must pass staging dir, host-local default, and the shared exclude list"
+    );
+    // The path: flake is staged once in the Rust leftover wrap, before
+    // either --dry-activate or the real deploy exec.
+    let start = CHILD
+        .find("fn run_deploy_rs_switch")
+        .expect("leftover wrap must live in surmount-deploy-host child_nix");
+    let rest = &CHILD[start..];
+    let end = rest.find("\n#[cfg(test)]").unwrap_or(rest.len());
+    let body = &rest[..end];
     assert_eq!(
-        stage_at.len(),
+        body.matches("stage_leftover_path_flake").count(),
         1,
-        "path: flake staging must be invoked exactly once in the wrapper script: {stage_at:?}"
+        "path: flake staging must be invoked exactly once in the leftover wrap"
     );
-    let stage = stage_at[0];
-    let branch_at = lines
-        .iter()
-        .position(|l| l.trim_start().starts_with("if [ \"$dry_activate\" -eq 1 ]"))
-        .expect("wrapper must branch on $dry_activate");
-    assert_eq!(
-        indent(lines[stage]),
-        indent(lines[branch_at]),
-        "path: flake staging must sit at the script's top level, not inside a branch"
+    let stage = body.find("stage_leftover_path_flake").expect("stage");
+    let exec = body
+        .find("cmd.exec()")
+        .expect("leftover wrap must exec deploy-rs");
+    assert!(
+        stage < exec,
+        "path: flake staging must run before every leftover deploy exec"
     );
     assert!(
-        stage < branch_at,
-        "path: flake staging must run before the dry_activate branch picks a deploy exec"
+        body.contains("--checksigs") && body.contains("--dry-activate"),
+        "leftover wrap must keep --checksigs and branch dry-activate after staging"
     );
-    let exec_at: Vec<usize> = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l.trim_start().starts_with("exec ${deployBin}/bin/deploy"))
-        .map(|(i, _)| i)
-        .collect();
-    assert_eq!(exec_at.len(), 2, "two deploy execs: {exec_at:?}");
-    for i in exec_at {
-        assert!(
-            stage < i,
-            "path: flake staging must run before every deploy exec: {}",
-            lines[i]
-        );
-    }
     assert!(
-        APP.contains(
-            "SURMOUNT_HOST_LOCAL_DIR=\"''${SURMOUNT_HOST_LOCAL_DIR:-${hostLocalDefault}}\""
-        ) && APP.contains(&format!("hostLocalDefault = \"{HOST_LOCAL_DEFAULT}\";")),
+        APP.contains(&format!("hostLocalDefault = \"{HOST_LOCAL_DEFAULT}\";"))
+            && CHILD.contains("SURMOUNT_HOST_LOCAL_DIR")
+            && CHILD.contains("SURMOUNT_HOST_LOCAL_DEFAULT"),
         "host-local source must default to {HOST_LOCAL_DEFAULT} and be overridable"
     );
     assert!(
-        APP.contains("rsync -a --no-owner --no-group")
+        PIPELINE.contains("rsync")
+            && PIPELINE.contains("--no-owner")
+            && PIPELINE.contains("--no-group")
             && APP.contains("${./path-flake-rsync-excludes.txt}"),
-        "deploy-app.nix must stage with rsync --no-owner --no-group and the shared exclude list"
+        "staging must rsync --no-owner --no-group and use the shared exclude list"
     );
     assert!(
         PIPELINE.contains("--exclude-from=\"$excludes\"")

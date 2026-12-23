@@ -115,35 +115,29 @@ fn recipe_body(just: &str, name: &str) -> String {
 }
 
 fn child_nix_wrapper(app: &str) -> &str {
-    let start = app
-        .find("childNix = pkgs.writeShellScriptBin \"nix\"")
-        .unwrap_or_else(|| {
-            panic!("deploy-app.nix must wrap vendor child nix; unique remaining {UNIQUE_REMAINING}")
-        });
+    let start = app.find("recaptureChildNix =").unwrap_or_else(|| {
+        panic!("deploy-app.nix must recapture child nix; unique remaining {UNIQUE_REMAINING}")
+    });
     let after = &app[start..];
-    let end = after.find("childNixInstantiate").unwrap_or(after.len());
+    let end = after.find("recaptureNixInstantiate").unwrap_or(after.len());
     &after[..end]
 }
 
 fn child_ssh_wrapper(app: &str) -> &str {
-    let start = app
-        .find("childSsh = pkgs.writeShellScriptBin \"ssh\"")
-        .unwrap_or_else(|| {
-            panic!("deploy-app.nix must wrap vendor child ssh; unique remaining {UNIQUE_REMAINING}")
-        });
+    let start = app.find("recaptureChildSsh =").unwrap_or_else(|| {
+        panic!("deploy-app.nix must recapture child ssh; unique remaining {UNIQUE_REMAINING}")
+    });
     let after = &app[start..];
-    let end = after.find("childNixPath").unwrap_or(after.len());
+    let end = after.find("recaptureExec").unwrap_or(after.len());
     &after[..end]
 }
 
 fn surmount_exec_line(app: &str) -> &str {
-    let start = app.find("surmountExecLine =").unwrap_or_else(|| {
-        panic!("deploy-app.nix must define surmountExecLine; unique remaining {UNIQUE_REMAINING}")
+    let start = app.find("recaptureExec =").unwrap_or_else(|| {
+        panic!("deploy-app.nix must recapture deploy exec; unique remaining {UNIQUE_REMAINING}")
     });
     let after = &app[start..];
-    let end = after
-        .find("writeShellScript \"deploy-rs-mail-vps\"")
-        .unwrap_or(after.len());
+    let end = after.find("deployHostBin").unwrap_or(after.len());
     &after[..end]
 }
 
@@ -521,6 +515,17 @@ fn vendor_non_dry_must_exec_frozen_ssh_and_pass_checksigs() {
 
     let just = just_text();
     let app = app_text();
+    let child_src = include_str!("../src/child_nix.rs");
+    assert!(
+        !app.contains("writeShellScriptBin") && !app.contains("writeShellScript "),
+        "deploy-app.nix must not wrap with writeShellScriptBin; child nix/ssh live in surmount-deploy-host; unique remaining {UNIQUE_REMAINING}"
+    );
+    assert!(
+        child_src.contains("SURMOUNT_FROZEN_SSH")
+            && child_src.contains("--checksigs")
+            && !child_src.contains("--option require-sigs"),
+        "child nix/ssh/program live in surmount-deploy-host; unique remaining {UNIQUE_REMAINING}"
+    );
     let reveals = reveals_text();
     let dummy_argv = dummy_argv_dest_text();
     let deploy = recipe_body(just, "deploy");

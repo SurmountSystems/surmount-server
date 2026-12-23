@@ -50,6 +50,9 @@ deny:
 
 check-ci: ci
 
+dest-eval-contracts *args:
+    nix run .#dest-eval-contracts -- "$@"
+
 fmt:
     nix run .#fmt -- "$@"
 

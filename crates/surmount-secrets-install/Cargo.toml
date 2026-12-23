@@ -18,5 +18,9 @@ path = "src/bin/secrets-export-bw-to-staging.rs"
 name = "surmount_secrets_install"
 path = "src/lib.rs"
 
+[dependencies]
+oo7.workspace = true
+tokio.workspace = true
+
 [lints]
 workspace = true

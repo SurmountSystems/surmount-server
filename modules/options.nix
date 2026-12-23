@@ -4,12 +4,15 @@
 
 {
   lib,
+  pkgs,
   ...
 }:
 let
   inherit (lib) mkOption mkEnableOption types;
 in
 {
+  disabledModules = [ "system/activation/pre-switch-check.nix" ];
+
   options.surmount = {
     enable = mkEnableOption "Surmount mail + web stack modules";
 
@@ -1485,6 +1488,33 @@ in
       };
     };
 
+    scram = {
+      availFloorGiB = mkOption {
+        type = types.ints.positive;
+        default = 16;
+        description = ''
+          MemAvailable floor in GiB for surmount-scram. Default 16.
+          Dest (surmount-2) sets 32. mail-vps stays 16.
+        '';
+      };
+      pollIntervalSecs = mkOption {
+        type = types.ints.positive;
+        default = 1;
+        description = ''
+          --watch poll interval in seconds. Default 1. types.ints.positive
+          rejects 0.
+        '';
+      };
+      logIdle = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Write a plan line on every idle poll. Default false.
+          Transition and kill still write. --now still writes one line.
+        '';
+      };
+    };
+
     # Optional Lean/Lake compute. Default off. Same class of cgroup guards
     # as the ssh-ng builder. Do not enable on the live mail host from an
     # agent. Uncapped Lake previously OOM-killed systemd.
@@ -2121,5 +2151,36 @@ in
         description = "Swap file size in GiB. Default 256. Host-local may lower it.";
       };
     };
+  };
+
+  options.system.preSwitchChecks = mkOption {
+    default = { };
+    type = types.attrsOf types.str;
+    description = ''
+      Shell fragments run before a switch. Must stay empty on Surmount
+      hosts. The pre-switch check is coreutils true. Stock nixpkgs still
+      assigns switchInhibitors (switchable-system.nix) and no-nix-channel
+      (nix-channel.nix). Those keys are dropped so dest ci sees an empty
+      map. Any other key is an eval refuse.
+    '';
+    apply =
+      v:
+      let
+        extra = removeAttrs v [
+          "switchInhibitors"
+          "no-nix-channel"
+        ];
+      in
+      if extra == { } then
+        { }
+      else
+        throw "system.preSwitchChecks must stay empty; the pre-switch check is coreutils true";
+  };
+
+  options.system.preSwitchChecksScript = mkOption {
+    type = types.pathInStore;
+    internal = true;
+    readOnly = true;
+    default = lib.getExe' pkgs.coreutils "true";
   };
 }

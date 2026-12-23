@@ -22,7 +22,10 @@ multiple-versions = "warn"
 wildcards = "allow"
 deny = [
   { name = "sha1", wrappers = [ ] },
-  { name = "md-5", wrappers = [ ] },
+  # dest cargo-deny 2026-12-22: md-5 0.11.0 is pulled only by oo7 0.7.3
+  # (Secret Service). Quoted dest registry license is MIT OR Apache-2.0
+  # (both already in licenses.allow). Ban stays; only oo7 may wrap it.
+  { name = "md-5", wrappers = ["oo7"] },
   { name = "md5", wrappers = [ ] },
 ]
 

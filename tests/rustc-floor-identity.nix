@@ -73,6 +73,8 @@ else if hasInfix "runCommand" nixSrc then
   throw "nix/rustc-floor-check.nix must not use runCommand (bash-in-nix)"
 else if !hasInfix "checkToplevel" nixSrc then
   throw "nix/rustc-floor-check.nix must export checkToplevel"
+else if !hasInfix "checkNamed" nixSrc then
+  throw "nix/rustc-floor-check.nix must export checkNamed"
 else if !hasInfix "store-paths" nixSrc then
   throw "nix/rustc-floor-check.nix must read closureInfo store-paths"
 else if !hasInfix "rustc-floor-mail-vps" flakeSrc then
@@ -80,7 +82,9 @@ else if !hasInfix "rustc-floor-mail-vps" flakeSrc then
 else if hasInfix "rustc-floor-surmount-1" flakeSrc then
   throw "flake.nix must not alias the mail-vps toplevel as rustc-floor-surmount-1"
 else if !hasInfix "checkToplevel" flakeSrc then
-  throw "flake.nix must call checkToplevel for the live mail-vps toplevel"
+  throw "flake.nix must call checkToplevel for explicit mail-vps-eval"
+else if !hasInfix "rustcFloor.checkNamed" flakeSrc then
+  throw "flake.nix ci rustc-floor-mail-vps must call checkNamed"
 else if !hasInfix "import ./tests/rustc-floor-identity.nix" flakeSrc then
   throw "flake.nix must wire tests/rustc-floor-identity.nix"
 else if !hasInfix "import ./tests/rustc-floor-identity-1.99.1.nix" flakeSrc then
@@ -99,14 +103,22 @@ else if !hasInfix "rustc-floor-identity-a1" ciBody then
   throw "checks.x86_64-linux.ci aggregate must include rustc-floor-identity-a1"
 else if !hasInfix "rootPaths = [ toplevel ]" nixSrc then
   throw "checkToplevel must walk the real toplevel via closureInfo rootPaths"
-else if !hasInfix "overlayPkgs.cargo" flakeSrc then
-  throw "flake.nix floor pins must use mkPkgsBare overlay cargo (official-dist 1.100.1)"
-else if !hasInfix "overlayPkgs.rustc-unwrapped" flakeSrc then
-  throw "flake.nix floor pins must use mkPkgsBare overlay rustc-unwrapped"
+else if !hasInfix "rootPaths = roots" nixSrc then
+  throw "checkNamed must walk named derivations via closureInfo rootPaths"
+else if hasInfix "overlayPkgs.cargo" flakeSrc then
+  throw "flake.nix floor pins must not use overlayPkgs.cargo (mkPkgsBare is unoverlaid)"
+else if hasInfix "overlayPkgs.rustc-unwrapped" flakeSrc then
+  throw "flake.nix floor pins must not use overlayPkgs.rustc-unwrapped"
 else if !hasInfix "official-dist-cargo-1.100.1.nix" flakeSrc then
   throw "flake.nix floor pins must call official-dist-cargo-1.100.1.nix"
-else if !hasInfix "mkPkgsBare" flakeSrc then
-  throw "flake.nix floor pins must use mkPkgsBare overlay rustc, not host-channel pkgs.rustc"
+else if !hasInfix "pkgsRustFloor.rustc-unwrapped" flakeSrc then
+  throw "flake.nix floor pins must use pkgsRust rustc-unwrapped"
+else if !hasInfix "mkPkgsRust" flakeSrc then
+  throw "flake.nix floor pins must use mkPkgsRust, not overlayed mkPkgsBare rustc"
+else if
+  hasInfix "name = \"rustc-floor-mail-vps\";\n                  toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel" flakeSrc
+then
+  throw "ci rustc-floor-mail-vps must not instantiate mail-vps toplevel"
 else if !hasInfix "a1-jyzy9hc-1.99.1.txt" floorTests then
   throw "crate dest-tests must fail the A1 1.99.1 listing"
 else if !hasInfix "spoof-1.100.1-wrong-hash.txt" floorTests then
@@ -173,8 +185,8 @@ else if hasInfix "exportReferencesGraph = " nixSrc then
   throw "checkBuildGraph must not use exportReferencesGraph (it pulls in every output of a .drv graph)"
 else if !hasInfix "rustcFloor.checkBuildGraph" flakeSrc then
   throw "flake.nix must call checkBuildGraph for the mail-vps toplevel"
-else if !hasInfix "rustc-floor-mail-vps-build-graph" ciBody then
-  throw "checks.x86_64-linux.ci aggregate must include rustc-floor-mail-vps-build-graph"
+else if hasInfix "rustc-floor-mail-vps-build-graph" ciBody then
+  throw "checks.x86_64-linux.ci must not include rustc-floor-mail-vps-build-graph (mail-vps toplevel)"
 else if
   !hasInfix "rustc-floor-mail-vps-build-graph" pipelineSrc || !hasInfix "PATH_FLAKE_REF" pipelineSrc
 then

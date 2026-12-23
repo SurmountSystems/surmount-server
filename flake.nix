@@ -176,17 +176,14 @@
 
       forAllSystems = f: nixpkgs.lib.genAttrs systems f;
 
-      # Host-channel rustc/cargo are 1.99.1. Overlay rustc, cargo,
-      # rustc-wrapper, rustPlatform, rustPackages, and buildPackages to
-      # 1.100.1 so flake packages (including surmount-deploy-host wrap
-      # PATH) do not leak rustc-wrapper-1.99.1 onto the mail-host.
+      # Unoverlaid host-channel pkgs. Do not apply
+      # nix/horizon-rust-1.100.1-overlay.nix (that overlay poisons glib,
+      # maturin, and nix-2.36.0 off cache.nixos.org). Official-dist cargo
+      # 1.100.1 and rustc 1.100.1 stay on crane / pkgsRust.
       mkPkgsBare =
         system:
         import nixpkgs {
           inherit system;
-          overlays = [
-            (import ./nix/horizon-rust-1.100.1-overlay.nix)
-          ];
         };
 
       # Patched deploy-rs: reactivate last generation runs deploy-rs-activate
@@ -522,7 +519,28 @@
                 glibcHeaderGenOverlay
                 ;
             })
-            ++ hostLocalSurmount2Modules;
+            ++ hostLocalSurmount2Modules
+            ++ [
+              (
+                { lib, ... }:
+                {
+                  # Dest install must not ship hydra cargo-1.100.1
+                  # (python3-3.14.10 in buildInputs). Dest hydra rustfmt
+                  # wraps that cargo on PATH. Official-dist cargo 1.100.1
+                  # and official-dist rustfmt 1.100.1 are dest PATH.
+                  # Do not apply horizon-rust overlay to dest pkgs.
+                  # rust-bindgen-unwrapped calls rustfmt.override
+                  # { asNightly = true; }; official-dist rustfmt keeps
+                  # callPackage override and returns a working rustfmt.
+                  nixpkgs.overlays = lib.mkAfter [
+                    (_final: prev: {
+                      cargo = prev.callPackage ./nix/official-dist-cargo-1.100.1.nix { };
+                      rustfmt = prev.callPackage ./nix/official-dist-rustfmt-1.100.1.nix { };
+                    })
+                  ];
+                }
+              )
+            ];
         };
       };
 
@@ -556,9 +574,9 @@
               ;
           };
           # Inner nix for surmount-deploy-host: nixpkgs nixVersions.nix_2_36
-          # (2.36.0) with its full closure, from mkPkgsBare so its manual
-          # and test builders use rust 1.100.1. mkPkgs does not apply
-          # surmountPins. This does not apply them either.
+          # (2.36.0) with its full closure, from unoverlaid mkPkgsBare so
+          # nix-2.36.0 substitutes. mkPkgs does not apply surmountPins.
+          # This does not apply them either.
           deployHostNix = import ./nix/packages/deploy-host-nix.nix {
             inherit pkgs;
           };
@@ -769,6 +787,16 @@
             type = "app";
             program = "${self.packages.${system}.e2e-host}/bin/surmount-e2e-host";
           };
+          # Eval-time dest-eval (same import as checks.dest-eval-contracts).
+          # Program is coreutils true so nix run needs no wrap drv at max-jobs 0.
+          dest-eval-contracts =
+            let
+              result = import ./tests/dest-eval-contracts.nix { flake = self; };
+            in
+            {
+              type = "app";
+              program = builtins.seq result "${(mkPkgsBare system).coreutils}/bin/true";
+            };
           surmount-private-data = {
             type = "app";
             program = "${self.packages.${system}.surmount-private-data}/bin/surmount-private-data";
@@ -1315,17 +1343,13 @@
                 echo ok > "$out/ok"
               '';
 
-          # Ban sha1/md5 *crate names* in the lockfile (no cargo metadata).
-          # deny.toml is the human/cargo-deny config for a full shell.
-          cargo-deny-bans = pkgs.runCommand "surmount-cargo-deny-bans" { } ''
-            set -euo pipefail
-            if grep -E '^name = "(sha1|sha-1|md5|md-5)"$' ${./Cargo.lock}; then
-              echo "banned hasher crate name in Cargo.lock" >&2
-              exit 1
-            fi
-            mkdir -p "$out"
-            echo ok > "$out/ok"
-          '';
+          # Ban sha1/sha-1/md5 crate names in Cargo.lock. md-5 only as an
+          # oo7 wrap (deny.toml). Pure Nix fromTOML. Zero bash.
+          cargo-deny-bans =
+            let
+              result = import ./tests/cargo-deny-bans.nix;
+            in
+            builtins.toFile "surmount-cargo-deny-bans" result;
 
           nix-fmt-check =
             pkgs.runCommand "nix-fmt-check"
@@ -1373,11 +1397,12 @@
               '';
             });
 
-          # Realized mail-vps sw/bin/rg (ripgrep 16.0.0). Instantiates the
+          # Realized generic mkPkgsBare rg 16.0.0. Does not instantiate
           # mail-vps toplevel. t75 in module-eval is eval-only.
           mail-host-ripgrep = import ./tests/mail-host-ripgrep.nix {
-            inherit pkgs;
-            toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel;
+            pkgs = mkPkgsBare system;
+            ripgrep = (mkPkgsBare system).ripgrep;
+            mailVpsRipgrepVersion = self.nixosConfigurations.mail-vps.pkgs.ripgrep.version;
           };
 
           # Joined toolchain cargo --version starts with cargo 1.100.1 (.
@@ -1386,12 +1411,12 @@
             inherit pkgs rustToolchain;
           };
 
-          # rustc/cargo/rustc-wrapper must match mkPkgsBare overlay rustc
-          # 1.100.1 and official-dist-cargo-1.100.1.nix cargo by store-path
-          # identity, not version strings. One live check walks the mail-vps
-          # nixosConfiguration toplevel (deployed to host surmount-1) via
-          # pkgs.closureInfo store-paths. Horizon dest-eval of dest-tests
-          # does not instantiate that toplevel.
+          # rustc/cargo/rustc-wrapper must match pkgsRust rustc 1.100.1 and
+          # official-dist-cargo-1.100.1.nix cargo by store-path identity,
+          # not version strings. ci rustc-floor-mail-vps walks named crane
+          # package wraps via checkNamed. checkToplevel stays for explicit
+          # mail-vps-eval (not in ci). Horizon dest-eval of dest-tests does
+          # not instantiate that toplevel.
           rustcFloor = import ./nix/rustc-floor-check.nix {
             inherit
               lib
@@ -1407,12 +1432,23 @@
             };
           };
 
-          overlayPkgs = mkPkgsBare system;
-          rustcFloorPins = {
-            pinnedRustc = overlayPkgs.rustc-unwrapped;
-            pinnedCargo = overlayPkgs.cargo;
-            pinnedRustcWrapper = overlayPkgs.rustc;
+          pkgsRustFloor = mkPkgsRust system;
+          officialDistCargo = import ./nix/horizon-substitutable-cargo.nix {
+            cargo = (mkPkgsBare system).callPackage ./nix/official-dist-cargo-1.100.1.nix { };
           };
+          rustcFloorPins = {
+            pinnedRustc = pkgsRustFloor.rustc-unwrapped;
+            pinnedCargo = officialDistCargo;
+            pinnedRustcWrapper = pkgsRustFloor.rustc;
+          };
+
+          dest-eval-contracts =
+            let
+              result = import ./tests/dest-eval-contracts.nix { flake = self; };
+            in
+            # Eval-time store path so dest-eval can nix build with max-jobs 0
+            # (writeText is a local derivation and cannot build at 0 jobs).
+            builtins.toFile "dest-eval-contracts" result;
 
           rustc-floor-identity =
             let
@@ -1480,17 +1516,11 @@
           # wraps is pinned. Host-local services (qemu-ga, splora) are in
           # the graph when the flake source has host-local: the deploy
           # pipeline builds this check from the staged path: flake.
-          pkgsRustFloor = mkPkgsRust system;
           mailVpsPkgs = self.nixosConfigurations.mail-vps.pkgs;
           rustcFloorBuildGraphPins = [
-            overlayPkgs.rustc-unwrapped
-            overlayPkgs.rustc
-            overlayPkgs.cargo
-            overlayPkgs.clippy
-            overlayPkgs.rustfmt
             pkgsRustFloor.rustc-unwrapped
             pkgsRustFloor.rustc
-            pkgsRustFloor.cargo
+            officialDistCargo
             pkgsRustFloor.clippy
             pkgsRustFloor.rustfmt
             rustToolchain.passthru.cargo
@@ -1512,21 +1542,38 @@
 
           rustc-floor-mail-vps =
             if system == "x86_64-linux" then
-              rustcFloor.checkToplevel (
+              rustcFloor.checkNamed (
                 {
                   name = "rustc-floor-mail-vps";
-                  toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel;
+                  roots = [
+                    self.packages.${system}.management-ui
+                    self.packages.${system}.surmount-rustc-floor-check
+                    self.packages.${system}.surmount-deploy-host
+                  ];
                 }
                 // rustcFloorPins
               )
             else
               pkgs.writeText "rustc-floor-mail-vps-skip" "skip";
 
+          # Explicit mail-vps floor (not in ci). Instantiates mail-vps toplevel.
+          rustc-floor-mail-vps-eval =
+            if system == "x86_64-linux" then
+              rustcFloor.checkToplevel (
+                {
+                  name = "rustc-floor-mail-vps-eval";
+                  toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel;
+                }
+                // rustcFloorPins
+              )
+            else
+              pkgs.writeText "rustc-floor-mail-vps-eval-skip" "skip";
+
           # Fast CI aggregate: rust quality + module contracts + nixfmt.
           # Excludes mail-vm-test, stalwart FODs, host e2e.
-          # Instantiates mail-vps toplevel for t75 sw/bin/rg, for
-          # rustc-floor-mail-vps via pkgs.closureInfo store-paths, and for
-          # rustc-floor-mail-vps-build-graph via its .drv graph.
+          # Inspects named derivations (ripgrep 16.0.0, rustc/cargo floor of
+          # package wraps). Does not instantiate mail-vps toplevel.
+          # Full mail-vps stays checks.x86_64-linux.mail-vps-eval.
           ci = pkgs.releaseTools.aggregate {
             name = "surmount-ci";
             constituents = [
@@ -1541,8 +1588,8 @@
               rustc-floor-identity
               rustc-floor-identity-a1
               rustc-floor-mail-vps
+              dest-eval-contracts
               self.packages.${system}.surmount-rustc-floor-check
-              rustc-floor-mail-vps-build-graph
               stalwart-mail-v1-pin
               rustcFloor.graphFixtureCheck
               module-eval-contract
@@ -1594,9 +1641,11 @@
           rustc-floor-listing-fixture = rustcFloor.listingFixtureCheck;
           rustc-floor-build-graph-fixture = rustcFloor.graphFixtureCheck;
           inherit
+            dest-eval-contracts
             rustc-floor-identity
             rustc-floor-identity-a1
             rustc-floor-mail-vps
+            rustc-floor-mail-vps-eval
             rustc-floor-mail-vps-build-graph
             lzbt-systemd-rustc-1-100-1
             lean4-no-subfloor-bins

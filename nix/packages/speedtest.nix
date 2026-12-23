@@ -3,14 +3,14 @@
 # nix run .#speedtest
 {
   ookla-speedtest,
-  makeWrapper,
+  makeBinaryWrapper,
   symlinkJoin,
 }:
 symlinkJoin {
   pname = "speedtest";
   name = "speedtest";
   paths = [ ookla-speedtest ];
-  nativeBuildInputs = [ makeWrapper ];
+  nativeBuildInputs = [ makeBinaryWrapper ];
   postBuild = ''
     wrapProgram $out/bin/speedtest \
       --add-flags "--accept-license" \

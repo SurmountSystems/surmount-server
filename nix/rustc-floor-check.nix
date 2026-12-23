@@ -28,15 +28,20 @@
 #   rustcFloor = import ./nix/rustc-floor-check.nix {
 #     inherit lib pkgs craneLib commonArgs cargoArtifacts;
 #   };
-#   rustcFloor.checkToplevel {
+#   rustcFloor.checkNamed {
 #     name = "rustc-floor-mail-vps";
+#     roots = [ self.packages.${system}.management-ui ... ];
+#     inherit pinnedRustc pinnedCargo pinnedRustcWrapper;
+#   };
+#   rustcFloor.checkToplevel {
+#     name = "rustc-floor-mail-vps-eval";
 #     toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel;
 #     inherit pinnedRustc pinnedCargo pinnedRustcWrapper;
 #   };
 #   rustcFloor.checkBuildGraph {
 #     name = "rustc-floor-mail-vps-build-graph";
 #     toplevel = self.nixosConfigurations.mail-vps.config.system.build.toplevel;
-#     pinnedRoots = [ overlayPkgs.rustc-unwrapped overlayPkgs.cargo ... ];
+#     pinnedRoots = [ pkgsRustFloor.rustc-unwrapped officialDistCargo ... ];
 #   };
 {
   lib,
@@ -122,6 +127,28 @@ let
       allowed = allowedListing;
     };
 
+  checkNamed =
+    {
+      name,
+      roots,
+      pinnedRustc,
+      pinnedCargo,
+      pinnedRustcWrapper,
+    }:
+    let
+      allowedListing = pkgs.writeText "rustc-floor-allowed.txt" ''
+        ${pinnedRustc}
+        ${pinnedCargo}
+        ${pinnedRustcWrapper}
+      '';
+      closure = pkgs.closureInfo { rootPaths = roots; };
+    in
+    checkListing {
+      inherit name;
+      listing = "${closure}/store-paths";
+      allowed = allowedListing;
+    };
+
   floorVersion = "1.100.1";
   # The .drv itself as a plain input, not its outputs: the build sandbox
   # gets the .drv closure (every input .drv file) and nothing is built.
@@ -170,6 +197,7 @@ in
     listingFixtureCheck
     graphFixtureCheck
     checkToplevel
+    checkNamed
     checkBuildGraph
     ;
 }

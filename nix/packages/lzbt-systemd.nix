@@ -67,9 +67,10 @@ craneLib'.buildPackage (
     inherit cargoArtifacts;
     cargoTestExtraArgs = "-p lzbt-systemd";
     postInstall = ''
-      makeWrapper $out/bin/lzbt-systemd $out/bin/lzbt \
+      wrapProgram $out/bin/lzbt-systemd \
         --prefix PATH : ${wrapPath} \
         --set LANZABOOTE_STUB ${stub}/bin/lanzaboote_stub.efi
+      ln -sfn lzbt-systemd $out/bin/lzbt
     '';
     passthru = {
       rustc = pkgsRust.rustc;

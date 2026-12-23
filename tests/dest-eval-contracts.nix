@@ -1,0 +1,101 @@
+# Dest-eval gate: import dest-eval files once and concatenate tokens.
+# One dest nix build: .#checks.x86_64-linux.dest-eval-contracts
+# Do not dest-eval module-eval-contract separately.
+# Optional dest-evals use pathExists so this file does not wait on
+# other writers. Existing siblings are required toToken loads.
+# A red sibling dest-eval throws. Do not tryEval-swallow.
+#
+#   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
+#
+# Instantiate only. Do not just deploy.
+{
+  flake ? builtins.getFlake (toString ./..),
+}:
+let
+  pkgs = flake.inputs.nixpkgs.legacyPackages.x86_64-linux;
+  lib = pkgs.lib;
+
+  toToken =
+    value:
+    if builtins.isString value then
+      value
+    else if builtins.isAttrs value && value ? ok then
+      value.ok
+    else if builtins.isAttrs value && value ? binaryTarball then
+      "nix-pin-ok"
+    else if builtins.isAttrs value && value ? destHostAware then
+      "gccarch-host-aware-ok"
+    else if builtins.isAttrs value && (value.type or null) == "derivation" then
+      value.name
+    else if builtins.isAttrs value then
+      throw "dest-eval-contracts: dest-eval attrset has no token"
+    else
+      throw "dest-eval-contracts: dest-eval did not return a token";
+
+  load =
+    path:
+    let
+      # Sibling dest-evals call getFlake on toString ./.. of the flake
+      # store copy (unlocked). Pass the in-eval flake. currentSystem is
+      # missing in pure dest-eval; dest is x86_64-linux.
+      raw = builtins.scopedImport {
+        builtins = builtins // {
+          getFlake = _: flake;
+          currentSystem = "x86_64-linux";
+        };
+      } path;
+      # scram takes { self, pkgs, lib }. { flake }: files reject extra
+      # attrs. Pass only formals from the richer set.
+      callArgs = {
+        inherit flake pkgs lib;
+        self = flake;
+      };
+    in
+    if builtins.isFunction raw then
+      raw (builtins.intersectAttrs (builtins.functionArgs raw) callArgs)
+    else
+      raw;
+
+  optionalToken = rel: if !(builtins.pathExists rel) then "" else toToken (load rel);
+
+  pin = toToken (load ./nix-pin.nix);
+  identity = toToken (load ./rustc-floor-identity.nix);
+  identityA1 =
+    let
+      r = builtins.tryEval (load ./rustc-floor-identity-1.99.1.nix);
+    in
+    if r.success then
+      throw "tests/rustc-floor-identity-1.99.1.nix must throw"
+    else
+      "rustc-floor-identity-a1-throws";
+  testdata = toToken (load ./surmount-rustc-floor-check-src-testdata.nix);
+  package = toToken (load ./surmount-2-rustc-floor-check-package.nix);
+  lzbt = toToken (load ./lzbt-systemd-rustc-1.100.1.nix);
+  busRelay = toToken (load ./bus-relay-surmount-2.nix);
+  storeMigrate = toToken (load ./stalwart-store-migrate.nix);
+  cargo = toToken (load ./horizon-deploy-dry-run-app-cargo.nix);
+  auditable = toToken (load ./official-dist-cargo-auditable.nix);
+  mkpkgsbare = toToken (load ./mkpkgsbare-no-rust-overlay.nix);
+  gccarch = optionalToken ./gccarch-host-aware.nix;
+  scram = optionalToken ./scram-avail-floor.nix;
+  wraps = optionalToken ./make-binary-wrapper.nix;
+  pythonZero = optionalToken ./runtime-python-zero.nix;
+  parts = builtins.filter (p: p != "") [
+    pin
+    identity
+    identityA1
+    testdata
+    package
+    lzbt
+    busRelay
+    storeMigrate
+    cargo
+    auditable
+    mkpkgsbare
+    gccarch
+    scram
+    wraps
+    pythonZero
+  ];
+in
+builtins.concatStringsSep " " parts

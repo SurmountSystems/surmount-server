@@ -2,27 +2,50 @@
 # Refuse host-channel 1.99.1 (A1 wrap PATH leak), unsigned nixpkgs-rust
 # cargo 4w7i8bjh (hydra 404), from-source dzcqnhga, and python3-*-env.drv.
 # Official-dist cargo is named cargo-1.100.1; that name is required.
-# mkPkgsBare must apply nix/horizon-rust-1.100.1-overlay.nix.
-# Crate rustc stays nixpkgs-rust 1.100.1. Mail-host overlay is separate.
+# mkPkgsBare must NOT apply nix/horizon-rust-1.100.1-overlay.nix.
+# Wrap PATH cargo stays official-dist 1.100.1 (crane-rust / rust-toolchain
+# / pkgsRust). Overlay file stays on disk. Mail-host overlay is separate.
 #
-#   nix --option builders '' --option max-jobs 0 eval --impure --raw --file tests/horizon-deploy-dry-run-app-cargo.nix
+#   nix --option builders '' --option max-jobs 0 eval --impure --raw --expr 'import ./tests/horizon-deploy-dry-run-app-cargo.nix {}'
 #
 # Instantiate only. Do not nix build. Do not just deploy. Do not
 # just deploy-dry-run. Do not vendor --store.
+{
+  flake ? builtins.getFlake (toString ./..),
+}:
 let
-  hasInfix = needle: hay: builtins.replaceStrings [ needle ] [ "" ] hay != hay;
+  id = import ./rustc-floor-identity-lib.nix;
+  inherit (id) hasInfix afterFirst beforeFirst;
 
-  flake = builtins.getFlake (toString ./..);
   system = "x86_64-linux";
   pkg = flake.packages.${system}.surmount-deploy-host;
-  app = flake.apps.${system}.deploy-dry-run;
+  app = flake.apps.${system}."deploy-dry-run";
   cargo = pkg.horizonCargo or (throw "surmount-deploy-host passthru.horizonCargo missing");
   cargoOut = builtins.unsafeDiscardStringContext (toString cargo.outPath);
   cargoName = cargo.name or "";
   cargoVersion = cargo.version or "";
-  wrapDrv = builtins.unsafeDiscardStringContext (builtins.readFile pkg.drvPath);
+  # Pure dest-eval cannot readFile a store .drv. Flatten drvPath, context,
+  # and drvAttrs strings (PATH, args, input drv names).
+  flattenText =
+    v:
+    if builtins.isString v then
+      [ (builtins.unsafeDiscardStringContext v) ]
+    else if builtins.isList v then
+      builtins.concatMap flattenText v
+    else if builtins.isAttrs v && v ? drvPath then
+      [ (builtins.unsafeDiscardStringContext (toString v.drvPath)) ]
+    else
+      [ ];
+  drvText =
+    drv:
+    builtins.concatStringsSep " " (
+      [ (builtins.unsafeDiscardStringContext (toString drv.drvPath)) ]
+      ++ flattenText (builtins.attrValues (drv.drvAttrs or { }))
+      ++ builtins.attrNames (builtins.getContext (toString drv.drvPath))
+    );
+  wrapDrv = drvText pkg;
   unwrapped = pkg.unwrapped or (throw "surmount-deploy-host passthru.unwrapped missing");
-  unwrappedDrv = builtins.unsafeDiscardStringContext (builtins.readFile unwrapped.drvPath);
+  unwrappedDrv = drvText unwrapped;
   craneText = builtins.readFile ../nix/crane-rust.nix;
   wrapText = builtins.readFile ../nix/packages/surmount-deploy-host.nix;
   helperText = builtins.readFile ../nix/horizon-substitutable-cargo.nix;
@@ -30,13 +53,16 @@ let
   justText = builtins.readFile ../justfile;
   flakeText = builtins.readFile ../flake.nix;
   overlayText = builtins.readFile ../nix/horizon-rust-1.100.1-overlay.nix;
-  overlaid = import flake.inputs.nixpkgs {
+  mkPkgsBareBody = beforeFirst "mkPatchedDeployRs" (afterFirst "mkPkgsBare =" flakeText);
+  pkgsRust = import flake.inputs.nixpkgs-rust { inherit system; };
+  overlayOnDisk = import flake.inputs.nixpkgs {
     inherit system;
     overlays = [ (import ../nix/horizon-rust-1.100.1-overlay.nix) ];
   };
-  overlaidRustcVersion = overlaid.rustc.version;
-  overlaidCargoPname = overlaid.cargo.pname or "";
-  overlaidCargoVersion = overlaid.cargo.version;
+  overlayRustcVersion = overlayOnDisk.rustc.version;
+  overlayCargoPname = overlayOnDisk.cargo.pname or "";
+  overlayCargoVersion = overlayOnDisk.cargo.version;
+  pkgsRustVersion = pkgsRust.rustc.version;
 
   listsPythonEnv = text: hasInfix "python3-" text && hasInfix "-env.drv" text;
   listsFromSource = text: hasInfix "dzcqnhga" text;
@@ -52,8 +78,8 @@ if !hasInfix "self.packages.\${system}.surmount-deploy-host" appsText then
   throw "just-recipe-apps.nix must wrap self.packages.\${system}.surmount-deploy-host"
 else if !hasInfix "nix run --builders '' .#deploy-dry-run -- \"$@\"" justText then
   throw "justfile deploy-dry-run line must stay nix run --builders '' .#deploy-dry-run -- \"$@\""
-else if !hasInfix "horizon-rust-1.100.1-overlay.nix" flakeText then
-  throw "mkPkgsBare must apply nix/horizon-rust-1.100.1-overlay.nix"
+else if hasInfix "horizon-rust-1.100.1-overlay.nix" mkPkgsBareBody then
+  throw "mkPkgsBare overlays must omit nix/horizon-rust-1.100.1-overlay.nix"
 else if !hasInfix "rustc-wrapper" overlayText then
   throw "horizon rust overlay must assign rustc-wrapper"
 else if !hasInfix "rustPackages" overlayText then
@@ -64,6 +90,12 @@ else if hasInfix "cargo = pkgsRust.cargo" craneText then
   throw "crane-rust.nix must not overlay nixpkgs-rust cargo (4w7i8bjh hydra 404)"
 else if !hasInfix "horizon-substitutable-cargo.nix" craneText then
   throw "crane-rust.nix must fail-closed through horizon-substitutable-cargo.nix"
+else if !hasInfix "pkgsRust.clippy" craneText then
+  throw "crane-rust.nix must take clippy from pkgsRust"
+else if !hasInfix "pkgsRust.rustfmt" craneText then
+  throw "crane-rust.nix must take rustfmt from pkgsRust"
+else if !hasInfix "pkgsRust.cargo-auditable" craneText then
+  throw "crane-rust.nix must take cargo-auditable from pkgsRust"
 else if !hasInfix "horizon-substitutable-cargo.nix" wrapText then
   throw "surmount-deploy-host.nix must fail-closed through horizon-substitutable-cargo.nix"
 else if !hasInfix "official-dist-cargo-1.100.1.nix" wrapText then
@@ -92,12 +124,14 @@ else if
   listsPythonEnv unwrappedDrv || listsFromSource unwrappedDrv || listsFloor199 unwrappedDrv
 then
   throw "surmount-deploy-host unwrapped drv still plans python3-*-env.drv, dzcqnhga, or 1.99.1 rustc/cargo/wrapper"
-else if overlaidRustcVersion != "1.100.1" then
-  throw ("mkPkgsBare overlay rustc.version is not 1.100.1: " + overlaidRustcVersion)
-else if overlaidCargoPname != "cargo" then
-  throw ("mkPkgsBare overlay cargo.pname is not cargo: " + overlaidCargoPname)
-else if overlaidCargoVersion != "1.100.1" then
-  throw ("mkPkgsBare overlay cargo.version is not 1.100.1: " + overlaidCargoVersion)
+else if pkgsRustVersion != "1.100.1" then
+  throw ("pkgsRust rustc.version is not 1.100.1: " + pkgsRustVersion)
+else if overlayRustcVersion != "1.100.1" then
+  throw ("overlay-on-disk rustc.version is not 1.100.1: " + overlayRustcVersion)
+else if overlayCargoPname != "cargo" then
+  throw ("overlay-on-disk cargo.pname is not cargo: " + overlayCargoPname)
+else if overlayCargoVersion != "1.100.1" then
+  throw ("overlay-on-disk cargo.version is not 1.100.1: " + overlayCargoVersion)
 else if
   !(hasInfix "/bin/surmount-deploy-host" program || hasInfix "surmount-just-recipe-apps" program)
 then
@@ -106,6 +140,6 @@ else
   "horizon-deploy-dry-run-app-cargo-ok cargo="
   + cargoOut
   + " rustc.version="
-  + overlaidRustcVersion
+  + pkgsRustVersion
   + " cargo.pname="
-  + overlaidCargoPname
+  + overlayCargoPname

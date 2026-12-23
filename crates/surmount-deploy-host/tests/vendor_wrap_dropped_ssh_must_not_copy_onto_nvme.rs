@@ -101,24 +101,20 @@ fn recipe_body(just: &str, name: &str) -> String {
 }
 
 fn child_nix_wrapper(app: &str) -> &str {
-    let start = app
-        .find("childNix = pkgs.writeShellScriptBin \"nix\"")
-        .unwrap_or_else(|| {
-            panic!("deploy-app.nix must wrap vendor child nix; unique remaining {UNIQUE_REMAINING}")
-        });
+    let start = app.find("recaptureChildNix =").unwrap_or_else(|| {
+        panic!("deploy-app.nix must recapture child nix; unique remaining {UNIQUE_REMAINING}")
+    });
     let after = &app[start..];
-    let end = after.find("childNixInstantiate").unwrap_or(after.len());
+    let end = after.find("recaptureNixInstantiate").unwrap_or(after.len());
     &after[..end]
 }
 
 fn child_ssh_wrapper(app: &str) -> &str {
-    let start = app
-        .find("childSsh = pkgs.writeShellScriptBin \"ssh\"")
-        .unwrap_or_else(|| {
-            panic!("deploy-app.nix must wrap vendor child ssh; unique remaining {UNIQUE_REMAINING}")
-        });
+    let start = app.find("recaptureChildSsh =").unwrap_or_else(|| {
+        panic!("deploy-app.nix must recapture child ssh; unique remaining {UNIQUE_REMAINING}")
+    });
     let after = &app[start..];
-    let end = after.find("childNixPath").unwrap_or(after.len());
+    let end = after.find("recaptureExec").unwrap_or(after.len());
     &after[..end]
 }
 

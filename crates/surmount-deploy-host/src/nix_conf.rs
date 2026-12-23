@@ -10,6 +10,67 @@
 /// into `system-features` on `nix config show`.
 pub(crate) const GCCARCH_X86_64_V3: &str = "gccarch-x86-64-v3";
 
+/// Feature dest (x86-64-v4) requires in addition to [`GCCARCH_X86_64_V3`].
+pub(crate) const GCCARCH_X86_64_V4: &str = "gccarch-x86-64-v4";
+
+/// Mail-vps daemon and client jobs. Cap 32.
+pub(crate) const MAIL_VPS_JOBS: &str = "32";
+
+/// Dest daemon jobs. Dest clients use [`DEST_CLIENT_JOBS`] (0 = Nix auto).
+pub(crate) const DEST_DAEMON_JOBS: &str = "80";
+
+/// Dest Nix client jobs. Never 32. 0 means Nix auto on dest cores.
+pub(crate) const DEST_CLIENT_JOBS: &str = "0";
+
+/// Which host gccarch bootstrap and child nix wrappers target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GccarchHost {
+    MailVps,
+    Dest,
+}
+
+/// extra-system-features tokens for child nix `--option`.
+pub(crate) fn extra_system_features(host: GccarchHost) -> &'static str {
+    match host {
+        GccarchHost::Dest => "gccarch-x86-64-v3 gccarch-x86-64-v4",
+        GccarchHost::MailVps => GCCARCH_X86_64_V3,
+    }
+}
+
+/// Daemon nix.conf max-jobs / cores for gccarch rewrite.
+pub(crate) fn daemon_jobs(host: GccarchHost) -> &'static str {
+    match host {
+        GccarchHost::Dest => DEST_DAEMON_JOBS,
+        GccarchHost::MailVps => MAIL_VPS_JOBS,
+    }
+}
+
+/// Child nix `--option max-jobs` / `--option cores`.
+pub(crate) fn client_jobs(host: GccarchHost) -> &'static str {
+    match host {
+        GccarchHost::Dest => DEST_CLIENT_JOBS,
+        GccarchHost::MailVps => MAIL_VPS_JOBS,
+    }
+}
+
+/// Dest when the blob names surmount-2. Mail-vps otherwise.
+pub(crate) fn host_from_blob(blob: &str) -> GccarchHost {
+    if blob.contains("surmount-2") {
+        GccarchHost::Dest
+    } else {
+        GccarchHost::MailVps
+    }
+}
+
+/// Dest when flake attr, node, host, or /etc/hostname names surmount-2.
+pub(crate) fn detect_gccarch_host() -> GccarchHost {
+    let attr = std::env::var("SURMOUNT_DEPLOY_FLAKE_ATTR").unwrap_or_default();
+    let node = std::env::var("SURMOUNT_DEPLOY_RS_NODE").unwrap_or_default();
+    let host = std::env::var("SURMOUNT_DEPLOY_HOST").unwrap_or_default();
+    let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+    host_from_blob(&format!("{attr} {node} {host} {hostname}"))
+}
+
 /// Remote-builder feature. The bootstrap must not drop it.
 /// The shell driver inlines the same token. This const is the Rust
 /// oracle the unit tests compare against, so a lib-only clippy build
@@ -56,10 +117,17 @@ impl GccarchConfDecision {
 /// The `system-features` line text is copied unchanged.
 #[cfg(test)]
 pub(crate) fn bootstrap_gccarch_conf(conf: &str) -> GccarchConfDecision {
+    bootstrap_gccarch_conf_for(conf, GccarchHost::MailVps)
+}
+
+/// Dest writes daemon jobs 80 and extra v3 plus v4. Mail-vps writes 32 and v3.
+#[cfg(test)]
+pub(crate) fn bootstrap_gccarch_conf_for(conf: &str, host: GccarchHost) -> GccarchConfDecision {
     let lines = conf_lines(conf);
     if last_system_features_value(&lines).is_some_and(|value| value_has_arch(&value)) {
         return GccarchConfDecision::LeaveUnchanged;
     }
+    let jobs = daemon_jobs(host);
     let mut out = String::new();
     let mut saw_extra = false;
     let mut saw_jobs = false;
@@ -67,14 +135,14 @@ pub(crate) fn bootstrap_gccarch_conf(conf: &str) -> GccarchConfDecision {
     for line in &lines {
         if assignment_key(line) == Some("extra-system-features") {
             saw_extra = true;
-            out.push_str(&rewrite_extra_line(line));
+            out.push_str(&rewrite_extra_line(line, host));
             out.push('\n');
         } else if assignment_key(line) == Some("max-jobs") {
             saw_jobs = true;
-            out.push_str("max-jobs = 32\n");
+            out.push_str(&format!("max-jobs = {jobs}\n"));
         } else if assignment_key(line) == Some("cores") {
             saw_cores = true;
-            out.push_str("cores = 32\n");
+            out.push_str(&format!("cores = {jobs}\n"));
         } else {
             out.push_str(line);
             out.push('\n');
@@ -85,13 +153,17 @@ pub(crate) fn bootstrap_gccarch_conf(conf: &str) -> GccarchConfDecision {
         out.push_str(SURMOUNT_REMOTE);
         out.push(' ');
         out.push_str(GCCARCH_X86_64_V3);
+        if host == GccarchHost::Dest {
+            out.push(' ');
+            out.push_str(GCCARCH_X86_64_V4);
+        }
         out.push('\n');
     }
     if !saw_jobs {
-        out.push_str("max-jobs = 32\n");
+        out.push_str(&format!("max-jobs = {jobs}\n"));
     }
     if !saw_cores {
-        out.push_str("cores = 32\n");
+        out.push_str(&format!("cores = {jobs}\n"));
     }
     GccarchConfDecision::Rewrite(out)
 }
@@ -168,7 +240,7 @@ fn value_has_arch(value: &str) -> bool {
 }
 
 #[cfg(test)]
-fn ensure_extra_tokens(value: &str) -> String {
+fn ensure_extra_tokens(value: &str, host: GccarchHost) -> String {
     let mut toks = ascii_ws_tokens(value);
     if !toks.iter().any(|tok| tok == SURMOUNT_REMOTE) {
         toks.push(SURMOUNT_REMOTE.to_string());
@@ -176,16 +248,19 @@ fn ensure_extra_tokens(value: &str) -> String {
     if !toks.iter().any(|tok| tok == GCCARCH_X86_64_V3) {
         toks.push(GCCARCH_X86_64_V3.to_string());
     }
+    if host == GccarchHost::Dest && !toks.iter().any(|tok| tok == GCCARCH_X86_64_V4) {
+        toks.push(GCCARCH_X86_64_V4.to_string());
+    }
     toks.join(" ")
 }
 
 #[cfg(test)]
-fn rewrite_extra_line(line: &str) -> String {
+fn rewrite_extra_line(line: &str, host: GccarchHost) -> String {
     let eq = line
         .find('=')
         .expect("extra-system-features assignment has '='");
     let prefix = &line[..eq];
-    let tokens = ensure_extra_tokens(&line[eq + 1..]);
+    let tokens = ensure_extra_tokens(&line[eq + 1..], host);
     format!("{prefix}= {tokens}")
 }
 
@@ -323,6 +398,21 @@ deploy_host_ensure_extra_tokens() {
       out="$out $deploy_host_gccarch_feature"
     fi
   fi
+  if [ -n "$deploy_host_gccarch_v4" ]; then
+    has_v4=0
+    for tok in $out; do
+      if [ "$tok" = "$deploy_host_gccarch_v4" ]; then
+        has_v4=1
+      fi
+    done
+    if [ "$has_v4" -eq 0 ]; then
+      if [ -z "$out" ]; then
+        out=$deploy_host_gccarch_v4
+      else
+        out="$out $deploy_host_gccarch_v4"
+      fi
+    fi
+  fi
   printf '%s' "$out"
 }
 
@@ -337,6 +427,8 @@ deploy_host_rewrite_extra_line() {
 deploy_host_rewrite_conf() {
   src=$1
   dest=$2
+  : "${deploy_host_jobs:=32}"
+  : "${deploy_host_gccarch_v4:=}"
   tmp=$(mktemp "${dest}.XXXXXX") || return 1
   found_extra=0
   found_jobs=0
@@ -348,22 +440,26 @@ deploy_host_rewrite_conf() {
       printf '%s\n' "$(deploy_host_rewrite_extra_line "$line")" >> "$tmp"
     elif [ "$k" = max-jobs ]; then
       found_jobs=1
-      printf '%s\n' "max-jobs = 32" >> "$tmp"
+      printf '%s\n' "max-jobs = $deploy_host_jobs" >> "$tmp"
     elif [ "$k" = cores ]; then
       found_cores=1
-      printf '%s\n' "cores = 32" >> "$tmp"
+      printf '%s\n' "cores = $deploy_host_jobs" >> "$tmp"
     else
       printf '%s\n' "$line" >> "$tmp"
     fi
   done < "$src"
+  extra_line="extra-system-features = surmount-remote $deploy_host_gccarch_feature"
+  if [ -n "$deploy_host_gccarch_v4" ]; then
+    extra_line="$extra_line $deploy_host_gccarch_v4"
+  fi
   if [ "$found_extra" -eq 0 ]; then
-    printf '%s\n' "extra-system-features = surmount-remote $deploy_host_gccarch_feature" >> "$tmp"
+    printf '%s\n' "$extra_line" >> "$tmp"
   fi
   if [ "$found_jobs" -eq 0 ]; then
-    printf '%s\n' "max-jobs = 32" >> "$tmp"
+    printf '%s\n' "max-jobs = $deploy_host_jobs" >> "$tmp"
   fi
   if [ "$found_cores" -eq 0 ]; then
-    printf '%s\n' "cores = 32" >> "$tmp"
+    printf '%s\n' "cores = $deploy_host_jobs" >> "$tmp"
   fi
   if ! cat "$tmp" > "$dest"; then
     rm -f "$tmp"
@@ -481,8 +577,10 @@ fi
 /// no such key. The show output for `system-features` already includes
 /// extra tokens.
 pub(crate) fn gccarch_bootstrap_remote() -> String {
+    let mail_jobs = daemon_jobs(GccarchHost::MailVps);
+    let dest_jobs = daemon_jobs(GccarchHost::Dest);
     format!(
-        "set +e\ndeploy_host_gccarch_feature={GCCARCH_X86_64_V3}\ndeploy_host_run_nix_conf={RUN_NIX_CONF}\n{SHELL_FUNCTIONS}\n{SHELL_DRIVER}"
+        "set +e\ndeploy_host_gccarch_feature={GCCARCH_X86_64_V3}\ndeploy_host_jobs={mail_jobs}\ndeploy_host_gccarch_v4=\nif printf '%s' \"$(cat /etc/hostname 2>/dev/null || true) ${{SURMOUNT_DEPLOY_FLAKE_ATTR:-}} ${{SURMOUNT_DEPLOY_RS_NODE:-}} ${{SURMOUNT_DEPLOY_HOST:-}}\" | grep -q surmount-2; then\n  deploy_host_jobs={dest_jobs}\n  deploy_host_gccarch_v4={GCCARCH_X86_64_V4}\nfi\ndeploy_host_run_nix_conf={RUN_NIX_CONF}\n{SHELL_FUNCTIONS}\n{SHELL_DRIVER}"
     )
 }
 
@@ -853,5 +951,86 @@ system-features = nixos-test benchmark big-parallel kvm gccarch-x86-64-v3\n";
             "already-advertised feature must not restart nix-daemon"
         );
         assert_eq!(script.matches("systemctl restart nix-daemon").count(), 1);
+    }
+
+    #[test]
+    fn dest_extra_system_features_lists_v3_and_v4() {
+        assert_eq!(
+            extra_system_features(GccarchHost::Dest),
+            "gccarch-x86-64-v3 gccarch-x86-64-v4"
+        );
+        assert_eq!(
+            extra_system_features(GccarchHost::MailVps),
+            GCCARCH_X86_64_V3
+        );
+        assert!(!extra_system_features(GccarchHost::MailVps).contains(GCCARCH_X86_64_V4));
+    }
+
+    #[test]
+    fn dest_client_jobs_are_zero_mail_stays_32() {
+        assert_eq!(client_jobs(GccarchHost::Dest), DEST_CLIENT_JOBS);
+        assert_eq!(client_jobs(GccarchHost::Dest), "0");
+        assert_eq!(client_jobs(GccarchHost::MailVps), MAIL_VPS_JOBS);
+        assert_eq!(client_jobs(GccarchHost::MailVps), "32");
+    }
+
+    #[test]
+    fn dest_daemon_jobs_are_80_mail_stays_32() {
+        assert_eq!(daemon_jobs(GccarchHost::Dest), DEST_DAEMON_JOBS);
+        assert_eq!(daemon_jobs(GccarchHost::Dest), "80");
+        assert_eq!(daemon_jobs(GccarchHost::MailVps), MAIL_VPS_JOBS);
+        assert_eq!(daemon_jobs(GccarchHost::MailVps), "32");
+    }
+
+    #[test]
+    fn host_from_blob_detects_surmount_2() {
+        assert_eq!(host_from_blob("surmount-2"), GccarchHost::Dest);
+        assert_eq!(
+            host_from_blob("path:/root/surmount-path-flake#surmount-2"),
+            GccarchHost::Dest
+        );
+        assert_eq!(host_from_blob("mail-vps"), GccarchHost::MailVps);
+        assert_eq!(host_from_blob(""), GccarchHost::MailVps);
+    }
+
+    #[test]
+    fn dest_rewrite_gains_v4_and_jobs_80() {
+        let input = live_daemon_conf();
+        let GccarchConfDecision::Rewrite(out) =
+            bootstrap_gccarch_conf_for(input, GccarchHost::Dest)
+        else {
+            panic!("dest missing gccarch must rewrite");
+        };
+        assert!(
+            out.contains(
+                "extra-system-features = surmount-remote gccarch-x86-64-v3 gccarch-x86-64-v4\n"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("max-jobs = 80\n"), "{out}");
+        assert!(out.contains("cores = 80\n"), "{out}");
+        assert!(!out.contains("max-jobs = 32\n"), "{out}");
+        let GccarchConfDecision::Rewrite(mail) =
+            bootstrap_gccarch_conf_for(input, GccarchHost::MailVps)
+        else {
+            panic!("mail-vps missing gccarch must rewrite");
+        };
+        assert!(
+            mail.contains("extra-system-features = surmount-remote gccarch-x86-64-v3\n"),
+            "{mail}"
+        );
+        assert!(!mail.contains(GCCARCH_X86_64_V4), "{mail}");
+        assert!(mail.contains("max-jobs = 32\n"), "{mail}");
+        assert!(mail.contains("cores = 32\n"), "{mail}");
+    }
+
+    #[test]
+    fn remote_driver_sets_dest_jobs_80_and_v4_when_hostname_is_surmount_2() {
+        let script = gccarch_bootstrap_remote();
+        assert!(script.contains("deploy_host_jobs=32"));
+        assert!(script.contains("deploy_host_jobs=80"));
+        assert!(script.contains("deploy_host_gccarch_v4=gccarch-x86-64-v4"));
+        assert!(script.contains("grep -q surmount-2"));
+        assert!(script.contains(GCCARCH_X86_64_V4));
     }
 }

@@ -1,4 +1,6 @@
-# Horizon / mkPkgsBare rust overlay. rustc 1.100.1 from nixpkgs-rust
+# Horizon rust overlay on disk. mkPkgsBare does not apply this file
+# (overlay poisons glib/maturin/nix-2.36.0 off cache.nixos.org).
+# rustc 1.100.1 from nixpkgs-rust
 # 90fcc98f (same fetch as nix/mail-host-rust.nix). Cargo is official
 # dist 1.100.1 on x86_64-linux, not hydra 4w7i8bjh and not host-channel
 # 1.99.1. Other systems take nixpkgs-rust cargo (still 1.100.1).

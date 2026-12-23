@@ -688,6 +688,41 @@ knobs (operator 2026-08-18)*.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
+## Dest daemon 80 jobs, dest client 0, dest floor 32 (operator 2026-12-22)
+
+Operator 2026-12-22, always remember.
+
+Dest is **surmount-2**. Dest daemon jobs are 80
+(`nix.settings.max-jobs` and `nix.settings.cores` on dest).
+`types.ints.positive` rejects 0. Dest uses 80, not option-type 0.
+Dest client is `--option builders '' --option max-jobs 0 --option
+cores 0`.
+
+mail-vps stays 32 jobs.
+
+Dest scram floor is 32 GiB (`availFloorGiB` 32). mail-vps floor stays
+16.
+
+Dest extra-system-features lists `gccarch-x86-64-v3` and
+`gccarch-x86-64-v4` (L2-C owns gccarch product).
+
+The dest-eval gate is one dest command:
+
+```
+nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
+```
+
+The justfile recipe is L2-A. Do not dest-eval `module-eval-contract`
+separately. Do not tell agents to run eight sequential
+`nix eval --raw --file`.
+
+The vendor "Keep one vendor Nix client" rule stays. Dest Nix clients
+may overlap. Do not serialize dest Nix clients as if dest were the
+vendor store.
+
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) section
+*Dest daemon 80 jobs, dest client 0, dest floor 32 (operator 2026-12-22)*.
+
 ## Deploy dry-run is agent work (operator 2026-09-02)
 
 Full command list: [docs/TEST-AND-DEPLOY.md](docs/TEST-AND-DEPLOY.md).
@@ -1025,7 +1060,9 @@ with the signing key at `~/.ssh/surmount-builder-1.nix-signing.sec` on horizon (
 
 Do not hardcode `/home/hunter` in the justfile or in deploy scripts. Use
 `SURMOUNT_SSH_KEY` or `home_directory()`. Keep one vendor Nix client.
-Say vendor. A green dry-run is not a successful deploy.
+Say vendor. A green dry-run is not a successful deploy. Dest Nix
+clients may overlap. Dest is not this vendor serialization. See
+*Dest daemon 80 jobs, dest client 0, dest floor 32 (operator 2026-12-22)*.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 

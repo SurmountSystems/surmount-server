@@ -182,7 +182,9 @@ fn vendor_deploy_rs_dry_run_must_not_nix_copy_nvme() {
         "child nix must still run real nix copy --to ssh:// and ssh-ng://; unique remaining {UNIQUE_COPY}: {app_cmd}"
     );
     assert!(
-        app.contains("writeShellScriptBin \"ssh\"") && app_cmd.contains(FROZEN_ENV),
+        app_cmd.contains(FROZEN_ENV)
+            && app_cmd.contains("makeBinaryWrapper")
+            && app_cmd.contains("ln -s deploy-rs-switch $out/bin/ssh"),
         "child ssh must exec real frozen ssh via writeShellScriptBin ssh, not pkgs.openssh; unique remaining {UNIQUE_REMAINING}"
     );
     assert!(

@@ -18,7 +18,7 @@
 //! Wrap leftover 4 closed: vendor wrap no longer uses `nsenter -t 1 -m`
 //! in `childSsh`. Already-root vendor helper does not pass ssh
 //! IdentityFile. Child ssh execs frozen live ssh (`SURMOUNT_FROZEN_SSH`)
-//! via `writeShellScriptBin "ssh"`. Child nix always runs real `nix copy
+//! via the Rust wrap (`ln -s deploy-rs-switch $out/bin/ssh`). Child nix always runs real `nix copy
 //! --to ssh://`. Do not skip copy on `SURMOUNT_DEPLOY_RS_DRY_ACTIVATE`.
 //! Do not stub ssh with eval of the remote command. Sign is on horizon,
 //! not `/root/keys`. Do not put `pkgs.openssh` on wrap PATH. Do not
@@ -35,6 +35,13 @@ const FORBIDDEN_PATH_FLAKE: &str = "path:/mnt/hdd/projects/server";
 
 fn app_text() -> &'static str {
     include_str!("../../../nix/deploy-app.nix")
+}
+
+fn child_src() -> &'static str {
+    include_str!("../src/child_nix.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or("")
 }
 
 fn just_text() -> &'static str {
@@ -74,8 +81,15 @@ fn vendor_deploy_rs_already_root_skips_ssh_identity() {
 
     let app_cmd = command_text(app_text());
     let just_cmd = format!("{}\n{}", command_text(just_text()), pipeline_text());
+    let child = child_src();
     assert!(
-        app_cmd.contains("writeShellScriptBin \"ssh\"") && app_cmd.contains("SURMOUNT_FROZEN_SSH"),
+        app_cmd.contains("SURMOUNT_FROZEN_SSH")
+            && app_cmd.contains("makeBinaryWrapper")
+            && app_cmd.contains("ln -s deploy-rs-switch $out/bin/ssh")
+            && child.contains("SURMOUNT_FROZEN_SSH")
+            && child.contains("fn run_child_ssh")
+            && !child.contains("IdentityFile")
+            && !child.contains("/root/.ssh/id_ed25519"),
         "child ssh must exec real frozen ssh via writeShellScriptBin ssh; unique remaining {UNIQUE_REMAINING}; also {UNIQUE_DENIED}; also {UNIQUE_SSH_CONN}"
     );
     assert!(

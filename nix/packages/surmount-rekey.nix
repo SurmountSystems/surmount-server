@@ -48,7 +48,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-rekey";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   postBuild = ''
     wrapProgram $out/bin/surmount-rekey \
       --suffix PATH : ${lib.makeBinPath [ pkgs.gnupg ]}

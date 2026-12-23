@@ -9,7 +9,11 @@ Those failures belong on the agent. The operator runs the real switch
 in section 5 after the agent has already reported those gates green,
 and keeps Eternal Terminal open so activation cannot strand the box.
 
-**Last updated:** 2026-12-22 (bus-relay `init-key` on the host that
+**Last updated:** 2026-12-22 (dest daemon 80 jobs, dest client
+`--option builders '' --option max-jobs 0 --option cores 0`, dest
+scram floor 32 GiB, dest-eval is one dest command
+`.#checks.x86_64-linux.dest-eval-contracts`, dest Nix clients may
+overlap, mail-vps stays 32 jobs and floor 16; bus-relay `init-key` on the host that
 holds the file; [bus-relay.md](bus-relay.md). cargo-llvm-cov on
 surmount-2 keeps
 `doCheck = true` and skips only issue520 and real1). Prior 2026-12-20 (bus-relay on surmount-2: host-local
@@ -36,7 +40,8 @@ Companions: [OPS.md](OPS.md), [deploy-host-local.md](deploy-host-local.md),
 
 ## Update, audit, test, and switch
 
-From the repo root, in this order. One Nix client at a time.
+From the repo root, in this order. One vendor Nix client at a time.
+Dest Nix clients may overlap. Dest is not this vendor serialization.
 `just deploy` stays the operator's real switch. Agents must not run
 `just deploy`. Agents run `just deploy-dry-run`.
 
@@ -207,6 +212,26 @@ Expected: `nixbuilder_ok` and hostname `surmount-1`.
 
 Do not start a second `just check-remote` while one is live. Do not start
 Lake from an agent.
+
+---
+
+## Dest-eval gate (one dest command)
+
+The dest-eval gate is one dest command. Dest client is
+`--option builders '' --option max-jobs 0 --option cores 0`. Dest
+daemon jobs are 80. mail-vps stays 32 jobs. Dest scram floor is 32
+GiB. mail-vps floor stays 16. Dest extra-system-features lists
+`gccarch-x86-64-v3` and `gccarch-x86-64-v4`. Dest Nix clients may
+overlap.
+
+```bash
+nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
+```
+
+The justfile recipe is L2-A. Do not dest-eval `module-eval-contract`
+separately. Do not tell agents to run eight sequential
+`nix eval --raw --file`. Horizon named evals in the next section stay
+horizon.
 
 ---
 

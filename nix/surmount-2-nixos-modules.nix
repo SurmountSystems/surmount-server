@@ -44,7 +44,7 @@
   ../modules/scram.nix
   ../modules/systemd-mount-namespace-off.nix
   ./mail-vps-disable-cinnamon.nix
-  # surmount-2 builds for x86-64-v3 like mail-vps (via ./modules there).
+  # dest is x86-64-v4 and still advertises gccarch-x86-64-v3 so it can build mail-vps.
   ../modules/mail-host-cpu.nix
   ../modules/mail-host-rust-cpu.nix
   ../hosts/surmount-2/configuration.nix

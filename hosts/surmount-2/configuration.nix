@@ -8,26 +8,6 @@
   pkgs,
   ...
 }:
-let
-  # Replacement for nixos/modules/system/activation/pre-switch-check.nix
-  # without writeShellApplication (which pulls shellcheck/Haskell).
-  preSwitchCheckScript = lib.concatLines (
-    lib.mapAttrsToList (name: text: ''
-      # pre-switch check ${name}
-      set +e
-      (
-        set -eu
-        ${text}
-      )
-      _rc=$?
-      set -e
-      if [ "$_rc" -ne 0 ]; then
-        echo "Pre-switch check '${name}' failed" >&2
-        exit 1
-      fi
-    '') config.system.preSwitchChecks
-  );
-in
 {
   imports = [
     ../../nix/mail-vps-disable-toothspin.nix
@@ -60,22 +40,6 @@ in
     "system/boot/kexec.nix"
     "system/activation/pre-switch-check.nix"
   ];
-
-  options.system.preSwitchChecks = lib.mkOption {
-    default = { };
-    type = lib.types.attrsOf lib.types.str;
-    description = ''
-      Shell fragments run before a switch to this system. A failing
-      fragment aborts the switch.
-    '';
-  };
-
-  options.system.preSwitchChecksScript = lib.mkOption {
-    type = lib.types.pathInStore;
-    internal = true;
-    readOnly = true;
-    default = lib.getExe (pkgs.writeShellScriptBin "pre-switch-checks" preSwitchCheckScript);
-  };
 
   config = {
 
@@ -249,9 +213,14 @@ in
         enable = true;
         memoryMax = lib.mkDefault "384G";
         cpuQuota = lib.mkDefault "auto";
-        maxJobs = lib.mkDefault 40;
-        buildCores = lib.mkDefault 40;
+        maxJobs = lib.mkDefault 80;
+        buildCores = lib.mkDefault 80;
         diskGuardPercent = lib.mkDefault 95;
+      };
+      scram = {
+        availFloorGiB = 32;
+        logIdle = false;
+        pollIntervalSecs = 1;
       };
     };
 

@@ -93,7 +93,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-deploy-host";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   # SURMOUNT_NIX is deployHostNix/bin/nix. That is not a shell script around nix.
   # Do not wrap host openssh or iproute2.
   # Those closures include git-minimal built with nixos-unstable rustc

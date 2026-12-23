@@ -11,6 +11,8 @@ let
   cfg = config.surmount;
   inherit (lib) mkIf mkDefault;
   scram = "${pkgs.surmount-scram}/bin/surmount-scram";
+  idleFlag = lib.optionalString cfg.scram.logIdle " --log-idle";
+  execStart = "${scram} --watch --avail-floor-gib ${toString cfg.scram.availFloorGiB} --poll-interval-secs ${toString cfg.scram.pollIntervalSecs}${idleFlag}";
 in
 {
   config = mkIf cfg.enable {
@@ -22,7 +24,7 @@ in
       after = [ "local-fs.target" ];
       serviceConfig = {
         Type = "simple";
-        ExecStart = "${scram} --watch";
+        ExecStart = execStart;
         Restart = "always";
         RestartSec = "1s";
         # CFS, not SCHED_FIFO. Nice -20 is the last line. Do not set

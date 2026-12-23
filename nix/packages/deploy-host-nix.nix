@@ -11,11 +11,10 @@
 #
 # Do not apply glibc-2.44-overlay.nix. Host nixpkgs glibc is already 2.44.
 #
-# pkgs is mkPkgsBare (host channel plus nix/horizon-rust-1.100.1-overlay.nix).
-# A plain import nixpkgs built the nix-2.36.0 manual and functional tests
-# (mdbook, git, mercurial, maturin, ast-serialize) with host-channel rust
-# 1.99.1. With the overlay those builders take rust 1.100.1, so
-# nix-2.36.0 is a local build, not a cache.nixos.org substitute.
+# pkgs is unoverlaid mkPkgsBare so nix-2.36.0 substitutes.
+# Applying nix/horizon-rust-1.100.1-overlay.nix poisons glib, maturin,
+# and nix-2.36.0 off cache.nixos.org (local rebuild of the manual and
+# functional tests). Keep that overlay on disk; do not apply it here.
 #
 # Call as: import ./deploy-host-nix.nix { pkgs = mkPkgsBare system; }
 { pkgs }:

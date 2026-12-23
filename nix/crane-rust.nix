@@ -53,10 +53,10 @@ pkgs.extend (
   in
   rustAttrs
   // {
-    rustfmt = pkgs.rustfmt;
-    clippy = pkgs.clippy;
-    cargo-auditable = pkgs.cargo-auditable;
-    cargo-auditable-cargo-wrapper = pkgs.cargo-auditable-cargo-wrapper.override {
+    rustfmt = pkgsRust.rustfmt;
+    clippy = pkgsRust.clippy;
+    cargo-auditable = pkgsRust.cargo-auditable;
+    cargo-auditable-cargo-wrapper = pkgsRust.cargo-auditable-cargo-wrapper.override {
       inherit cargo;
     };
     buildPackages = prev.buildPackages // rustAttrs;

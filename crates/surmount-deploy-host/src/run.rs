@@ -88,6 +88,9 @@ where
     S: AsRef<str>,
 {
     let owned: Vec<String> = args.into_iter().map(|s| s.as_ref().to_string()).collect();
+    if let Some(done) = crate::child_nix::maybe_dispatch(&owned) {
+        return done;
+    }
     if let Some(done) = crate::recipe_batch_01::dispatch(&owned) {
         return done;
     }
