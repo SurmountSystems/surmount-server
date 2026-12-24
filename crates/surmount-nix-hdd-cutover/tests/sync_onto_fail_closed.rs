@@ -47,16 +47,23 @@ fn write_gcroot(path: &Path, store_path: &str) {
     symlink(store_path, path).unwrap();
 }
 
-fn write_rollback_nix(new_nix: &Path) {
+/// NixOS system profile layout: `nix` and optional `nix-env` under `system/sw/bin`.
+/// Does not write `var/nix/profiles/default/bin/nix-env`.
+fn write_nixos_system_sw(new_nix: &Path, with_nix_env: bool) {
     let nix_bin = new_nix.join("var/nix/profiles/system/sw/bin/nix");
     fs::create_dir_all(nix_bin.parent().unwrap()).unwrap();
     fs::write(&nix_bin, b"nix").unwrap();
-    let nix_env = new_nix.join("var/nix/profiles/default/bin/nix-env");
-    fs::create_dir_all(nix_env.parent().unwrap()).unwrap();
-    fs::write(&nix_env, b"nix-env").unwrap();
+    if with_nix_env {
+        let nix_env = new_nix.join("var/nix/profiles/system/sw/bin/nix-env");
+        fs::write(&nix_env, b"nix-env").unwrap();
+    }
     let prev = new_nix.join("var/nix/profiles/system-1-link");
     fs::create_dir_all(prev.parent().unwrap()).unwrap();
     symlink(CURRENT_STORE, &prev).unwrap();
+}
+
+fn write_rollback_nix(new_nix: &Path) {
+    write_nixos_system_sw(new_nix, true);
 }
 
 struct Fixture {
@@ -130,6 +137,46 @@ fn sync_fails_closed_when_rollback_nix_missing_on_new_store() {
                 msg.contains("rollback") && msg.contains("nix") || msg.contains("sw/bin/nix"),
                 "{msg}"
             );
+        }
+    }
+}
+
+#[test]
+fn sync_passes_nixos_system_sw_nix_env_without_default_profile() {
+    let fx = fixture(true, false);
+    write_nixos_system_sw(&fx.new_nix, true);
+    assert!(
+        !fx.new_nix
+            .join("var/nix/profiles/default/bin/nix-env")
+            .exists(),
+        "fixture must not write default-profile nix-env"
+    );
+    sync_onto_fail_closed(
+        &fx.new_nix,
+        &fx.current_system,
+        &fx.activatable,
+        &fx.toplevel,
+        &[],
+    )
+    .expect("NixOS system/sw nix-env must pass without default profile");
+}
+
+#[test]
+fn sync_fails_closed_when_system_sw_nix_env_missing() {
+    let fx = fixture(true, false);
+    write_nixos_system_sw(&fx.new_nix, false);
+    match sync_onto_fail_closed(
+        &fx.new_nix,
+        &fx.current_system,
+        &fx.activatable,
+        &fx.toplevel,
+        &[],
+    ) {
+        Ok(()) => panic!("sync-onto must fail closed when system/sw nix-env is missing"),
+        Err(e) => {
+            let msg = e.to_string();
+            assert!(msg.contains("missing nix-env"), "{msg}");
+            assert!(msg.contains("system/sw/bin/nix-env"), "{msg}");
         }
     }
 }

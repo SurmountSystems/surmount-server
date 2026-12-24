@@ -9,7 +9,7 @@ use super::fail_closed::cutover_fail_closed;
 
 pub const PROVISION_MOUNT: &str = "/mnt/nix-provision";
 pub const ROLLBACK_NIX_REL: &str = "var/nix/profiles/system/sw/bin/nix";
-pub const NIX_ENV_REL: &str = "var/nix/profiles/default/bin/nix-env";
+pub const NIX_ENV_REL: &str = "var/nix/profiles/system/sw/bin/nix-env";
 pub const PREVIOUS_PROFILE_REL: &str = "var/nix/profiles/system-1-link";
 
 pub fn sync_mount_allowed(mount: &Path) -> Result<(), Error> {
