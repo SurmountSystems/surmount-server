@@ -13,7 +13,7 @@ use super::{Error, run_argv};
 pub const EXT4_LABEL: &str = "surmount-nix";
 
 pub fn sfdisk_script() -> &'static str {
-    "label: gpt\nstart=1MiB, type=8300, name=surmount-nix\n"
+    "label: gpt\nstart=1MiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=surmount-nix\n"
 }
 
 pub fn format_blank_part_node(by_id_dir: &Path, by_id: &str) -> PathBuf {

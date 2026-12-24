@@ -27,7 +27,10 @@ let
     pname = "surmount-nix-hdd-cutover";
     version = "0.1.0";
     strictDeps = true;
-    nativeBuildInputs = [ pkg-config ];
+    nativeBuildInputs = [
+      pkg-config
+      pkgs.util-linux
+    ];
     buildInputs = [ ];
     cargoExtraArgs = "-p surmount-nix-hdd-cutover";
   };
