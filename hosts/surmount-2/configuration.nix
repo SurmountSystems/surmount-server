@@ -298,6 +298,7 @@
       fio
       sysstat
       ripgrep
+      rsync
       sbctl
       openssl
       sbsigntool

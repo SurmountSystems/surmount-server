@@ -180,20 +180,79 @@ fn fake_archive_tree(root: &Path) -> PathBuf {
 }
 
 fn run_stage(src: &Path, staging: &Path, host_local: &Path) -> (bool, String) {
+    run_stage_with_path(src, staging, host_local, None)
+}
+
+/// Resolve a helper from the test process PATH, then dest/system bins.
+/// The overlay PATH below is only those names, never rsync.
+fn resolve_bin(name: &str) -> PathBuf {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(path) = std::env::var("PATH") {
+        dirs.extend(path.split(':').map(PathBuf::from));
+    }
+    dirs.extend([
+        PathBuf::from("/run/current-system/sw/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+    ]);
+    for dir in dirs {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    panic!("{name} is not on PATH");
+}
+
+/// PATH directory of symlinks to tar, mkdir, chmod, rm, cp, grep, find, and
+/// mktemp, with no rsync. Dest staging runs before the new generation, and
+/// dest /run/current-system/sw/bin has no rsync.
+fn path_without_rsync(root: &Path) -> PathBuf {
+    let bin = root.join("bin-no-rsync");
+    fs::create_dir_all(&bin).unwrap();
+    for name in [
+        "tar", "mkdir", "chmod", "rm", "cp", "grep", "find", "mktemp",
+    ] {
+        let dest = bin.join(name);
+        if dest.exists() {
+            fs::remove_file(&dest).unwrap();
+        }
+        std::os::unix::fs::symlink(resolve_bin(name), &dest).unwrap();
+    }
+    assert!(
+        !bin.join("rsync").exists(),
+        "PATH overlay must not contain rsync"
+    );
+    bin
+}
+
+fn run_stage_with_path(
+    src: &Path,
+    staging: &Path,
+    host_local: &Path,
+    path: Option<&Path>,
+) -> (bool, String) {
     let script = stage_surmount_2_path_flake_script(
         src,
         staging,
         host_local,
         &src.join("nix/path-flake-rsync-excludes.txt"),
     );
-    let out = std::process::Command::new("bash")
-        .arg("-c")
-        .arg(&script)
-        .output()
-        .unwrap();
+    // Absolute bash: Command looks up a relative program on the child PATH,
+    // and the overlay PATH has no bash.
+    let mut cmd = std::process::Command::new(resolve_bin("bash"));
+    cmd.arg("-c").arg(&script);
+    if let Some(path) = path {
+        cmd.env("PATH", path);
+    }
+    let out = cmd.output().unwrap();
     (
         out.status.success(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
     )
 }
 
@@ -232,6 +291,35 @@ fn surmount_2_staging_fails_closed_without_an_authorized_key() {
     let (ok, err) = run_stage(&src, &staging, &home.repo.join("host-local-surmount-2"));
     assert!(!ok, "staging must refuse an overlay without any SSH key");
     assert!(err.contains("lockout risk"), "{err}");
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&home.dir).unwrap();
+}
+
+#[test]
+fn surmount_2_staging_succeeds_when_rsync_is_absent_from_path() {
+    let root = tmp("s2-stage-norsync");
+    let src = fake_archive_tree(&root);
+    let home = home_with_overlay(true);
+    let staging = root.join("staging");
+    let path = path_without_rsync(&root);
+    let (ok, err) = run_stage_with_path(
+        &src,
+        &staging,
+        &home.repo.join("host-local-surmount-2"),
+        Some(&path),
+    );
+    assert!(ok, "{err}");
+    assert!(staging.join("flake.nix").is_file(), "{err}");
+    assert!(
+        staging.join("host-local-surmount-2/default.nix").is_file(),
+        "{err}"
+    );
+    for p in ["target", ".git", "result"] {
+        assert!(
+            !staging.join(p).exists(),
+            "staged flake still has {p}: {err}"
+        );
+    }
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&home.dir).unwrap();
 }

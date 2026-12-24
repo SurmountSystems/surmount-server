@@ -65,6 +65,7 @@ pub fn stage_surmount_2_path_flake_script(
 ) -> String {
     format!(
         r#"set -eu
+set -o pipefail
 src={src}
 staging={staging}
 host_local={hl}
@@ -93,13 +94,29 @@ if [ "$keys" -ne 1 ]; then
   exit 1
 fi
 umask 077
-mkdir -p -- "$staging"
-chmod 0700 -- "$staging"
-rsync -a --no-owner --no-group --delete --delete-excluded \
-  --exclude-from="$excludes" \
-  --exclude /host-local/ \
-  --exclude /host-local-surmount-2/ \
-  "$src"/ "$staging"/
+if command -v rsync >/dev/null 2>&1; then
+  mkdir -p -- "$staging"
+  chmod 0700 -- "$staging"
+  rsync -a --no-owner --no-group --delete --delete-excluded \
+    --exclude-from="$excludes" \
+    --exclude /host-local/ \
+    --exclude /host-local-surmount-2/ \
+    "$src"/ "$staging"/
+else
+  rm -rf -- "$staging"
+  mkdir -p -- "$staging"
+  chmod 0700 -- "$staging"
+  filtered=$(mktemp)
+  trap 'rm -f -- "$filtered"' EXIT
+  {{ grep -E -v '^[[:space:]]*(#|$)' "$excludes" || true; }} | while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      */) line=${{line%/}} ;;
+    esac
+    printf '%s\n' "$line"
+  done > "$filtered"
+  tar -C "$src" --exclude-from="$filtered" --exclude=host-local --exclude=host-local-surmount-2 --wildcards -cf - . \
+    | tar -C "$staging" --no-same-owner -xf -
+fi
 chmod 0700 -- "$staging"
 rm -rf -- "$staging/host-local-surmount-2"
 cp -a --no-preserve=ownership "$host_local" "$staging/host-local-surmount-2"

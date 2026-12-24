@@ -32,6 +32,7 @@ let
   batch02 = builtins.readFile ../crates/surmount-deploy-host/src/recipe_batch_02.rs;
   node = builtins.readFile ../nix/deploy-node.nix;
   stagingExcludes = builtins.readFile ../nix/path-flake-rsync-excludes.txt;
+  surmount2 = builtins.readFile ../crates/surmount-deploy-host/src/deploy_surmount_2.rs;
   # Production half of deploy_pipeline.rs (before the unit tests).
   pipeline = builtins.head (
     builtins.split "#[[]cfg[(]test[)][]]" (
@@ -238,8 +239,35 @@ let
         [ "magicRollback must stay true" ]
     );
 
+  # dest-eval of deploy_surmount_2.rs: rsync probe, GNU tar fallback on the
+  # shared exclude list, host-local excludes. Mail-vps pipeline rsync strings
+  # in deploy_pipeline.rs stay as-is.
+  surmount2Problems =
+    need surmount2 "command -v rsync" "surmount-2 staging must probe rsync before invoking it"
+    ++
+      need surmount2 "tar -C \"$src\" --exclude-from="
+        "surmount-2 staging GNU tar fallback must use the shared exclude list"
+    ++
+      need surmount2 "--exclude=host-local --exclude=host-local-surmount-2"
+        "surmount-2 staging tar fallback must exclude host-local and host-local-surmount-2"
+    ++ need surmount2 "--exclude /host-local/" "surmount-2 staging rsync must not copy host-local"
+    ++
+      need surmount2 "--exclude /host-local-surmount-2/"
+        "surmount-2 staging rsync must not copy host-local-surmount-2"
+    ++
+      need surmount2 "set -o pipefail"
+        "surmount-2 staging must fail closed on a GNU tar pipeline error"
+    ++
+      need surmount2 "path-flake-rsync-excludes.txt"
+        "surmount-2 staging must load nix/path-flake-rsync-excludes.txt";
+
   problems =
-    recipeProblems ++ flakeProblems ++ parityProblems ++ pipelineProblems ++ rollbackProblems;
+    recipeProblems
+    ++ flakeProblems
+    ++ parityProblems
+    ++ pipelineProblems
+    ++ rollbackProblems
+    ++ surmount2Problems;
 in
 {
   ok = if problems == [ ] then "ok" else throw (builtins.concatStringsSep "; " problems);
