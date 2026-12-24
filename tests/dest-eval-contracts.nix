@@ -6,7 +6,13 @@
 # tests/surmount-2-nix-hdd.nix is a required toToken load, not optionalToken.
 # tests/nix-mount-preflight.nix is a required toToken load, not optionalToken.
 # tests/runtime-headless-zero.nix is a required toToken load, not optionalToken.
-# Named dest dest-eval contracts in that file:
+# Named dest dest-eval contracts in tests/nix-mount-preflight.nix:
+# nix_mount_preflight_ok_public_config_skips_when_no_nix
+# nix_mount_preflight_ok_rejects_bind_alias_fixture
+# nix_mount_preflight_ok_passes_dedicated_uuid_fixture
+# Named dest dest-eval contracts in tests/surmount-2-nix-hdd.nix:
+# surmount_2_nix_hdd_ok_tmpdir_is_nix_tmp
+# Named dest dest-eval contracts in tests/runtime-headless-zero.nix:
 # runtime_headless_zero_ok_clean_dest
 # runtime_headless_zero_throws_on_injected_python3
 # runtime_headless_zero_throws_on_injected_ghc
@@ -88,8 +94,8 @@ let
   scram = optionalToken ./scram-avail-floor.nix;
   wraps = optionalToken ./make-binary-wrapper.nix;
   pythonZero = optionalToken ./runtime-python-zero.nix;
-  nixHdd = toToken (load ./surmount-2-nix-hdd.nix);
   nixMount = toToken (load ./nix-mount-preflight.nix);
+  nixHdd = toToken (load ./surmount-2-nix-hdd.nix);
   headlessZero = toToken (load ./runtime-headless-zero.nix);
   parts = builtins.filter (p: p != "") [
     pin
@@ -107,8 +113,8 @@ let
     scram
     wraps
     pythonZero
-    nixHdd
     nixMount
+    nixHdd
     headlessZero
   ];
 in

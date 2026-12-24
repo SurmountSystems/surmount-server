@@ -33,6 +33,29 @@ const NIX_MOUNT_UNIT: &str = "[Unit]\nDescription=Mount /nix\n\n[Mount]\nWhat=/m
 const FSTAB: &str = "/mnt/hdd/nix /nix none bind,x-systemd.requires-mounts-for=/mnt/hdd 0 0\n";
 const FILESYSTEMS_NIX: &str = "{\n  fileSystems.\"/nix\" = {\n    device = \"/mnt/hdd/nix\";\n    fsType = \"none\";\n    options = [ \"bind\" ];\n  };\n}\n";
 
+const FAKE_NIX_UUID: &str = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const FAKE_HDD_UUID: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const FAKE_ROOT_UUID: &str = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+
+fn disk_by_uuid(uuid: &str) -> String {
+    format!("/dev/disk/by-uuid/{uuid}")
+}
+
+fn dedicated_filesystems(nix_dev: &str, hdd_dev: &str) -> String {
+    format!(
+        "{{\n  fileSystems.\"/nix\" = {{\n    device = \"{nix_dev}\";\n    fsType = \"ext4\";\n  }};\n  fileSystems.\"/mnt/hdd\" = {{\n    device = \"{hdd_dev}\";\n    fsType = \"ext4\";\n  }};\n  fileSystems.\"/\" = {{\n    device = \"{}\";\n    fsType = \"ext4\";\n  }};\n}}\n",
+        disk_by_uuid(FAKE_ROOT_UUID)
+    )
+}
+
+fn dedicated_unit(nix_dev: &str) -> String {
+    format!("[Unit]\nDescription=Mount /nix\n\n[Mount]\nWhat={nix_dev}\nWhere=/nix\nType=ext4\n")
+}
+
+fn dedicated_fstab(nix_dev: &str) -> String {
+    format!("{nix_dev} /nix ext4 defaults 0 2\n")
+}
+
 fn tmp(prefix: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "{prefix}-{}-{}",
@@ -73,11 +96,15 @@ fn touch(path: &Path) {
 }
 
 fn write_unit_and_fstab(toplevel: &Path) {
+    write_mount_files(toplevel, NIX_MOUNT_UNIT, FSTAB, FILESYSTEMS_NIX);
+}
+
+fn write_mount_files(toplevel: &Path, unit_text: &str, fstab: &str, filesystems: &str) {
     let unit = toplevel.join("etc/systemd/system/nix.mount");
     fs::create_dir_all(unit.parent().unwrap()).unwrap();
-    fs::write(&unit, NIX_MOUNT_UNIT).unwrap();
-    fs::write(toplevel.join("etc/fstab"), FSTAB).unwrap();
-    fs::write(toplevel.join("hardware-configuration.nix"), FILESYSTEMS_NIX).unwrap();
+    fs::write(&unit, unit_text).unwrap();
+    fs::write(toplevel.join("etc/fstab"), fstab).unwrap();
+    fs::write(toplevel.join("hardware-configuration.nix"), filesystems).unwrap();
 }
 
 fn populate_backing(backing: &Path, include_activatable: bool, include_rollback_nix: bool) {
@@ -125,17 +152,51 @@ fn layout(
     }
 }
 
+fn dedicated_layout(
+    root: &Path,
+    live_nix_source: &str,
+    include_activatable: bool,
+    include_rollback_nix: bool,
+    nix_dev: &str,
+    hdd_dev: &str,
+) -> NixMountPreflightLayout {
+    let toplevel = root.join("toplevel");
+    let backing = root.join("backing");
+    let fs = dedicated_filesystems(nix_dev, hdd_dev);
+    write_mount_files(
+        &toplevel,
+        &dedicated_unit(nix_dev),
+        &dedicated_fstab(nix_dev),
+        &fs,
+    );
+    populate_backing(&backing, include_activatable, include_rollback_nix);
+    NixMountPreflightLayout {
+        toplevel,
+        live_nix_source: live_nix_source.to_string(),
+        backing,
+        activatable: ACTIVATABLE.to_string(),
+        toplevel_store: TOPLEVEL.to_string(),
+        current_system: CURRENT.to_string(),
+        rollback_nix: NIX_BIN.to_string(),
+        rollback_nix_env: NIX_ENV.to_string(),
+        previous_profile_store: PREV.to_string(),
+        filesystems_nix: fs,
+    }
+}
+
 #[test]
 fn nix_mount_preflight_fails_when_target_closure_missing_in_backing() {
     let root = tmp("nmp-missing-closure");
-    let layout = layout(&root, "/dev/nvme0n1p2", false, true);
+    let nix_dev = disk_by_uuid(FAKE_NIX_UUID);
+    let hdd_dev = disk_by_uuid(FAKE_HDD_UUID);
+    let layout = dedicated_layout(&root, &nix_dev, false, true, &nix_dev, &hdd_dev);
     let missing = layout.backing.join("store").join(store_rest(ACTIVATABLE));
     assert!(
         !missing.exists(),
-        "fixture must omit the activatable under backing"
+        "fixture must omit the activatable under the target /nix partition"
     );
     let err = evaluate_nix_mount_preflight(&layout).expect_err(
-        "live /nix is not the HDD backing and the activatable is missing; preflight must fail closed, not proceed to deploy-rs",
+        "activatable missing on the target /nix partition; preflight must fail closed, not proceed to deploy-rs",
     );
     let msg = err.to_string();
     assert!(
@@ -152,11 +213,13 @@ fn nix_mount_preflight_fails_when_target_closure_missing_in_backing() {
 #[test]
 fn nix_mount_preflight_fails_when_rollback_nix_missing_in_backing() {
     let root = tmp("nmp-missing-rollback-nix");
-    let layout = layout(&root, "/dev/nvme0n1p2", true, false);
+    let nix_dev = disk_by_uuid(FAKE_NIX_UUID);
+    let hdd_dev = disk_by_uuid(FAKE_HDD_UUID);
+    let layout = dedicated_layout(&root, &nix_dev, true, false, &nix_dev, &hdd_dev);
     let missing_nix = layout.backing.join("store").join(store_rest(NIX_BIN));
     assert!(
         !missing_nix.exists(),
-        "fixture must omit rollback nix under backing"
+        "fixture must omit rollback nix under the target /nix partition"
     );
     let err = evaluate_nix_mount_preflight(&layout).expect_err(
         "target closures present but rollback nix missing; preflight must fail closed so live activation cannot hit ENOENT on rollback",
@@ -172,22 +235,173 @@ fn nix_mount_preflight_fails_when_rollback_nix_missing_in_backing() {
 
 #[test]
 fn nix_mount_preflight_skips_when_live_nix_already_on_backing() {
-    let root = tmp("nmp-already-on-backing");
-    let layout = layout(&root, NIX_HDD_BACKING, false, false);
+    let root = tmp("nmp-no-nix-fs");
+    let toplevel = root.join("toplevel");
+    let backing = root.join("backing");
+    fs::create_dir_all(toplevel.join("etc")).unwrap();
+    fs::write(toplevel.join("etc/fstab"), "# no /nix\n").unwrap();
+    fs::write(toplevel.join("hardware-configuration.nix"), "{ }\n").unwrap();
+    populate_backing(&backing, true, true);
+    let layout = NixMountPreflightLayout {
+        toplevel,
+        live_nix_source: "/dev/nvme0n1p2".into(),
+        backing,
+        activatable: ACTIVATABLE.to_string(),
+        toplevel_store: TOPLEVEL.to_string(),
+        current_system: CURRENT.to_string(),
+        rollback_nix: NIX_BIN.to_string(),
+        rollback_nix_env: NIX_ENV.to_string(),
+        previous_profile_store: PREV.to_string(),
+        filesystems_nix: "{ }\n".into(),
+    };
     let out = evaluate_nix_mount_preflight(&layout)
-        .expect("live /nix SOURCE already /mnt/hdd/nix must skip fail-closed");
+        .expect("rooted toplevel without fileSystems.\"/nix\" must skip");
     match out {
         NixMountPreflightOutcome::Skip { message } => {
             assert!(
-                message.contains("skip") && message.contains(NIX_HDD_BACKING),
-                "skip/pass line must name the backing: {message}"
+                message.contains("skip") && message.contains("fileSystems.\"/nix\""),
+                "skip line must name the missing /nix filesystem: {message}"
             );
             assert!(
                 message.contains("nix-mount-preflight"),
                 "skip line must be the preflight line: {message}"
             );
         }
-        other => panic!("expected Skip when live /nix is already the backing, got {other:?}"),
+        other => panic!("expected Skip when there is no fileSystems.\"/nix\", got {other:?}"),
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn nix_mount_preflight_rejects_bind_alias_nix_on_mnt_hdd() {
+    let root = tmp("nmp-reject-bind-alias");
+    let layout = layout(&root, NIX_HDD_BACKING, true, true);
+    let err = evaluate_nix_mount_preflight(&layout).expect_err(
+        "bind of /nix from /mnt/hdd/nix must fail closed even when live SOURCE is that path",
+    );
+    let msg = err.to_string();
+    assert!(
+        msg.contains("nix-mount-preflight"),
+        "fail must name the preflight: {msg}"
+    );
+    assert!(
+        msg.contains(NIX_HDD_BACKING) && (msg.contains("bind") || msg.contains("alias")),
+        "fail must reject the /mnt/hdd/nix bind alias: {msg}"
+    );
+    assert!(
+        !msg.contains("skip"),
+        "bind alias must not skip fail-closed: {msg}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn nix_mount_preflight_rejects_nix_sharing_mnt_hdd_block_device() {
+    let root = tmp("nmp-reject-shared-disk");
+    let shared = disk_by_uuid(FAKE_HDD_UUID);
+    let layout = dedicated_layout(&root, &shared, true, true, &shared, &shared);
+    let err = evaluate_nix_mount_preflight(&layout)
+        .expect_err("fileSystems.\"/nix\".device must not be the /mnt/hdd block device");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("nix-mount-preflight"),
+        "fail must name the preflight: {msg}"
+    );
+    assert!(
+        msg.contains("/mnt/hdd")
+            && (msg.contains("share") || msg.contains("same") || msg.contains("block")),
+        "fail must name sharing the /mnt/hdd block device: {msg}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn nix_mount_preflight_fails_closed_when_target_nix_missing_activatable() {
+    let root = tmp("nmp-dedicated-missing-activatable");
+    let nix_dev = disk_by_uuid(FAKE_NIX_UUID);
+    let hdd_dev = disk_by_uuid(FAKE_HDD_UUID);
+    let layout = dedicated_layout(&root, &nix_dev, false, true, &nix_dev, &hdd_dev);
+    let missing = layout.backing.join("store").join(store_rest(ACTIVATABLE));
+    assert!(
+        !missing.exists(),
+        "fixture must omit activatable under the target /nix partition"
+    );
+    let err = evaluate_nix_mount_preflight(&layout)
+        .expect_err("missing activatable on the target /nix partition must fail closed");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("nix-mount-preflight") && msg.contains("missing"),
+        "fail must name the preflight and missing: {msg}"
+    );
+    assert!(
+        msg.contains(ACTIVATABLE) || msg.contains(missing.to_string_lossy().as_ref()),
+        "fail must name the missing activatable: {msg}"
+    );
+    assert!(
+        !msg.contains(NIX_HDD_BACKING),
+        "dedicated /nix missing paths must not be reported under /mnt/hdd/nix: {msg}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn nix_mount_preflight_fails_closed_when_target_nix_missing_rollback_nix() {
+    let root = tmp("nmp-dedicated-missing-rollback");
+    let nix_dev = disk_by_uuid(FAKE_NIX_UUID);
+    let hdd_dev = disk_by_uuid(FAKE_HDD_UUID);
+    let layout = dedicated_layout(&root, &nix_dev, true, false, &nix_dev, &hdd_dev);
+    let missing = layout.backing.join("store").join(store_rest(NIX_BIN));
+    assert!(
+        !missing.exists(),
+        "fixture must omit rollback nix under the target /nix partition"
+    );
+    let err = evaluate_nix_mount_preflight(&layout)
+        .expect_err("missing rollback nix on the target /nix partition must fail closed");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("nix-mount-preflight") && msg.contains("missing"),
+        "fail must name the preflight and missing: {msg}"
+    );
+    assert!(
+        msg.contains("nix")
+            && (msg.contains(NIX_BIN) || msg.contains(missing.to_string_lossy().as_ref())),
+        "fail must name the missing rollback nix: {msg}"
+    );
+    assert!(
+        !msg.contains(NIX_HDD_BACKING),
+        "dedicated /nix missing paths must not be reported under /mnt/hdd/nix: {msg}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn nix_mount_preflight_passes_dedicated_direct_mount_with_closures() {
+    let root = tmp("nmp-dedicated-pass");
+    let nix_dev = disk_by_uuid(FAKE_NIX_UUID);
+    let hdd_dev = disk_by_uuid(FAKE_HDD_UUID);
+    let layout = dedicated_layout(&root, &nix_dev, true, true, &nix_dev, &hdd_dev);
+    let out = evaluate_nix_mount_preflight(&layout)
+        .expect("dedicated /nix with closures on that partition must pass");
+    match out {
+        NixMountPreflightOutcome::Pass { message } => {
+            assert!(
+                message.contains("nix-mount-preflight"),
+                "pass line must name the preflight: {message}"
+            );
+            assert!(
+                !message.contains(NIX_HDD_BACKING),
+                "pass must not treat /mnt/hdd/nix as the target: {message}"
+            );
+            assert!(
+                message.contains("activatable")
+                    && message.contains("rollback")
+                    && (message.contains("dedicated")
+                        || message.contains("/nix")
+                        || message.contains(&nix_dev)),
+                "pass must name closures on the dedicated /nix: {message}"
+            );
+        }
+        other => panic!("expected Pass for dedicated direct /nix with closures, got {other:?}"),
     }
     fs::remove_dir_all(&root).unwrap();
 }
@@ -301,6 +515,55 @@ fn nix_mount_preflight_runs_in_both_dry_run_and_deploy() {
             !deploy_cmd.args.iter().any(|a| a == "--no-auto-rollback"),
             "must keep auto-rollback flags; do not add --no-auto-rollback: {:?}",
             deploy_cmd.args
+        );
+    }
+}
+
+#[test]
+fn nix_mount_preflight_still_runs_in_both_dry_run_and_deploy() {
+    for mode in [DeployMode::DryRun, DeployMode::Deploy] {
+        let cmds = surmount_2_run(mode);
+        let texts = all(&cmds);
+        let check = texts
+            .iter()
+            .position(|c| c.contains("nix-mount-preflight"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{mode:?}: dry-run and deploy must both still invoke nix_mount_preflight: {texts:#?}"
+                )
+            });
+        let script = &texts[check];
+        assert!(
+            script.contains("root@surmount-2"),
+            "preflight still runs on surmount-2: {script}"
+        );
+        assert!(
+            script.contains("stat -c %d /nix")
+                && script.contains("stat -c %d /mnt/hdd")
+                && script.contains("stat -c %d /"),
+            "{mode:?}: facts script must sample live st_dev of /nix, /mnt/hdd, and / dynamically: {script}"
+        );
+        assert!(
+            !script.contains("BACKING='/mnt/hdd/nix'") && !script.contains("BACKING=/mnt/hdd/nix"),
+            "{mode:?}: closures must be checked on fileSystems.\"/nix\".device, not hardcoded /mnt/hdd/nix: {script}"
+        );
+        let deploy_rs = cmds
+            .iter()
+            .position(|c| c.program.ends_with("/bin/deploy"))
+            .expect("deploy-rs");
+        assert!(
+            check < deploy_rs,
+            "{mode:?}: nix_mount_preflight still runs before deploy-rs"
+        );
+        let deploy_cmd = &cmds[deploy_rs];
+        assert!(
+            !deploy_cmd.args.iter().any(|a| a == "--no-auto-rollback"),
+            "must keep auto-rollback flags; do not add --no-auto-rollback: {:?}",
+            deploy_cmd.args
+        );
+        assert!(
+            !script.contains("runtime-closure-preflight"),
+            "nix_mount_preflight must not steal runtime_closure_preflight: {script}"
         );
     }
 }

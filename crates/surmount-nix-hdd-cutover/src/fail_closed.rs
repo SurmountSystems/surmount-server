@@ -1,6 +1,6 @@
-//! Post-rsync cutover fail-closed checks against the HDD backing store.
+//! Post-rsync fail-closed checks against a backing Nix store.
 //!
-//! Tests call this with fixture paths. Live `cutover` is not run from tests.
+//! Tests call this with fixture paths. Live `sync-onto` is not run from tests.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ pub const TOPLEVEL_GCROOT: &str = "/nix/var/nix/gcroots/per-user/root/surmount-2
 
 fn missing_with_remediation(path: &Path) -> Error {
     Error::msg(format!(
-        "missing {}. Build the closure on surmount-2, then dest-nix-hdd-cutover cutover --require-path {}",
+        "missing {}. Build the closure on surmount-2, then dest-nix-hdd-cutover sync-onto --require-path {}",
         path.display(),
         path.display()
     ))
@@ -21,7 +21,7 @@ fn missing_with_remediation(path: &Path) -> Error {
 
 fn missing_gcroot(gcroot: &Path, store_path: &Path) -> Error {
     Error::msg(format!(
-        "missing {} (gcroot {}). Build the closure on surmount-2, then dest-nix-hdd-cutover cutover --require-path {}",
+        "missing {} (gcroot {}). Build the closure on surmount-2, then dest-nix-hdd-cutover sync-onto --require-path {}",
         store_path.display(),
         gcroot.display(),
         store_path.display()
@@ -89,7 +89,7 @@ fn require_exists_on_backing(nix_path: &Path, hdd_nix: &Path) -> Result<(), Erro
     }
 }
 
-/// After rsync, refuse cutover unless backing db, current-system, activatable,
+/// After rsync, refuse unless backing db, current-system, activatable,
 /// optional toplevel, and each `--require-path` exist under `hdd_nix`.
 pub fn cutover_fail_closed(
     hdd_nix: &Path,

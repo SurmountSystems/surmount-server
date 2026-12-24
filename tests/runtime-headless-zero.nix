@@ -55,7 +55,10 @@ let
       out = if outTry.success then outTry.value else "";
     in
     lib.filter (s: s != "") (
-      [ n p ]
+      [
+        n
+        p
+      ]
       ++ lib.optional (out != "" && out != n && out != p) out
     );
 
@@ -132,18 +135,18 @@ let
     if r.success then
       throw ("runtime-headless-zero: dest-eval of injected " + fixtureName + " must throw")
     else if !(builtins.any (n: lib.hasInfix mark n) hits) then
-      throw (
-        "runtime-headless-zero: dest-eval of injected " + fixtureName + " must throw naming " + mark
-      )
+      throw ("runtime-headless-zero: dest-eval of injected " + fixtureName + " must throw naming " + mark)
     else
       true;
 
   runtime_headless_zero_ok_clean_dest = assertClean "surmount-2" dest;
   runtime_headless_zero_throws_on_injected_python3 =
-    mustThrowNaming "python3" "python3" pythonInjected;
+    mustThrowNaming "python3" "python3"
+      pythonInjected;
   runtime_headless_zero_throws_on_injected_ghc = mustThrowNaming "ghc" "ghc" ghcInjected;
   runtime_headless_zero_throws_on_injected_shared_mime_info =
-    mustThrowNaming "shared-mime-info" "shared-mime-info" mimeInjected;
+    mustThrowNaming "shared-mime-info" "shared-mime-info"
+      mimeInjected;
 in
 assert runtime_headless_zero_ok_clean_dest;
 assert runtime_headless_zero_throws_on_injected_python3;

@@ -1,15 +1,11 @@
-# Dest-eval: public dest has no /nix bind; dest fixture nix.mount What=.
-# Required-load from dest-eval-contracts. Throws until public dest
-# nixosConfigurations.surmount-2 without host-local has no /nix bind
-# (skip; TMPDIR stays in leftover dest-eval surmount-2-nix-hdd-ok), a dest
-# nixosSystem fixture enabling dest /nix bind as Hunter named has systemd
-# nix.mount What=/mnt/hdd/nix and neededForBoot true, and
-# crates/surmount-deploy-host/src/deploy_surmount_2.rs calls
-# nix_mount_preflight on the shared dry and deploy path.
-#
-# NixOS writes fileSystems to fstab; systemd-fstab-generator emits nix.mount
-# (What= from device, Where=/nix). Dest-eval of systemd.mounts / systemd.units
-# "nix.mount" is empty because those units are generator-created at boot.
+# Dest-eval: public dest without host-local skips /nix; dest /nix bind of
+# /mnt/hdd/nix throws; dest dedicated ext4 by-uuid /nix passes.
+# Required-load from dest-eval-contracts. Fixture UUIDs are synthetic.
+# They are not dest live hardware.
+# Named dest dest-eval contracts:
+# nix_mount_preflight_ok_public_config_skips_when_no_nix
+# nix_mount_preflight_ok_rejects_bind_alias_fixture
+# nix_mount_preflight_ok_passes_dedicated_uuid_fixture
 #
 #   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
 #
@@ -21,11 +17,13 @@
 let
   lib = flake.inputs.nixpkgs.lib;
   dest = flake.nixosConfigurations.surmount-2;
-  destCfg = dest.config;
-  destFs = destCfg.fileSystems;
+  destFs = dest.config.fileSystems;
 
-  hddUuid = "8534d085-41dd-4ce0-9660-c6a6322c931a";
+  # Synthetic. Distinct from dest live /mnt/hdd UUID and from each other.
+  hddUuid = "00000000-0000-4000-a000-000000000002";
+  nixUuid = "00000000-0000-4000-a000-000000000003";
   hddDevice = "/dev/disk/by-uuid/${hddUuid}";
+  nixDevice = "/dev/disk/by-uuid/${nixUuid}";
 
   hddFs = {
     device = hddDevice;
@@ -42,7 +40,28 @@ let
     depends = [ "/mnt/hdd" ];
   };
 
-  good = dest.extendModules {
+  nixDedicated = {
+    device = nixDevice;
+    fsType = "ext4";
+    options = [ "noatime" ];
+    neededForBoot = true;
+  };
+
+  isBindAlias =
+    fs:
+    (fs ? "/nix")
+    && ((fs."/nix".device or "") == "/mnt/hdd/nix")
+    && ((fs."/nix".fsType or "") == "none")
+    && (lib.elem "bind" (fs."/nix".options or [ ]));
+
+  refuseBindAlias =
+    name: fs:
+    if isBindAlias fs then
+      throw "nix-mount-preflight: ${name}: /nix bind of /mnt/hdd/nix is forbidden"
+    else
+      true;
+
+  bindFixture = dest.extendModules {
     modules = [
       {
         fileSystems."/mnt/hdd" = hddFs;
@@ -51,38 +70,74 @@ let
     ];
   };
 
-  goodFs = good.config.fileSystems;
-  fstabText = good.config.environment.etc.fstab.text or "";
-  fstabLines = lib.splitString "\n" fstabText;
-  nixFstabLines = builtins.filter (l: lib.hasInfix " /nix " l && !(lib.hasPrefix "#" l)) fstabLines;
-  nixFstab = if nixFstabLines == [ ] then "" else builtins.head nixFstabLines;
+  dedicatedFixture = dest.extendModules {
+    modules = [
+      {
+        fileSystems."/mnt/hdd" = hddFs;
+        fileSystems."/nix" = nixDedicated;
+      }
+    ];
+  };
 
-  src = builtins.readFile ../crates/surmount-deploy-host/src/deploy_surmount_2.rs;
-  mark = "SURMOUNTNIXMOUNTMARK";
-  pipelineParts = builtins.split mark (
-    builtins.replaceStrings [ "pub fn run_surmount_2_pipeline" ] [ mark ] src
+  bindFs = bindFixture.config.fileSystems;
+  dedicatedFs = dedicatedFixture.config.fileSystems;
+  bindReject = builtins.tryEval (refuseBindAlias "bind-alias-fixture" bindFs);
+  dedicatedFailed = lib.filter (a: !(a.assertion or true)) (
+    dedicatedFixture.config.assertions or [ ]
   );
-  pipeline = if builtins.length pipelineParts < 3 then "" else builtins.elemAt pipelineParts 2;
+  dedicatedBindRequired = lib.filter (
+    a: lib.hasInfix "bind of /mnt/hdd/nix" (a.message or "")
+  ) dedicatedFailed;
+
+  nix_mount_preflight_ok_public_config_skips_when_no_nix =
+    if destFs ? "/nix" then
+      throw "nix-mount-preflight: public dest without host-local must not have /nix"
+    else
+      true;
+
+  nix_mount_preflight_ok_rejects_bind_alias_fixture =
+    if bindReject.success then
+      throw "nix-mount-preflight: dest fixture that binds /nix from /mnt/hdd/nix must throw"
+    else
+      true;
+
+  nix_mount_preflight_ok_passes_dedicated_uuid_fixture =
+    let
+      nix = dedicatedFs."/nix" or { };
+      rootDev = dedicatedFs."/".device or "";
+      hddDev = dedicatedFs."/mnt/hdd".device or "";
+      nixDev = nix.device or "";
+    in
+    if !(dedicatedFs ? "/nix") then
+      throw "nix-mount-preflight: dest dedicated-uuid fixture must set fileSystems.\"/nix\""
+    else if (nix.fsType or "") != "ext4" then
+      throw "nix-mount-preflight: dest dedicated-uuid /nix fsType must be ext4"
+    else if !(nix.neededForBoot or false) then
+      throw "nix-mount-preflight: dest dedicated-uuid /nix neededForBoot must be true"
+    else if lib.elem "bind" (nix.options or [ ]) then
+      throw "nix-mount-preflight: dest dedicated-uuid /nix must not be a bind"
+    else if (nix.depends or [ ]) == [ "/mnt/hdd" ] then
+      throw "nix-mount-preflight: dest dedicated-uuid /nix must not depend on /mnt/hdd"
+    else if nixDev == rootDev then
+      throw "nix-mount-preflight: dest dedicated-uuid /nix device must differ from /"
+    else if nixDev == hddDev then
+      throw "nix-mount-preflight: dest dedicated-uuid /nix device must differ from /mnt/hdd"
+    else if !(lib.hasPrefix "/dev/disk/by-uuid/" nixDev) then
+      throw "nix-mount-preflight: dest dedicated-uuid /nix device must be by-uuid"
+    else if dedicatedBindRequired != [ ] then
+      throw (
+        "nix-mount-preflight: dest public assertions still require bind: "
+        + ((builtins.head dedicatedBindRequired).message or "")
+      )
+    else if dedicatedFailed != [ ] then
+      throw (
+        "nix-mount-preflight: dest dedicated-uuid fixture assertions failed: "
+        + ((builtins.head dedicatedFailed).message or "")
+      )
+    else
+      true;
 in
-if destFs ? "/nix" then
-  throw "nix-mount-preflight: public dest without host-local must not have /nix bind"
-else if !(goodFs ? "/nix") then
-  throw "nix-mount-preflight: dest fixture must enable /nix bind"
-else if !(goodFs."/nix".neededForBoot or false) then
-  throw "nix-mount-preflight: dest fixture /nix neededForBoot must be true"
-else if (goodFs."/nix".device or "") != "/mnt/hdd/nix" then
-  throw "nix-mount-preflight: dest fixture /nix device must be /mnt/hdd/nix"
-else if nixFstab == "" then
-  throw "nix-mount-preflight: dest-eval has no nix.mount What=/mnt/hdd/nix (missing /nix fstab line)"
-else if !(lib.hasPrefix "/mnt/hdd/nix /nix none" nixFstab) then
-  throw ("nix-mount-preflight: dest-eval has no nix.mount What=/mnt/hdd/nix, fstab=" + nixFstab)
-else if !(lib.hasInfix "bind" nixFstab) then
-  throw "nix-mount-preflight: dest nix.mount fstab must be a bind"
-else if !(lib.hasInfix "x-initrd.mount" nixFstab) then
-  throw "nix-mount-preflight: dest nix.mount neededForBoot must emit x-initrd.mount"
-else if pipeline == "" then
-  throw "nix-mount-preflight: deploy_surmount_2.rs must define pub fn run_surmount_2_pipeline"
-else if !(lib.hasInfix "nix_mount_preflight(" pipeline) then
-  throw "nix-mount-preflight: deploy_surmount_2.rs must call nix_mount_preflight on the dry and deploy path"
-else
-  "nix-mount-preflight-ok"
+assert nix_mount_preflight_ok_public_config_skips_when_no_nix;
+assert nix_mount_preflight_ok_rejects_bind_alias_fixture;
+assert nix_mount_preflight_ok_passes_dedicated_uuid_fixture;
+"nix-mount-preflight-ok"

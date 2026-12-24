@@ -161,28 +161,37 @@
     };
     swapDevices = lib.mkDefault [ ];
 
-    # /nix bind of /mnt/hdd/nix is dest host-local hardware, not this public file.
+    # Leftover: dest host-local still binds /nix from /mnt/hdd/nix until Hunter
+    # lands a dedicated UUID. That UUID does not exist until Hunter formats.
     assertions = lib.optionals (config.fileSystems ? "/nix") [
-      {
-        assertion = (config.fileSystems ? "/mnt/hdd") && config.fileSystems."/mnt/hdd".neededForBoot;
-        message = "surmount-2 fileSystems.\"/mnt/hdd\".neededForBoot must be true when fileSystems.\"/nix\" is set.";
-      }
       {
         assertion = config.fileSystems."/nix".neededForBoot;
         message = "surmount-2 fileSystems.\"/nix\".neededForBoot must be true when fileSystems.\"/nix\" is set.";
       }
       {
-        assertion =
-          config.fileSystems."/nix".device == "/mnt/hdd/nix"
-          && config.fileSystems."/nix".fsType == "none"
-          && lib.elem "bind" config.fileSystems."/nix".options
-          && config.fileSystems."/nix".depends == [ "/mnt/hdd" ];
-        message = "surmount-2 fileSystems.\"/nix\" must be a bind of /mnt/hdd/nix (fsType none, bind option, depends = [ \"/mnt/hdd\" ]).";
+        assertion = config.fileSystems."/nix".fsType == "ext4";
+        message = "surmount-2 fileSystems.\"/nix\".fsType must be ext4 when fileSystems.\"/nix\" is set.";
+      }
+      {
+        assertion = config.fileSystems."/nix".device != (config.fileSystems."/mnt/hdd".device or "");
+        message = "surmount-2 fileSystems.\"/nix\".device must not equal fileSystems.\"/mnt/hdd\".device when fileSystems.\"/nix\" is set.";
+      }
+      {
+        assertion = config.fileSystems."/nix".device != (config.fileSystems."/".device or "");
+        message = "surmount-2 fileSystems.\"/nix\".device must not equal fileSystems.\"/\".device when fileSystems.\"/nix\" is set.";
+      }
+      {
+        assertion = !(lib.elem "bind" (config.fileSystems."/nix".options or [ ]));
+        message = "surmount-2 fileSystems.\"/nix\".options must not include bind when fileSystems.\"/nix\" is set.";
+      }
+      {
+        assertion = !(lib.elem "/mnt/hdd" (config.fileSystems."/nix".depends or [ ]));
+        message = "surmount-2 fileSystems.\"/nix\".depends must not contain \"/mnt/hdd\" when fileSystems.\"/nix\" is set.";
       }
     ];
 
-    systemd.services.nix-daemon.environment.TMPDIR = "/mnt/hdd/nix-tmp";
-    systemd.tmpfiles.rules = [ "d /mnt/hdd/nix-tmp 1777 root root -" ];
+    systemd.services.nix-daemon.environment.TMPDIR = "/nix/tmp";
+    systemd.tmpfiles.rules = [ "d /nix/tmp 1777 root root -" ];
 
     # Static scripted networking is provided by host-local-surmount-2/network.nix.
     networking.useDHCP = lib.mkDefault false;

@@ -106,12 +106,12 @@ fn cutover_fails_closed_when_activatable_missing_in_backing_store() {
 fn cutover_fails_closed_when_require_path_missing() {
     let args = parse_args([
         "dest-nix-hdd-cutover",
-        "cutover",
+        "sync-onto",
         "--require-path",
         REQUIRE_MISSING,
     ])
     .unwrap_or_else(|e| panic!("parse_args rejects extra argv: {e}"));
-    assert_eq!(args.phase, Phase::Cutover);
+    assert_eq!(args.phase, Phase::SyncOnto);
     let fx = fixture_defaults(true);
     let require_paths = args.require_paths;
     match cutover_fail_closed(
@@ -134,12 +134,12 @@ fn cutover_fails_closed_when_require_path_missing() {
 fn cutover_passes_when_all_required_paths_present() {
     let args = parse_args([
         "dest-nix-hdd-cutover",
-        "cutover",
+        "sync-onto",
         "--require-path",
         REQUIRE_STORE,
     ])
     .unwrap_or_else(|e| panic!("parse_args rejects extra argv: {e}"));
-    assert_eq!(args.phase, Phase::Cutover);
+    assert_eq!(args.phase, Phase::SyncOnto);
     let fx = fixture_defaults(true);
     let require_paths = args.require_paths;
     let line = cutover_fail_closed(

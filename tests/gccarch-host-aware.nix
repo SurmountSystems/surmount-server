@@ -89,7 +89,8 @@ assert
   destHasV4 || throw "gccarch-host-aware: dest extra-system-features must list gccarch-x86-64-v4";
 assert
   destHasRemote || throw "gccarch-host-aware: dest extra-system-features must list surmount-remote";
-assert destV4Unique
+assert
+  destV4Unique
   || throw "gccarch-host-aware: dest extra-system-features must list gccarch-x86-64-v4 exactly once (count=${toString destV4Count} features=${toString destFeatures})";
 assert
   destJobsOk

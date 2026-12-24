@@ -1,57 +1,74 @@
-//! Dest Nix store cutover onto `/mnt/hdd`.
+//! Dest dedicated Nix SSD: inspect, format-blank, sync-onto, cutover-direct,
+//! cleanup-hdd-nix.
 //!
-//! Subcommands: `pre-sync` | `cutover` | `cleanup`.
-//! This library plans argv and guards. Tests never run dest live cutover
-//! or dest live cleanup.
+//! This library plans argv and guards. Tests never format dest `/dev/sda`,
+//! never rsync dest live `/nix`, never bind-mount dest live `/nix`, and
+//! never run dest live cutover or dest live cleanup.
 
-use std::ffi::CString;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const DEST_HDD_UUID: &str = "8534d085-41dd-4ce0-9660-c6a6322c931a";
+use inspect::live_inspect_layout;
+
 pub const NIX_SRC: &str = "/nix/";
-pub const NIX_DST: &str = "/mnt/hdd/nix/";
 pub const HDD_ROOT: &str = "/mnt/hdd";
+pub const HDD_NIX: &str = "/mnt/hdd/nix";
 pub const CLEANUP_TMP: &str = "/mnt/hdd/nix-hdd-cutover-root-bind";
 pub const LIVE_NIX: &str = "/nix";
 pub const CURRENT_SYSTEM: &str = "/run/current-system";
 pub const DB_SQLITE_REL: &str = "var/nix/db/db.sqlite";
+pub const CUTOVER_DIRECT_LINE: &str =
+    "Hunter writes UUID into host-local hardware, just deploy surmount-2, reboot";
 
+mod cleanup_hdd_nix;
 mod fail_closed;
+mod format_blank;
+mod inspect;
+mod sync_onto;
+pub use cleanup_hdd_nix::{cleanup_hdd_nix_guard, mountinfo_root_for, mounts_fields};
 pub use fail_closed::{
     ACTIVATABLE_GCROOT, CUTOVER_PASS_LINE, TOPLEVEL_GCROOT, cutover_fail_closed,
 };
+pub use format_blank::{EXT4_LABEL, mkfs_ext4_argv, sfdisk_script};
+pub use inspect::{DEST_NIX_SSD_BY_ID, InspectLayout, inspect_disk};
+pub use sync_onto::{PROVISION_MOUNT, rsync_onto_argv, sync_mount_allowed, sync_onto_fail_closed};
 
 pub const USAGE: &str = "\
 Usage:
-  dest-nix-hdd-cutover pre-sync
-  dest-nix-hdd-cutover cutover [--require-path STORE-PATH]...
-  dest-nix-hdd-cutover cleanup
+  dest-nix-hdd-cutover inspect [--by-id BY-ID]
+  dest-nix-hdd-cutover format-blank [--by-id BY-ID]
+  dest-nix-hdd-cutover sync-onto [--mount MOUNT] [--require-path STORE-PATH]...
+  dest-nix-hdd-cutover cutover-direct
+  dest-nix-hdd-cutover cleanup-hdd-nix
   dest-nix-hdd-cutover --help
 
-Copy dest /nix onto dest /mnt/hdd, then cut over, then delete the old
-root copy. pre-sync is allowed while dest rustc/cargo/nix clients run.
-cutover and cleanup refuse those clients (nix-daemon is allowed).
-After rsync, cutover fails closed unless backing db.sqlite is a non-empty
-file, /run/current-system and surmount-2-activatable resolve under
-/mnt/hdd/nix/store, surmount-2-toplevel does the same when present, and
-each --require-path exists under /mnt/hdd/nix/store.
+Inspect a dedicated dest /nix SSD by /dev/disk/by-id. format-blank GPT
+one partition and ext4 label surmount-nix after inspect. sync-onto rsyncs
+live /nix/ onto --mount (default /mnt/nix-provision, not under /mnt/hdd/nix).
+cutover-direct prints: Hunter writes UUID into host-local hardware, just
+deploy surmount-2, reboot. It does not bind-mount onto /mnt/hdd and does
+not rewrite host-local. cleanup-hdd-nix deletes /mnt/hdd/nix only after
+live /nix is a dedicated direct mount whose UUID is distinct from dest
+root and dest /mnt/hdd (no bind alias of /mnt/hdd or /mnt/hdd/nix).
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Help,
-    PreSync,
-    Cutover,
-    Cleanup,
+    Inspect,
+    FormatBlank,
+    SyncOnto,
+    CutoverDirect,
+    CleanupHddNix,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
     pub phase: Phase,
+    pub by_id: String,
+    pub mount: PathBuf,
     pub require_paths: Vec<PathBuf>,
 }
 
@@ -69,7 +86,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Error {
-    fn msg(message: impl Into<String>) -> Self {
+    pub(crate) fn msg(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
         }
@@ -86,147 +103,122 @@ where
     let rest: Vec<String> = iter.map(|s| s.as_ref().to_string()).collect();
     if rest.is_empty() {
         return Err(Error::msg(
-            "subcommand required: pre-sync | cutover | cleanup",
+            "subcommand required: inspect | format-blank | sync-onto | cutover-direct | cleanup-hdd-nix",
         ));
     }
     let mut phase = None;
+    let mut by_id = None;
+    let mut mount = None;
     let mut require_paths = Vec::new();
     let mut i = 0;
     while i < rest.len() {
         let tok = rest[i].as_str();
         match tok {
             "-h" | "--help" | "help" => {
-                if phase.is_some() || !require_paths.is_empty() {
+                if phase.is_some()
+                    || by_id.is_some()
+                    || mount.is_some()
+                    || !require_paths.is_empty()
+                {
                     return Err(Error::msg(format!("unexpected arguments: {tok}")));
                 }
                 phase = Some(Phase::Help);
             }
-            "pre-sync" => {
-                if phase.is_some() {
-                    return Err(Error::msg(format!("unexpected arguments: {tok}")));
+            "inspect" => set_phase(&mut phase, Phase::Inspect)?,
+            "format-blank" => set_phase(&mut phase, Phase::FormatBlank)?,
+            "sync-onto" => set_phase(&mut phase, Phase::SyncOnto)?,
+            "cutover-direct" => set_phase(&mut phase, Phase::CutoverDirect)?,
+            "cleanup-hdd-nix" => set_phase(&mut phase, Phase::CleanupHddNix)?,
+            "--by-id" => {
+                i += 1;
+                let Some(v) = rest.get(i) else {
+                    return Err(Error::msg("--by-id requires a value"));
+                };
+                if by_id.is_some() {
+                    return Err(Error::msg("duplicate --by-id"));
                 }
-                phase = Some(Phase::PreSync);
+                by_id = Some(v.clone());
             }
-            "cutover" => {
-                if phase.is_some() {
-                    return Err(Error::msg(format!("unexpected arguments: {tok}")));
+            "--mount" => {
+                i += 1;
+                let Some(v) = rest.get(i) else {
+                    return Err(Error::msg("--mount requires a value"));
+                };
+                if mount.is_some() {
+                    return Err(Error::msg("duplicate --mount"));
                 }
-                phase = Some(Phase::Cutover);
-            }
-            "cleanup" => {
-                if phase.is_some() {
-                    return Err(Error::msg(format!("unexpected arguments: {tok}")));
-                }
-                phase = Some(Phase::Cleanup);
+                mount = Some(PathBuf::from(v));
             }
             "--require-path" => {
                 i += 1;
-                if i >= rest.len() {
-                    return Err(Error::msg("missing value for --require-path"));
-                }
-                let p = rest[i].as_str();
-                if p.is_empty() || p.starts_with('-') {
-                    return Err(Error::msg("missing value for --require-path"));
-                }
-                require_paths.push(PathBuf::from(p));
+                let Some(v) = rest.get(i) else {
+                    return Err(Error::msg("--require-path requires a store path"));
+                };
+                require_paths.push(PathBuf::from(v));
             }
-            other if let Some(p) = other.strip_prefix("--require-path=") => {
-                if p.is_empty() {
-                    return Err(Error::msg("missing value for --require-path"));
+            other if let Some(v) = other.strip_prefix("--by-id=") => {
+                if by_id.is_some() {
+                    return Err(Error::msg("duplicate --by-id"));
                 }
-                require_paths.push(PathBuf::from(p));
+                by_id = Some(v.to_string());
+            }
+            other if let Some(v) = other.strip_prefix("--mount=") => {
+                if mount.is_some() {
+                    return Err(Error::msg("duplicate --mount"));
+                }
+                mount = Some(PathBuf::from(v));
+            }
+            other if let Some(v) = other.strip_prefix("--require-path=") => {
+                require_paths.push(PathBuf::from(v));
             }
             other if other.starts_with('-') => {
-                return Err(Error::msg(format!("unexpected arguments: {other}")));
+                return Err(Error::msg(format!("unknown flag: {other}")));
             }
             other => {
-                return Err(Error::msg(format!("unknown subcommand: {other}")));
+                return Err(Error::msg(format!("unexpected arguments: {other}")));
             }
         }
         i += 1;
     }
     let Some(phase) = phase else {
         return Err(Error::msg(
-            "subcommand required: pre-sync | cutover | cleanup",
+            "subcommand required: inspect | format-blank | sync-onto | cutover-direct | cleanup-hdd-nix",
         ));
     };
-    if !require_paths.is_empty() && phase != Phase::Cutover {
-        return Err(Error::msg("--require-path is only valid with cutover"));
+    if by_id.is_some() && phase != Phase::Inspect && phase != Phase::FormatBlank {
+        return Err(Error::msg(
+            "--by-id is only valid with inspect | format-blank",
+        ));
+    }
+    if mount.is_some() && phase != Phase::SyncOnto {
+        return Err(Error::msg("--mount is only valid with sync-onto"));
+    }
+    if !require_paths.is_empty() && phase != Phase::SyncOnto {
+        return Err(Error::msg("--require-path is only valid with sync-onto"));
+    }
+    let by_id = by_id.unwrap_or_else(|| DEST_NIX_SSD_BY_ID.to_string());
+    let mount = mount.unwrap_or_else(|| PathBuf::from(PROVISION_MOUNT));
+    if phase == Phase::SyncOnto {
+        sync_mount_allowed(&mount)?;
     }
     Ok(Args {
         phase,
+        by_id,
+        mount,
         require_paths,
     })
 }
 
-pub fn rsync_argv() -> Vec<String> {
-    vec![
-        "rsync".into(),
-        "-aHAX".into(),
-        "--numeric-ids".into(),
-        NIX_SRC.into(),
-        NIX_DST.into(),
-    ]
-}
-
-pub fn systemctl_stop_argv() -> Vec<String> {
-    vec![
-        "systemctl".into(),
-        "stop".into(),
-        "nix-daemon.socket".into(),
-        "nix-daemon.service".into(),
-    ]
-}
-
-pub fn cleanup_tmp_under_hdd(tmp: &Path) -> bool {
-    tmp.starts_with("/mnt/hdd/") && tmp != Path::new("/mnt/hdd") && tmp != Path::new("/mnt/hdd/")
-}
-
-pub fn cleanup_bind_argv(tmp: &Path) -> Result<Vec<String>, Error> {
-    if !cleanup_tmp_under_hdd(tmp) {
-        return Err(Error::msg(
-            "cleanup bind tmp must be under /mnt/hdd (not /)",
-        ));
+fn set_phase(slot: &mut Option<Phase>, next: Phase) -> Result<(), Error> {
+    if slot.is_some() {
+        return Err(Error::msg(format!("unexpected arguments: {next:?}")));
     }
-    Ok(vec![
-        "mount".into(),
-        "--bind".into(),
-        "/".into(),
-        tmp.to_string_lossy().into_owned(),
-    ])
-}
-
-pub fn cleanup_umount_argv(tmp: &Path) -> Result<Vec<String>, Error> {
-    if !cleanup_tmp_under_hdd(tmp) {
-        return Err(Error::msg(
-            "cleanup umount tmp must be under /mnt/hdd (not /)",
-        ));
-    }
-    Ok(vec!["umount".into(), tmp.to_string_lossy().into_owned()])
+    *slot = Some(next);
+    Ok(())
 }
 
 pub fn argv_has_rbind(argv: &[String]) -> bool {
     argv.iter().any(|a| a == "--rbind")
-}
-
-pub fn st_dev_of(path: &Path) -> std::io::Result<u64> {
-    Ok(fs::metadata(path)?.dev())
-}
-
-/// Delete `<tmp>/nix` only when that tree is still on the root disk
-/// (same st_dev as the bind of `/`) and is not the live HDD `/nix`.
-pub fn st_dev_guard(tmp_nix_dev: u64, tmp_root_dev: u64, live_nix_dev: u64) -> Result<(), Error> {
-    if tmp_nix_dev != tmp_root_dev {
-        return Err(Error::msg(
-            "refuse delete: <tmp>/nix st_dev must equal <tmp> (root sdf2)",
-        ));
-    }
-    if tmp_nix_dev == live_nix_dev {
-        return Err(Error::msg(
-            "refuse delete: <tmp>/nix st_dev must differ from live /nix (hdd sde1)",
-        ));
-    }
-    Ok(())
 }
 
 pub fn is_refused_builder_comm(comm: &str) -> bool {
@@ -237,13 +229,9 @@ pub fn is_refused_builder_comm(comm: &str) -> bool {
     c == "rustc" || c == "cargo" || c == "nix" || c.starts_with("nix-")
 }
 
-pub fn builder_comms(proc_root: &Path) -> std::io::Result<Vec<String>> {
+pub fn builder_comms(proc_root: &Path) -> Result<Vec<String>, std::io::Error> {
     let mut out = Vec::new();
-    let rd = match fs::read_dir(proc_root) {
-        Ok(r) => r,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
-        Err(e) => return Err(e),
-    };
+    let rd = fs::read_dir(proc_root)?;
     for ent in rd.flatten() {
         let name = ent.file_name();
         if name.to_str().and_then(|s| s.parse::<u32>().ok()).is_none() {
@@ -263,8 +251,8 @@ pub fn builder_comms(proc_root: &Path) -> std::io::Result<Vec<String>> {
 
 pub fn preflight_builders(phase: Phase, comms: &[String]) -> Result<(), Error> {
     match phase {
-        Phase::Help | Phase::PreSync => Ok(()),
-        Phase::Cutover | Phase::Cleanup => {
+        Phase::Help | Phase::Inspect | Phase::SyncOnto | Phase::CutoverDirect => Ok(()),
+        Phase::FormatBlank | Phase::CleanupHddNix => {
             if comms.is_empty() {
                 Ok(())
             } else {
@@ -277,44 +265,16 @@ pub fn preflight_builders(phase: Phase, comms: &[String]) -> Result<(), Error> {
     }
 }
 
-pub fn preflight_uuid(got: &str) -> Result<(), Error> {
-    if got.trim() == DEST_HDD_UUID {
-        Ok(())
-    } else {
-        Err(Error::msg(format!(
-            "dest /mnt/hdd UUID must be {DEST_HDD_UUID}, got {}",
-            got.trim()
-        )))
-    }
-}
-
-pub fn preflight_nix_source_uuid(got: &str) -> Result<(), Error> {
-    if got.trim() == DEST_HDD_UUID {
-        Ok(())
-    } else {
-        Err(Error::msg(format!(
-            "cleanup requires /nix source UUID {DEST_HDD_UUID}, got {}",
-            got.trim()
-        )))
-    }
-}
-
-pub fn preflight_space(hdd_free: u64, nix_used: u64) -> Result<(), Error> {
-    if hdd_free >= nix_used {
-        Ok(())
-    } else {
-        Err(Error::msg(format!(
-            "dest /mnt/hdd free {hdd_free} is less than dest /nix used {nix_used}"
-        )))
-    }
-}
-
 pub fn device_for_mount(mounts: &str, mountpoint: &str) -> Option<String> {
     let mut found = None;
     for line in mounts.lines() {
         let mut parts = line.split_whitespace();
-        let src = parts.next()?;
-        let dst = parts.next()?;
+        let Some(src) = parts.next() else {
+            continue;
+        };
+        let Some(dst) = parts.next() else {
+            continue;
+        };
         if dst == mountpoint {
             found = Some(src.to_string());
         }
@@ -344,54 +304,100 @@ pub fn db_sqlite_path(hdd_nix: &Path) -> PathBuf {
 }
 
 pub fn current_system_copied(current_system: &Path, hdd_nix: &Path) -> Result<(), Error> {
-    let target = fs::read_link(current_system).unwrap_or_else(|_| current_system.to_path_buf());
-    let rel = target
-        .strip_prefix("/nix")
-        .or_else(|_| target.strip_prefix("/nix/"))
-        .map_err(|_| Error::msg(format!("{} is not under /nix", target.display())))?;
-    let hdd_path = hdd_nix.join(rel);
-    if hdd_path.exists() {
+    let target = fs::read_link(current_system).map_err(|_| {
+        Error::msg(format!(
+            "missing {}. Build the closure on surmount-2, then dest-nix-hdd-cutover sync-onto --require-path {}",
+            current_system.display(),
+            current_system.display()
+        ))
+    })?;
+    let abs = if target.is_absolute() {
+        target
+    } else {
+        current_system
+            .parent()
+            .unwrap_or(Path::new("/"))
+            .join(target)
+    };
+    let rel = abs
+        .strip_prefix("/nix/")
+        .or_else(|_| abs.strip_prefix("/nix"))
+        .map_err(|_| {
+            Error::msg(format!(
+                "missing {}. Build the closure on surmount-2, then dest-nix-hdd-cutover sync-onto --require-path {}",
+                abs.display(),
+                abs.display()
+            ))
+        })?;
+    let backing = hdd_nix.join(rel);
+    if backing.exists() {
         Ok(())
     } else {
         Err(Error::msg(format!(
-            "/run/current-system {} missing under {}",
-            hdd_path.display(),
-            hdd_nix.display()
+            "missing {}. Build the closure on surmount-2, then dest-nix-hdd-cutover sync-onto --require-path {}",
+            backing.display(),
+            abs.display()
         )))
     }
 }
 
-fn statvfs_bytes(path: &Path) -> Result<(u64, u64), Error> {
-    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    let c = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| Error::msg(format!("statvfs path: {}", path.display())))?;
-    let rc = unsafe { libc::statvfs(c.as_ptr(), &mut s) };
-    if rc != 0 {
-        return Err(Error::msg(format!("statvfs {}: errno", path.display())));
+pub fn cleanup_tmp_under_hdd(tmp: &Path) -> bool {
+    tmp.starts_with(HDD_ROOT) && tmp != Path::new(HDD_ROOT)
+}
+
+pub fn cleanup_bind_argv(tmp: &Path) -> Result<Vec<String>, Error> {
+    if !cleanup_tmp_under_hdd(tmp) {
+        return Err(Error::msg(format!(
+            "cleanup bind tmp must be under {HDD_ROOT} and not {HDD_ROOT}: {}",
+            tmp.display()
+        )));
     }
-    let frsize = s.f_frsize as u64;
-    let free = s.f_bavail.wrapping_mul(frsize);
-    let used = s.f_blocks.wrapping_sub(s.f_bfree).wrapping_mul(frsize);
-    Ok((free, used))
+    Ok(vec![
+        "mount".into(),
+        "--bind".into(),
+        "/".into(),
+        tmp.to_string_lossy().into_owned(),
+    ])
 }
 
-fn live_uuid(mountpoint: &str) -> Result<String, Error> {
-    let mounts = fs::read_to_string("/proc/self/mounts")
-        .map_err(|e| Error::msg(format!("/proc/self/mounts: {e}")))?;
-    let dev = device_for_mount(&mounts, mountpoint)
-        .ok_or_else(|| Error::msg(format!("no mount for {mountpoint} in /proc/self/mounts")))?;
-    uuid_for_device(Path::new("/dev/disk/by-uuid"), Path::new(&dev))
+pub fn cleanup_umount_argv(tmp: &Path) -> Result<Vec<String>, Error> {
+    if !cleanup_tmp_under_hdd(tmp) {
+        return Err(Error::msg(format!(
+            "cleanup umount tmp must be under {HDD_ROOT}: {}",
+            tmp.display()
+        )));
+    }
+    Ok(vec!["umount".into(), tmp.to_string_lossy().into_owned()])
 }
 
-fn run_argv(argv: &[String]) -> Result<(), Error> {
+pub fn st_dev_of(path: &Path) -> Result<u64, std::io::Error> {
+    Ok(fs::metadata(path)?.dev())
+}
+
+pub fn st_dev_guard(tmp_nix_dev: u64, tmp_root_dev: u64, live_nix_dev: u64) -> Result<(), Error> {
+    if tmp_nix_dev != tmp_root_dev {
+        return Err(Error::msg(
+            "refuse delete: tmp/nix st_dev must equal tmp root (root sdf2)",
+        ));
+    }
+    if tmp_nix_dev == live_nix_dev {
+        return Err(Error::msg(
+            "refuse delete: tmp/nix st_dev must differ from live /nix (hdd sde1)",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn run_argv(argv: &[String]) -> Result<(), Error> {
     if argv.is_empty() {
         return Err(Error::msg("empty argv"));
     }
     if argv_has_rbind(argv) {
-        return Err(Error::msg("refusing --rbind"));
+        return Err(Error::msg("refuse --rbind"));
     }
-    let status = Command::new(&argv[0])
-        .args(&argv[1..])
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    let status = cmd
         .status()
         .map_err(|e| Error::msg(format!("{}: {e}", argv[0])))?;
     if status.success() {
@@ -399,7 +405,7 @@ fn run_argv(argv: &[String]) -> Result<(), Error> {
     } else {
         Err(Error::msg(format!(
             "{} exit {}",
-            argv.join(" "),
+            argv[0],
             status.code().unwrap_or(-1)
         )))
     }
@@ -411,58 +417,45 @@ pub fn run(args: Args) -> Result<(), Error> {
             print!("{USAGE}");
             Ok(())
         }
-        Phase::PreSync => run_pre_sync(),
-        Phase::Cutover => run_cutover(&args.require_paths),
-        Phase::Cleanup => run_cleanup(),
+        Phase::Inspect => {
+            let layout = live_inspect_layout()?;
+            inspect_disk(&layout, &args.by_id)?;
+            println!("inspect ok {}", args.by_id);
+            Ok(())
+        }
+        Phase::FormatBlank => {
+            let comms =
+                builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
+            preflight_builders(Phase::FormatBlank, &comms)?;
+            let layout = live_inspect_layout()?;
+            let uuid = format_blank::run_format_blank(&layout, &args.by_id)?;
+            println!("{uuid}");
+            Ok(())
+        }
+        Phase::SyncOnto => {
+            let comms =
+                builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
+            preflight_builders(Phase::SyncOnto, &comms)?;
+            let argv = rsync_onto_argv(&args.mount)?;
+            run_argv(&argv)?;
+            sync_onto_fail_closed(
+                &args.mount,
+                Path::new(CURRENT_SYSTEM),
+                Path::new(ACTIVATABLE_GCROOT),
+                Path::new(TOPLEVEL_GCROOT),
+                &args.require_paths,
+            )?;
+            Ok(())
+        }
+        Phase::CutoverDirect => {
+            println!("{CUTOVER_DIRECT_LINE}");
+            Ok(())
+        }
+        Phase::CleanupHddNix => {
+            let comms =
+                builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
+            preflight_builders(Phase::CleanupHddNix, &comms)?;
+            cleanup_hdd_nix::run_cleanup_hdd_nix()
+        }
     }
-}
-
-fn run_pre_sync() -> Result<(), Error> {
-    preflight_uuid(&live_uuid(HDD_ROOT)?)?;
-    let (hdd_free, _) = statvfs_bytes(Path::new(HDD_ROOT))?;
-    let (_, nix_used) = statvfs_bytes(Path::new(LIVE_NIX))?;
-    preflight_space(hdd_free, nix_used)?;
-    let _ = fs::create_dir_all(NIX_DST);
-    run_argv(&rsync_argv())
-}
-
-fn run_cutover(require_paths: &[PathBuf]) -> Result<(), Error> {
-    preflight_uuid(&live_uuid(HDD_ROOT)?)?;
-    let (hdd_free, _) = statvfs_bytes(Path::new(HDD_ROOT))?;
-    let (_, nix_used) = statvfs_bytes(Path::new(LIVE_NIX))?;
-    preflight_space(hdd_free, nix_used)?;
-    let comms = builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
-    preflight_builders(Phase::Cutover, &comms)?;
-    run_argv(&systemctl_stop_argv())?;
-    let _ = fs::create_dir_all(NIX_DST);
-    run_argv(&rsync_argv())?;
-    let line = cutover_fail_closed(
-        Path::new("/mnt/hdd/nix"),
-        Path::new(CURRENT_SYSTEM),
-        Path::new(ACTIVATABLE_GCROOT),
-        Path::new(TOPLEVEL_GCROOT),
-        require_paths,
-    )?;
-    println!("{line}");
-    Ok(())
-}
-
-fn run_cleanup() -> Result<(), Error> {
-    preflight_nix_source_uuid(&live_uuid(LIVE_NIX)?)?;
-    let comms = builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
-    preflight_builders(Phase::Cleanup, &comms)?;
-    let tmp = Path::new(CLEANUP_TMP);
-    let _ = fs::create_dir_all(tmp);
-    run_argv(&cleanup_bind_argv(tmp)?)?;
-    let tmp_root_dev = st_dev_of(tmp).map_err(|e| Error::msg(format!("stat tmp: {e}")))?;
-    let tmp_nix = tmp.join("nix");
-    let tmp_nix_dev = st_dev_of(&tmp_nix).map_err(|e| Error::msg(format!("stat tmp/nix: {e}")))?;
-    let live_nix_dev =
-        st_dev_of(Path::new(LIVE_NIX)).map_err(|e| Error::msg(format!("stat /nix: {e}")))?;
-    if let Err(e) = st_dev_guard(tmp_nix_dev, tmp_root_dev, live_nix_dev) {
-        let _ = run_argv(&cleanup_umount_argv(tmp)?);
-        return Err(e);
-    }
-    fs::remove_dir_all(&tmp_nix).map_err(|e| Error::msg(format!("delete tmp/nix: {e}")))?;
-    run_argv(&cleanup_umount_argv(tmp)?)
 }

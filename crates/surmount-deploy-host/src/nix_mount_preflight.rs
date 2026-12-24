@@ -1,13 +1,12 @@
 //! `nix_mount_preflight` for `just deploy surmount-2` / `just deploy-dry-run
 //! surmount-2`.
 //!
-//! Inspects the rooted toplevel `nix.mount` / fstab bind of `/nix` from
-//! `/mnt/hdd/nix`. Decision is in Rust (unit `What=`, fstab, and
-//! `fileSystems."/nix".device`). Dry-run and deploy share one call site
-//! next to `bootloader_preflight`. When live `/nix` SOURCE is already that
-//! backing, skip fail-closed (live dest 2026-12-23). Otherwise fail closed
-//! unless the activatable, toplevel, current-system, nix db, and rollback
-//! nix / nix-env / previous profile exist under the backing store.
+//! Target `/nix` is `fileSystems."/nix".device` on the rooted toplevel.
+//! Bind of `/nix` from `/mnt/hdd/nix` is refused. Sharing a block device
+//! or physical parent with `/mnt/hdd` is refused. Closures are checked on
+//! that partition, not `/mnt/hdd/nix`. Live `st_dev` / PKNAME of `/nix`,
+//! `/mnt/hdd`, and `/` are sampled dynamically. Dry-run and deploy share
+//! one call next to `bootloader_preflight`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::deploy_pipeline::{Exec, Target, checked, sh_quote};
 use crate::error::ToolError;
 
-/// HDD Nix backing that dest `fileSystems."/nix"` binds.
+/// Forbidden bind source for dest `fileSystems."/nix"`.
 pub const NIX_HDD_BACKING: &str = "/mnt/hdd/nix";
 
 const HOST_LOCAL_HARDWARE: &str = "/root/surmount-2-host-local/hardware-configuration.nix";
@@ -23,9 +22,9 @@ const HOST_LOCAL_HARDWARE: &str = "/root/surmount-2-host-local/hardware-configur
 /// Outcome of [`evaluate_nix_mount_preflight`]. Fail-closed is [`Err`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NixMountPreflightOutcome {
-    /// Live `/nix` is already the backing, or the candidate has no HDD bind.
+    /// Rooted toplevel has no `fileSystems."/nix"`.
     Skip { message: String },
-    /// Bind is planned, live `/nix` is not yet that backing, closures exist.
+    /// Dedicated `/nix` partition has the required closures.
     Pass { message: String },
 }
 
@@ -44,19 +43,31 @@ pub struct NixMountPreflightLayout {
 }
 
 struct NixMountFacts {
-    bind_source: Option<String>,
     live_nix_source: String,
+    target_nix_device: Option<String>,
+    hdd_device: Option<String>,
+    nix_fs_type: Option<String>,
+    nix_has_bind_option: bool,
+    unit_type: Option<String>,
+    unit_options: String,
+    live_nix_st_dev: u64,
+    live_hdd_st_dev: u64,
+    live_root_st_dev: u64,
+    live_nix_pkname: String,
+    live_hdd_pkname: String,
+    live_root_pkname: String,
+    target_pkname: String,
     missing_paths: Vec<String>,
 }
 
 /// Parse `What=`, fstab `/nix`, and `fileSystems."/nix".device`.
 pub fn parse_nix_bind_source(unit: &str, fstab: &str, filesystems_nix: &str) -> Option<String> {
-    parse_unit_what(unit)
+    parse_filesystems_device(filesystems_nix, "/nix")
+        .or_else(|| parse_unit_what(unit))
         .or_else(|| parse_fstab_nix(fstab))
-        .or_else(|| parse_filesystems_nix_device(filesystems_nix))
 }
 
-/// Fail closed unless the HDD bind is safe, or skip when live `/nix` is it.
+/// Fail closed unless dedicated `/nix` is safe. Skip when there is no `/nix` fs.
 pub fn evaluate_nix_mount_preflight(
     layout: &NixMountPreflightLayout,
 ) -> Result<NixMountPreflightOutcome, ToolError> {
@@ -73,11 +84,7 @@ pub fn nix_mount_preflight(
 ) -> Result<(), ToolError> {
     let out = checked(
         exec,
-        &target.bash(&nix_mount_facts_script(
-            toplevel_root,
-            activatable,
-            NIX_HDD_BACKING,
-        )),
+        &target.bash(&nix_mount_facts_script(toplevel_root, activatable)),
         "nix mount preflight",
     )?;
     let facts = parse_facts_text(&out);
@@ -93,14 +100,14 @@ pub fn nix_mount_preflight(
     }
 }
 
-/// After deploy-rs non-zero: log rollback command, exit, and backing
+/// After deploy-rs non-zero: log rollback command, exit, and live `/nix`
 /// existence. Fail closed if `/nix` is not bootable. Always returns Err.
 pub fn log_deploy_rs_rollback_state(
     exec: &mut dyn Exec,
     target: &Target,
     deploy_rs_code: i32,
 ) -> Result<(), ToolError> {
-    let out = match exec.run(&target.bash(&nix_mount_rollback_script(NIX_HDD_BACKING))) {
+    let out = match exec.run(&target.bash(&nix_mount_rollback_script())) {
         Ok(o) => o,
         Err(e) => {
             return Err(ToolError::fail(format!(
@@ -121,35 +128,135 @@ pub fn log_deploy_rs_rollback_state(
 }
 
 fn evaluate_nix_mount_facts(facts: &NixMountFacts) -> Result<NixMountPreflightOutcome, ToolError> {
-    if !bind_is_hdd_backing(&facts.bind_source) {
+    let Some(target) = facts.target_nix_device.as_deref().filter(|s| !s.is_empty()) else {
         return Ok(NixMountPreflightOutcome::Skip {
-            message: "nix-mount-preflight: no /nix bind from /mnt/hdd/nix; skip".into(),
+            message: "nix-mount-preflight: no fileSystems.\"/nix\"; skip".into(),
         });
+    };
+    if is_bind_alias_mnt_hdd(facts, target) {
+        return Err(ToolError::fail(format!(
+            "nix-mount-preflight: refuse bind alias of /nix from {NIX_HDD_BACKING} (fileSystems.\"/nix\".device={target}); dedicated /nix partition required"
+        )));
     }
-    if live_nix_already_on_backing(&facts.live_nix_source, NIX_HDD_BACKING) {
-        return Ok(NixMountPreflightOutcome::Skip {
-            message:
-                "nix-mount-preflight: live /nix SOURCE is already /mnt/hdd/nix; skip fail-closed"
-                    .into(),
-        });
+    if shares_mnt_hdd_block_device(facts, target) {
+        let hdd = facts.hdd_device.as_deref().unwrap_or("/mnt/hdd");
+        return Err(ToolError::fail(format!(
+            "nix-mount-preflight: /nix shares block device with /mnt/hdd (fileSystems.\"/nix\".device={target}, /mnt/hdd={hdd}); dedicated /nix partition required"
+        )));
     }
     if !facts.missing_paths.is_empty() {
-        let mut msg = String::from("nix-mount-preflight: missing under backing:\n");
+        let mut msg =
+            format!("nix-mount-preflight: missing on target /nix partition ({target}):\n");
         for p in &facts.missing_paths {
             msg.push_str("  ");
             msg.push_str(p);
             msg.push('\n');
         }
         msg.push_str(
-            "copy those store paths into /mnt/hdd/nix/store and keep /mnt/hdd/nix/var/nix/db/db.sqlite non-empty before starting nix.mount; or wait until live /nix SOURCE is already /mnt/hdd/nix",
+            "copy those store paths onto the dedicated /nix partition and keep var/nix/db/db.sqlite non-empty before switch-to-configuration starts nix.mount",
         );
         return Err(ToolError::fail(msg));
     }
     Ok(NixMountPreflightOutcome::Pass {
-        message:
-            "nix-mount-preflight: activatable, toplevel, current-system, nix db, and rollback nix/nix-env/profile exist under /mnt/hdd/nix"
-                .into(),
+        message: format!(
+            "nix-mount-preflight: dedicated /nix on {target} has activatable, toplevel, current-system, db.sqlite, and rollback nix/nix-env/previous profile"
+        ),
     })
+}
+
+fn is_hdd_bind_path(d: &str) -> bool {
+    let d = unquote(d.trim());
+    let d = d.trim().trim_end_matches('/');
+    d == NIX_HDD_BACKING || d.starts_with("/mnt/hdd/") || d.contains(NIX_HDD_BACKING)
+}
+
+fn is_bind_alias_mnt_hdd(facts: &NixMountFacts, target: &str) -> bool {
+    if is_hdd_bind_path(target) {
+        return true;
+    }
+    let bindish = facts.nix_has_bind_option
+        || facts.nix_fs_type.as_deref() == Some("none")
+        || facts.unit_type.as_deref() == Some("none")
+        || facts.unit_options.split(',').any(|o| o.trim() == "bind");
+    bindish && is_hdd_bind_path(&facts.live_nix_source)
+}
+
+fn shares_mnt_hdd_block_device(facts: &NixMountFacts, target: &str) -> bool {
+    if let Some(hdd) = facts.hdd_device.as_deref() {
+        if same_block_device(target, hdd) {
+            return true;
+        }
+        let tp = linux_disk_parent(target);
+        let hp = linux_disk_parent(hdd);
+        if !tp.is_empty() && tp == hp {
+            return true;
+        }
+    }
+    if !facts.target_pkname.is_empty() && facts.target_pkname == facts.live_hdd_pkname {
+        return true;
+    }
+    if !facts.target_pkname.is_empty()
+        && facts.target_pkname == facts.live_root_pkname
+        && (facts.live_root_st_dev == 0
+            || facts.live_nix_st_dev == 0
+            || facts.live_nix_st_dev == facts.live_root_st_dev)
+    {
+        return true;
+    }
+    if !facts.live_nix_pkname.is_empty()
+        && facts.live_nix_pkname == facts.live_hdd_pkname
+        && same_block_device(target, &facts.live_nix_source)
+    {
+        return true;
+    }
+    false
+}
+
+fn same_block_device(a: &str, b: &str) -> bool {
+    let a = normalize_block_device(a);
+    let b = normalize_block_device(b);
+    !a.is_empty() && a == b
+}
+
+fn normalize_block_device(d: &str) -> String {
+    let d = d.trim().trim_end_matches('/');
+    if let Some(u) = d.strip_prefix("UUID=") {
+        return format!("/dev/disk/by-uuid/{u}");
+    }
+    d.to_string()
+}
+
+fn linux_disk_parent(dev: &str) -> String {
+    let d = normalize_block_device(dev);
+    let Some(name) = d.strip_prefix("/dev/") else {
+        return String::new();
+    };
+    if name.contains('/') {
+        return String::new();
+    }
+    if name.starts_with("nvme") {
+        if let Some(p) = name.rfind('p')
+            && p > 0
+            && name[p + 1..].chars().all(|c| c.is_ascii_digit())
+        {
+            return name[..p].to_string();
+        }
+        return name.to_string();
+    }
+    if name.starts_with("mmcblk") {
+        if let Some(p) = name.rfind('p')
+            && name[p + 1..].chars().all(|c| c.is_ascii_digit())
+        {
+            return name[..p].to_string();
+        }
+        return name.to_string();
+    }
+    let stripped = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if stripped.is_empty() || stripped == name {
+        name.to_string()
+    } else {
+        stripped.to_string()
+    }
 }
 
 fn facts_from_layout(layout: &NixMountPreflightLayout) -> Result<NixMountFacts, ToolError> {
@@ -158,7 +265,12 @@ fn facts_from_layout(layout: &NixMountPreflightLayout) -> Result<NixMountFacts, 
     let hw = read_if_exists(&layout.toplevel.join("hardware-configuration.nix"));
     let mut filesystems = hw;
     filesystems.push_str(&layout.filesystems_nix);
-    let bind_source = parse_nix_bind_source(&unit, &fstab, &filesystems);
+    let mut facts = facts_from_parsed(&layout.live_nix_source, &unit, &fstab, &filesystems);
+    facts.missing_paths = missing_under_backing(layout);
+    Ok(facts)
+}
+
+fn missing_under_backing(layout: &NixMountPreflightLayout) -> Vec<String> {
     let mut missing_paths = Vec::new();
     push_if_missing(
         &mut missing_paths,
@@ -192,11 +304,36 @@ fn facts_from_layout(layout: &NixMountPreflightLayout) -> Result<NixMountFacts, 
         missing_paths.push(switch.display().to_string());
         missing_paths.push(activate.display().to_string());
     }
-    Ok(NixMountFacts {
-        bind_source,
-        live_nix_source: layout.live_nix_source.clone(),
-        missing_paths,
-    })
+    missing_paths
+}
+
+fn facts_from_parsed(
+    live_nix_source: &str,
+    unit: &str,
+    fstab: &str,
+    filesystems: &str,
+) -> NixMountFacts {
+    let fs_device = parse_filesystems_device(filesystems, "/nix");
+    let target_nix_device = fs_device
+        .or_else(|| parse_unit_what(unit))
+        .or_else(|| parse_fstab_nix(fstab));
+    NixMountFacts {
+        live_nix_source: live_nix_source.to_string(),
+        hdd_device: parse_filesystems_device(filesystems, "/mnt/hdd"),
+        nix_fs_type: parse_filesystems_fstype(filesystems, "/nix"),
+        nix_has_bind_option: parse_filesystems_has_bind(filesystems, "/nix"),
+        unit_type: parse_unit_kv(unit, "Type="),
+        unit_options: parse_unit_kv(unit, "Options=").unwrap_or_default(),
+        live_nix_st_dev: 0,
+        live_hdd_st_dev: 0,
+        live_root_st_dev: 0,
+        live_nix_pkname: String::new(),
+        live_hdd_pkname: String::new(),
+        live_root_pkname: String::new(),
+        target_pkname: String::new(),
+        target_nix_device,
+        missing_paths: Vec::new(),
+    }
 }
 
 fn parse_facts_text(s: &str) -> NixMountFacts {
@@ -205,6 +342,14 @@ fn parse_facts_text(s: &str) -> NixMountFacts {
     let mut fstab = String::new();
     let mut filesystems = String::new();
     let mut missing_paths = Vec::new();
+    let mut target_echo = String::new();
+    let mut live_nix_st_dev = 0;
+    let mut live_hdd_st_dev = 0;
+    let mut live_root_st_dev = 0;
+    let mut live_nix_pkname = String::new();
+    let mut live_hdd_pkname = String::new();
+    let mut live_root_pkname = String::new();
+    let mut target_pkname = String::new();
     let mut section = "head";
     for line in s.lines() {
         match line {
@@ -234,6 +379,22 @@ fn parse_facts_text(s: &str) -> NixMountFacts {
             "head" => {
                 if let Some(v) = line.strip_prefix("LIVE_NIX_SOURCE=") {
                     live = v.to_string();
+                } else if let Some(v) = line.strip_prefix("LIVE_NIX_ST_DEV=") {
+                    live_nix_st_dev = parse_u64(v);
+                } else if let Some(v) = line.strip_prefix("LIVE_HDD_ST_DEV=") {
+                    live_hdd_st_dev = parse_u64(v);
+                } else if let Some(v) = line.strip_prefix("LIVE_ROOT_ST_DEV=") {
+                    live_root_st_dev = parse_u64(v);
+                } else if let Some(v) = line.strip_prefix("LIVE_NIX_PKNAME=") {
+                    live_nix_pkname = v.trim().to_string();
+                } else if let Some(v) = line.strip_prefix("LIVE_HDD_PKNAME=") {
+                    live_hdd_pkname = v.trim().to_string();
+                } else if let Some(v) = line.strip_prefix("LIVE_ROOT_PKNAME=") {
+                    live_root_pkname = v.trim().to_string();
+                } else if let Some(v) = line.strip_prefix("TARGET_NIX_DEVICE=") {
+                    target_echo = v.trim().to_string();
+                } else if let Some(v) = line.strip_prefix("TARGET_NIX_PKNAME=") {
+                    target_pkname = v.trim().to_string();
                 }
             }
             "unit" => {
@@ -257,21 +418,55 @@ fn parse_facts_text(s: &str) -> NixMountFacts {
             _ => {}
         }
     }
-    NixMountFacts {
-        bind_source: parse_nix_bind_source(&unit, &fstab, &filesystems),
-        live_nix_source: live,
-        missing_paths,
+    let mut facts = facts_from_parsed(&live, &unit, &fstab, &filesystems);
+    if facts.target_nix_device.is_none() && !target_echo.is_empty() {
+        facts.target_nix_device = Some(target_echo);
     }
+    facts.live_nix_st_dev = live_nix_st_dev;
+    facts.live_hdd_st_dev = live_hdd_st_dev;
+    facts.live_root_st_dev = live_root_st_dev;
+    facts.live_nix_pkname = live_nix_pkname;
+    facts.live_hdd_pkname = live_hdd_pkname;
+    facts.live_root_pkname = live_root_pkname;
+    facts.target_pkname = target_pkname;
+    facts.missing_paths = missing_paths;
+    facts
 }
 
-fn nix_mount_facts_script(toplevel_root: &str, activatable: &str, backing: &str) -> String {
+fn parse_u64(s: &str) -> u64 {
+    s.trim().parse().unwrap_or(0)
+}
+
+fn nix_mount_facts_script(toplevel_root: &str, activatable: &str) -> String {
     format!(
         r#"echo nix-mount-preflight
-BACKING={backing}
 TOPLEVEL_ROOT={tl}
 ACTIVATABLE={act}
 echo "LIVE_NIX_SOURCE=$(findmnt -n -o SOURCE /nix 2>/dev/null || true)"
-echo "BACKING=$BACKING"
+echo "LIVE_NIX_ST_DEV=$(stat -c %d /nix 2>/dev/null || echo 0)"
+echo "LIVE_HDD_ST_DEV=$(stat -c %d /mnt/hdd 2>/dev/null || echo 0)"
+echo "LIVE_ROOT_ST_DEV=$(stat -c %d / 2>/dev/null || echo 0)"
+pkname() {{
+  d=$1
+  [ -z "$d" ] && return 0
+  case "$d" in
+    UUID=*) d=/dev/disk/by-uuid/${{d#UUID=}} ;;
+  esac
+  lsblk -no PKNAME "$d" 2>/dev/null | head -1 || true
+}}
+pkname_of_mount() {{
+  src=$(findmnt -n -o SOURCE "$1" 2>/dev/null || true)
+  case "$src" in
+    /dev/*) pkname "$src" ;;
+    *)
+      s=$(findmnt -n -o SOURCE -T "$1" 2>/dev/null || true)
+      pkname "$s"
+      ;;
+  esac
+}}
+echo "LIVE_NIX_PKNAME=$(pkname_of_mount /nix)"
+echo "LIVE_HDD_PKNAME=$(pkname_of_mount /mnt/hdd)"
+echo "LIVE_ROOT_PKNAME=$(pkname_of_mount /)"
 toplevel=$(readlink -f "$TOPLEVEL_ROOT" 2>/dev/null || true)
 echo '---NIX_MOUNT_UNIT---'
 if [ -n "$toplevel" ] && [ -f "$toplevel/etc/systemd/system/nix.mount" ]; then
@@ -288,9 +483,58 @@ fi
 if [ -n "$toplevel" ] && [ -f "$toplevel/hardware-configuration.nix" ]; then
   cat "$toplevel/hardware-configuration.nix"
 fi
+what=
+if [ -n "$toplevel" ] && [ -f "$toplevel/etc/systemd/system/nix.mount" ]; then
+  what=$(awk -F= '/^What=/ {{print $2; exit}}' "$toplevel/etc/systemd/system/nix.mount" | tr -d '\r' || true)
+fi
+fsdev=
+extract_nix_device() {{
+  awk '
+    /fileSystems\."\/nix"/ {{ inx=1 }}
+    inx && /fileSystems\."/ && $0 !~ /fileSystems\."\/nix"/ {{ inx=0 }}
+    inx && /device/ {{
+      if (match($0, /"[^"]+"/)) {{
+        print substr($0, RSTART+1, RLENGTH-2)
+        exit
+      }}
+    }}
+  ' "$1" 2>/dev/null || true
+}}
+if [ -n "$toplevel" ] && [ -f "$toplevel/hardware-configuration.nix" ]; then
+  fsdev=$(extract_nix_device "$toplevel/hardware-configuration.nix")
+fi
+if [ -z "$fsdev" ] && [ -f {hw} ]; then
+  fsdev=$(extract_nix_device {hw})
+fi
+if [ -n "$fsdev" ]; then
+  what=$fsdev
+fi
+echo "TARGET_NIX_DEVICE=$what"
+echo "TARGET_NIX_PKNAME=$(pkname "$what")"
+mp=
+if [ -n "$what" ] && [ "$what" != "{hdd_bind}" ]; then
+  mp=$(findmnt -n -o TARGET -S "$what" 2>/dev/null | head -1 || true)
+  if [ -z "$mp" ]; then
+    case "$what" in
+      /dev/disk/by-uuid/*)
+        mp=$(findmnt -n -o TARGET -S "UUID=${{what##*/}}" 2>/dev/null | head -1 || true)
+        ;;
+      UUID=*)
+        mp=$(findmnt -n -o TARGET -S "$what" 2>/dev/null | head -1 || true)
+        ;;
+    esac
+  fi
+  if [ -z "$mp" ]; then
+    live=$(findmnt -n -o SOURCE /nix 2>/dev/null || true)
+    if [ -n "$live" ] && [ "$live" = "$what" ]; then
+      mp=/nix
+    fi
+  fi
+fi
+echo "TARGET_NIX_MOUNT=$mp"
 under() {{
   case "$1" in
-    /nix/store/*) echo "$BACKING/store/${{1#/nix/store/}}" ;;
+    /nix/store/*) echo "$mp/store/${{1#/nix/store/}}" ;;
     *) echo "$1" ;;
   esac
 }}
@@ -300,47 +544,53 @@ check() {{
   fi
 }}
 echo '---MISSING---'
-check "$(under "$ACTIVATABLE")"
-if [ -n "$toplevel" ]; then
-  check "$(under "$toplevel")"
-fi
-cur=$(readlink -f /run/current-system 2>/dev/null || true)
-if [ -n "$cur" ]; then
-  check "$(under "$cur")"
-fi
-db="$BACKING/var/nix/db/db.sqlite"
-if [ ! -s "$db" ]; then
-  echo "$db"
-fi
-nixp=$(readlink -f /run/current-system/sw/bin/nix 2>/dev/null || true)
-if [ -n "$nixp" ]; then
-  check "$(under "$nixp")"
-fi
-nixenv=$(readlink -f /run/current-system/sw/bin/nix-env 2>/dev/null || true)
-if [ -n "$nixenv" ]; then
-  check "$(under "$nixenv")"
-fi
-prev=$(readlink -f /nix/var/nix/profiles/system 2>/dev/null || true)
-if [ -n "$prev" ]; then
-  pb=$(under "$prev")
-  if [ ! -e "$pb/bin/switch-to-configuration" ] && [ ! -e "$pb/bin/deploy-rs-activate" ]; then
-    echo "$pb/bin/switch-to-configuration"
-    echo "$pb/bin/deploy-rs-activate"
+if [ -z "$mp" ]; then
+  if [ "$what" = "{hdd_bind}" ]; then
+    :
+  elif [ -n "$what" ]; then
+    echo "target /nix device not mounted: $what"
+  fi
+else
+  check "$(under "$ACTIVATABLE")"
+  if [ -n "$toplevel" ]; then
+    check "$(under "$toplevel")"
+  fi
+  cur=$(readlink -f /run/current-system 2>/dev/null || true)
+  if [ -n "$cur" ]; then
+    check "$(under "$cur")"
+  fi
+  db="$mp/var/nix/db/db.sqlite"
+  if [ ! -s "$db" ]; then
+    echo "$db"
+  fi
+  nixp=$(readlink -f /run/current-system/sw/bin/nix 2>/dev/null || true)
+  if [ -n "$nixp" ]; then
+    check "$(under "$nixp")"
+  fi
+  nixenv=$(readlink -f /run/current-system/sw/bin/nix-env 2>/dev/null || true)
+  if [ -n "$nixenv" ]; then
+    check "$(under "$nixenv")"
+  fi
+  prev=$(readlink -f /nix/var/nix/profiles/system 2>/dev/null || true)
+  if [ -n "$prev" ]; then
+    pb=$(under "$prev")
+    if [ ! -e "$pb/bin/switch-to-configuration" ] && [ ! -e "$pb/bin/deploy-rs-activate" ]; then
+      echo "$pb/bin/switch-to-configuration"
+      echo "$pb/bin/deploy-rs-activate"
+    fi
   fi
 fi
 echo '---END---'
 "#,
-        backing = sh_quote(backing),
         tl = sh_quote(toplevel_root),
         act = sh_quote(activatable),
         hw = sh_quote(HOST_LOCAL_HARDWARE),
+        hdd_bind = NIX_HDD_BACKING,
     )
 }
 
-fn nix_mount_rollback_script(backing: &str) -> String {
-    format!(
-        r#"echo nix-mount-rollback
-BACKING={backing}
+fn nix_mount_rollback_script() -> String {
+    r#"echo nix-mount-rollback
 live=$(findmnt -n -o SOURCE /nix 2>/dev/null || true)
 echo "LIVE_NIX_SOURCE=$live"
 prev=$(readlink -f /nix/var/nix/profiles/system 2>/dev/null || true)
@@ -349,33 +599,19 @@ if [ -n "$prev" ] && [ -x "$prev/bin/deploy-rs-activate" ] && [ ! -x "$prev/bin/
   cmd="$prev/bin/deploy-rs-activate"
 fi
 echo "ROLLBACK_COMMAND=$cmd"
-under() {{
-  case "$1" in
-    /nix/store/*) echo "$BACKING/store/${{1#/nix/store/}}" ;;
-    *) echo "$1" ;;
-  esac
-}}
 nixp=$(readlink -f /run/current-system/sw/bin/nix 2>/dev/null || true)
-nixb=
-if [ -n "$nixp" ]; then
-  nixb=$(under "$nixp")
-fi
-if [ -n "$nixb" ] && [ -e "$nixb" ]; then
-  echo "BACKING_NIX_EXISTS=1 $nixb"
+if [ -n "$nixp" ] && [ -e "$nixp" ]; then
+  echo "BACKING_NIX_EXISTS=1 $nixp"
 else
-  echo "BACKING_NIX_EXISTS=0 ${{nixb:-}}"
+  echo "BACKING_NIX_EXISTS=0 ${nixp:-}"
 fi
-pb=
-if [ -n "$prev" ]; then
-  pb=$(under "$prev")
-fi
-if [ -n "$pb" ] && [ -e "$pb" ]; then
-  echo "BACKING_PROFILE_EXISTS=1 $pb"
+if [ -n "$prev" ] && [ -e "$prev" ]; then
+  echo "BACKING_PROFILE_EXISTS=1 $prev"
 else
-  echo "BACKING_PROFILE_EXISTS=0 ${{pb:-}}"
+  echo "BACKING_PROFILE_EXISTS=0 ${prev:-}"
 fi
-act="$pb/bin/deploy-rs-activate"
-if [ -n "$pb" ] && [ -e "$act" ]; then
+act="$prev/bin/deploy-rs-activate"
+if [ -n "$prev" ] && [ -e "$act" ]; then
   echo "BACKING_ACTIVATE_EXISTS=1 $act"
 else
   echo "BACKING_ACTIVATE_EXISTS=0 $act"
@@ -384,10 +620,10 @@ bootable=1
 if [ ! -d /nix/store ]; then
   bootable=0
 fi
-if [ -z "$nixb" ] || [ ! -e "$nixb" ]; then
+if [ -z "$nixp" ] || [ ! -e "$nixp" ]; then
   bootable=0
 fi
-if [ -z "$pb" ] || {{ [ ! -e "$pb/bin/switch-to-configuration" ] && [ ! -e "$pb/bin/deploy-rs-activate" ]; }}; then
+if [ -z "$prev" ] || { [ ! -e "$prev/bin/switch-to-configuration" ] && [ ! -e "$prev/bin/deploy-rs-activate" ]; }; then
   bootable=0
 fi
 echo "BOOTABLE_NIX=$bootable"
@@ -396,9 +632,8 @@ if [ "$bootable" = 1 ]; then
 else
   echo "ROLLBACK_EXIT=1"
 fi
-"#,
-        backing = sh_quote(backing),
-    )
+"#
+    .to_string()
 }
 
 struct RollbackFacts {
@@ -466,7 +701,7 @@ fn parse_exists_line(v: &str) -> (bool, String) {
 
 fn format_rollback_log(facts: &RollbackFacts) -> String {
     format!(
-        "rollback command: {}\nrollback exit: {}\nrollback nix under /mnt/hdd/nix: {} ({})\nprevious profile under /mnt/hdd/nix: {} ({})\nactivate-rs under /mnt/hdd/nix: {} ({})\nlive /nix SOURCE: {}",
+        "rollback command: {}\nrollback exit: {}\nrollback nix under /nix: {} ({})\nprevious profile under /nix: {} ({})\nactivate-rs under /nix: {} ({})\nlive /nix SOURCE: {}",
         facts.command,
         facts.exit,
         present_or_missing(facts.nix_exists),
@@ -483,26 +718,14 @@ fn present_or_missing(exists: bool) -> &'static str {
     if exists { "present" } else { "missing" }
 }
 
-fn bind_is_hdd_backing(bind: &Option<String>) -> bool {
-    match bind {
-        Some(s) => s.trim().trim_end_matches('/') == NIX_HDD_BACKING,
-        None => false,
-    }
-}
-
-fn live_nix_already_on_backing(live: &str, backing: &str) -> bool {
-    let live = live.trim();
-    if live.is_empty() {
-        return false;
-    }
-    let backing = backing.trim().trim_end_matches('/');
-    live == backing || live == format!("{backing}/") || live.ends_with(&format!("[{backing}]"))
-}
-
 fn parse_unit_what(unit: &str) -> Option<String> {
+    parse_unit_kv(unit, "What=")
+}
+
+fn parse_unit_kv(unit: &str, key: &str) -> Option<String> {
     for line in unit.lines() {
         let line = line.trim();
-        let Some(rest) = line.strip_prefix("What=") else {
+        let Some(rest) = line.strip_prefix(key) else {
             continue;
         };
         let v = unquote(rest);
@@ -529,24 +752,74 @@ fn parse_fstab_nix(fstab: &str) -> Option<String> {
     None
 }
 
-fn parse_filesystems_nix_device(text: &str) -> Option<String> {
-    if let Some(i) = text.find("fileSystems.\"/nix\".device") {
-        return extract_eq_string(&text[i..]);
-    }
-    if let Some(i) = text.find("fileSystems.\"/nix\"") {
-        let rest = &text[i..];
-        if let Some(d) = rest.find("device") {
-            return extract_eq_string(&rest[d..]);
+fn filesystems_attr_slice<'a>(text: &'a str, mount: &str) -> Option<&'a str> {
+    let key = format!("fileSystems.\"{mount}\"");
+    let mut from = 0;
+    while from < text.len() {
+        let rest = &text[from..];
+        let i = rest.find(&key)?;
+        let abs = from + i;
+        let after = abs + key.len();
+        let next = text.as_bytes().get(after).copied().unwrap_or(b' ');
+        if !matches!(next, b'.' | b' ' | b'\t' | b'\n' | b'=' | b'{') {
+            from = after;
+            continue;
         }
+        let tail = &text[after..];
+        let rel_next = tail.find("fileSystems.").unwrap_or(tail.len());
+        return Some(&text[abs..after + rel_next]);
     }
     None
 }
 
+fn parse_filesystems_device(text: &str, mount: &str) -> Option<String> {
+    let slice = filesystems_attr_slice(text, mount)?;
+    if let Some(i) = slice.find(".device") {
+        return extract_eq_string(&slice[i..]);
+    }
+    if let Some(i) = slice.find("device") {
+        return extract_eq_string(&slice[i..]);
+    }
+    None
+}
+
+fn parse_filesystems_fstype(text: &str, mount: &str) -> Option<String> {
+    let slice = filesystems_attr_slice(text, mount)?;
+    let i = slice.find("fsType")?;
+    extract_eq_string(&slice[i..])
+}
+
+fn parse_filesystems_has_bind(text: &str, mount: &str) -> bool {
+    let Some(slice) = filesystems_attr_slice(text, mount) else {
+        return false;
+    };
+    slice.contains("\"bind\"") || slice.contains("'bind'")
+}
+
 fn extract_eq_string(s: &str) -> Option<String> {
     let after = s.split_once('=')?.1.trim();
-    let after = after.trim_end_matches(';').trim();
-    let v = unquote(after);
-    if v.is_empty() { None } else { Some(v) }
+    if after.starts_with('"') {
+        let rest = after.get(1..)?;
+        let end = rest.find('"')?;
+        let v = rest[..end].to_string();
+        return if v.is_empty() { None } else { Some(v) };
+    }
+    if after.starts_with('\'') {
+        let rest = after.get(1..)?;
+        let end = rest.find('\'')?;
+        let v = rest[..end].to_string();
+        return if v.is_empty() { None } else { Some(v) };
+    }
+    let v = after
+        .split(|c: char| c == ';' || c.is_whitespace())
+        .next()
+        .unwrap_or("")
+        .trim();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v.to_string())
+    }
 }
 
 fn unquote(s: &str) -> String {

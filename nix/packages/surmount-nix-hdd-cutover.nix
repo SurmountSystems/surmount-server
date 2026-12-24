@@ -1,6 +1,8 @@
 # Hermetic crane build of crates/surmount-nix-hdd-cutover.
-# Dest Nix HDD cutover CLI. Wrap PATH with dest store rsync and dest
-# store systemctl. makeBinaryWrapper ELF, not bash.
+# Dest dedicated Nix SSD CLI. Wrap PATH of dest dest-nix-hdd-cutover
+# with dest store rsync, dest store systemd (systemctl, udevadm), dest
+# store util-linux (sfdisk, blkid, wipefs), and dest store e2fsprogs
+# (mkfs.ext4). makeBinaryWrapper ELF, not bash. Zero Python.
 #
 # Call as: pkgs.callPackage ./surmount-nix-hdd-cutover.nix { inherit craneLib; }
 
@@ -38,7 +40,7 @@ let
       inherit cargoArtifacts;
       cargoTestExtraArgs = "-p surmount-nix-hdd-cutover";
       meta = {
-        description = "Dest Nix store cutover onto /mnt/hdd";
+        description = "Dest dedicated Nix SSD cutover CLI";
         mainProgram = "dest-nix-hdd-cutover";
         license = lib.licenses.unlicense;
       };
@@ -55,6 +57,8 @@ pkgs.symlinkJoin {
         lib.makeBinPath [
           pkgs.rsync
           pkgs.systemd
+          pkgs.util-linux
+          pkgs.e2fsprogs
         ]
       }
   '';
