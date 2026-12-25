@@ -31,11 +31,25 @@
 # auto-points at managementUi local cleartext (loopback API bind). Pointing
 # cleartext Arti at the primary https TCP without that path still warns.
 #
-# Version assumption: arti.toml shape matches Surmount-owned Arti 2.7.0
+# Version assumption: arti.toml shape matches Surmount-owned Arti 2.9.0
 # (nix/packages/arti-onion-service.nix; not stock nixpkgs 1.4.x lag). Keys:
 # [storage] cache_dir/state_dir, [onion_services."<nickname>"] proxy_ports,
 # [proxy] socks_listen (not legacy socks_port). See upstream
 # crates/arti/src/arti-example-config.toml and doc/OnionService.md.
+# Checked 2026-12-10 against the arti-v2.9.0 CHANGELOG, example config,
+# and doc/OnionService.md: no change to these keys or to `arti proxy` /
+# `arti hss ... onion-address`. The example-config diff from 2.8.0 is only
+# the RPC connect-file extension (.json to .toml), which this module does
+# not use.
+#
+# Hardening (2026-12-12, from the Tor flooding research video; keys checked
+# against arti-v2.9.0 arti-example-config.toml and tor-hsservice/src/config.rs):
+# each onion service sets enable_pow, pow_rend_queue_depth and
+# rate_limit_at_intro, and arti.toml sets [vanguards] mode. Options:
+# artiHiddenService.pow, .introRateLimit and .vanguards.mode. enable_pow needs
+# a binary built with hs-pow-full (Surmount artiOnionService); startDaemon
+# fails closed otherwise. The unit restarts when arti.toml changes because
+# watch_configuration is false and enable_pow cannot change at runtime.
 #
 # Packaging: Surmount flake exposes pkgs.artiOnionService (distinct from stock
 # pkgs.arti): current upstream source build + cargo feature
@@ -64,6 +78,7 @@ let
   hostPaths = import ./lib/host-paths.nix { inherit lib; };
   localCleartext = import ./lib/local-cleartext.nix { inherit lib; };
   publicOnion = import ./lib/public-onion-sites.nix { inherit lib; };
+  artiHardening = import ./lib/arti-hardening.nix { inherit lib; };
 
   sploraProxy = cfg.sploraProxy;
   sploraPortalHost =
@@ -112,6 +127,11 @@ let
   # Operator bool OR Surmount-marked package. Stock path stays fail-closed.
   onionServiceCapable = hs.packageIsOnionServiceCapable || packageClaimsOnionServiceCapable;
 
+  # Surmount artiOnionService sets passthru.surmountHsPowFull (built with the
+  # hs-pow-full cargo feature). enable_pow = true is a config error without it.
+  packageClaimsHsPowFull =
+    pkg != null && ((pkg.passthru.surmountHsPowFull or false) || (pkg.surmountHsPowFull or false));
+
   # Safe for unit strings when package missing (assertion fails closed).
   artiBin = if pkg != null then "${pkg}/bin/arti" else "arti-package-missing";
 
@@ -155,19 +175,22 @@ let
         ["80", "${proxyTarget}"],
         ["*", "destroy"]
     ]
+    ${artiHardening.onionServiceHardeningKeys { inherit (hs) pow introRateLimit; }}
 
   '') publicOnionSites;
 
   # Complete management-publish config. No private keys or .onion addresses.
   # state_dir points at onionServiceStateDir so HS identity + HS instance state
   # live under the deploy-secrets host path. cache_dir stays under stateDir.
-  artiConfig = pkgs.writeText "surmount-arti.toml" ''
+  # Plain text (not a derivation) so evaluation can read it with no build;
+  # environment.etc derives the store path from .text.
+  artiConfigText = ''
     # Surmount Arti HS management-publish config (generated).
     # No private keys in this file. Onion service identity lives under
     # onionServiceStateDir on the host (deploy secrets; never in git).
     #
-    # Version assumption: Surmount-owned Arti 2.7.0 config shape
-    # (nix/packages/arti-onion-service.nix; GitLab arti-v2.7.0). Not stock
+    # Version assumption: Surmount-owned Arti 2.9.0 config shape
+    # (nix/packages/arti-onion-service.nix; GitLab arti-v2.9.0). Not stock
     # nixpkgs 1.4.x lag. Keys: socks_listen, onion_services, proxy_ports.
     # Command: arti proxy -c /etc/surmount/arti.toml
     #
@@ -197,8 +220,16 @@ let
 
     # stdout -> journald via the unit. Never log HS keys.
     [logging]
+    # info is Arti's own default and keeps bootstrap, onion-service status
+    # and descriptor re-upload lines. debug also logged every circuit build
+    # and every retried descriptor upload (about 1,500 lines in the first 8
+    # minutes after a deploy, 2026-12-12). Sensitive material (including
+    # hidden-service keys) stays off. Do not set trace.
     console = "info"
     log_sensitive_information = false
+
+    # Layer-2 and layer-3 guard sets against guard discovery. auto is lite.
+    ${artiHardening.vanguardsTable { inherit (hs.vanguards) mode; }}
 
     # Per-site v3 onions reverse-proxying to management UI cleartext.
     # Backend is cleartext TCP or unix: (not TLS). Stalwart admin/JMAP publish
@@ -245,6 +276,20 @@ in
           For a non-Surmount binary, set packageIsOnionServiceCapable = true only
           when that binary was built with onion-service-service (footgun if lied).
           Or leave startDaemon false.
+        '';
+      }
+      {
+        # arti-v2.9.0 tor-hsservice config.rs: enable_pow = true without the
+        # hs-pow-full build feature is a ConfigBuildError, so Arti would not
+        # start. Fail closed at eval instead of at activation.
+        assertion = !(hs.startDaemon && hs.pow.enable) || packageClaimsHsPowFull;
+        message = ''
+          surmount.artiHiddenService.pow.enable is true but the selected arti
+          package does not claim hs-pow-full (passthru.surmountHsPowFull).
+          Arti refuses enable_pow = true when built without the hs-pow-full
+          cargo feature. Happy path: leave package null so the module uses
+          pkgs.artiOnionService, or set pow.enable = false for a package built
+          without hs-pow-full.
         '';
       }
       {
@@ -328,7 +373,7 @@ in
       description = "Surmount Arti hidden service";
     };
 
-    environment.etc."surmount/arti.toml".source = artiConfig;
+    environment.etc."surmount/arti.toml".text = artiConfigText;
     environment.etc."surmount/onion-site-nicknames.json".text = publicOnionNicknamesJson;
 
     # Process cache under stateDir. HS state dir is operator deploy secrets:
@@ -348,6 +393,25 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        # Status text only. No host paths with key material are printed.
+        DynamicUser = true;
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        RestrictNamespaces = true;
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        RestrictRealtime = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        SystemCallArchitectures = "native";
+        SyslogIdentifier = "surmount-arti-scaffold-status";
+        StandardOutput = "journal";
+        StandardError = "journal";
+        LogRateLimitIntervalSec = "30s";
+        LogRateLimitBurst = 50000;
         ExecStart = pkgs.writeShellScript "surmount-arti-status" ''
           set -eu
           echo "surmount: arti HS module enabled (management-publish config installed; startDaemon=false)."
@@ -372,6 +436,10 @@ in
         "surmount-management-ui.service"
       ];
       wants = [ "network-online.target" ];
+      # watch_configuration is false and enable_pow cannot change at runtime,
+      # so a new arti.toml must restart the unit (a changed log level did not
+      # apply on the 2026-12-12 deploy without this).
+      restartTriggers = [ config.environment.etc."surmount/arti.toml".source ];
       # Fail closed if HS identity dir is missing (deploy secrets on host).
       # Condition failure => inactive (dead), not restart loop.
       # NOTE: existence only; ownership must allow User=surmount-arti to write
@@ -395,6 +463,15 @@ in
         ExecStartPost = "-${hostnamePublishScript}";
         Restart = "on-failure";
         RestartSec = "10s";
+        # Ordinary CFS. Not fifo, not rr, not idle I/O, not realtime I/O.
+        Nice = -18;
+        # stdout is the Arti console (info, sensitive off). Burst so a
+        # circuit storm does not drop the first publish failure.
+        SyslogIdentifier = "surmount-arti-hidden-service";
+        StandardOutput = "journal";
+        StandardError = "journal";
+        LogRateLimitIntervalSec = "30s";
+        LogRateLimitBurst = 50000;
         # state_dir is onionServiceStateDir (HS identity + instance state).
         # cache_dir is under stateDir. Both need write for a live publisher.
         ReadWritePaths = [
@@ -435,6 +512,11 @@ in
       publishStalwartJmap=${if hs.publishStalwartJmap then "true" else "false"}
       package=${if pkg != null then pkg.pname or "arti" else "missing"}
       configKind=management-publish
+      enablePow=${if hs.pow.enable then "true" else "false"}
+      powRendQueueDepth=${toString hs.pow.rendQueueDepth}
+      introRateLimit=${toString hs.introRateLimit.perSecond},${toString hs.introRateLimit.burst}
+      vanguardsMode=${hs.vanguards.mode}
+      packageClaimsHsPowFull=${if packageClaimsHsPowFull then "true" else "false"}
       publicOnionSiteCount=${toString (lib.length publicOnionSites)}
       publishedHostnamesDir=${publishedHostnamesDir}
     '';

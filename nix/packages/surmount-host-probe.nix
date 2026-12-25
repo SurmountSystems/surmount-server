@@ -51,7 +51,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-host-probe";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   postBuild = ''
     wrapProgram $out/bin/surmount-inxi-host \
       --prefix PATH : ${lib.makeBinPath [ pkgs.openssh ]}

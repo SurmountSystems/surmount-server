@@ -1,0 +1,5 @@
+/nix/store/pppppppppppppppppppppppppppppppp-lzbt-systemd-1.98.1
+/nix/store/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq-nanoda_bin-1.94.0
+/nix/store/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr-con-ron-1.94.0
+/nix/store/ssssssssssssssssssssssssssssssss-leantar-1.96.0
+/nix/store/cccccccccccccccccccccccccccccccc-glibc-2.40-66

@@ -2,7 +2,7 @@
 
 **Status:** research finding / packaging scaffold. **Not** operator acceptance
 of Day-1 PQConnect deploy.
-**Date:** 2026-07-30 (integration-prep dual-pin 2026-08-08)
+**Date:** 2026-07-30 (integration-prep reference 2026-08-08)
 
 Related: [pqconnect-and-pqc.md](pqconnect-and-pqc.md),
 Surmount open **Q-PQC-*** in [open-choices.md](../open-choices.md).

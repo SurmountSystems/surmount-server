@@ -108,10 +108,10 @@ pub fn resolve_deploy_target(cli: Option<&str>) -> Result<String, SitesError> {
     if let Some(t) = cli.filter(|s| !s.is_empty()) {
         return validate_target(t);
     }
-    if let Ok(t) = std::env::var("SURMOUNT_DEPLOY_TARGET") {
-        if !t.is_empty() {
-            return validate_target(&t);
-        }
+    if let Ok(t) = std::env::var("SURMOUNT_DEPLOY_TARGET")
+        && !t.is_empty()
+    {
+        return validate_target(&t);
     }
     let env_file = std::env::var("SURMOUNT_AGENT_TARGET_ENV")
         .map(PathBuf::from)

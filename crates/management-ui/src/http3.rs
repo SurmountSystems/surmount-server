@@ -371,6 +371,7 @@ mod tests {
             queue_path: DEFAULT_QUEUE_PATH.into(),
             body_limit_bytes: DEFAULT_BODY_LIMIT_BYTES,
             portal_host: None,
+            web_root: PathBuf::new(),
         };
         let http3_cfg = Http3Config {
             enable: true,
@@ -513,7 +514,10 @@ mod tests {
         for c in certs {
             roots.add(c).unwrap();
         }
-        let mut client_crypto = rustls::ClientConfig::builder()
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let mut client_crypto = rustls::ClientConfig::builder_with_provider(provider.into())
+            .with_safe_default_protocol_versions()
+            .expect("rustls client protocol versions")
             .with_root_certificates(roots)
             .with_no_client_auth();
         client_crypto.alpn_protocols = vec![b"h3".to_vec()];

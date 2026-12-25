@@ -1,0 +1,2 @@
+/nix/store/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd-rustc-1.100.1-doc
+/nix/store/cccccccccccccccccccccccccccccccc-glibc-2.40-66

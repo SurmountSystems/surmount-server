@@ -10,6 +10,10 @@ publish = false
 name = "surmount-private-data"
 path = "src/main.rs"
 
+[[bin]]
+name = "setup-git-hook"
+path = "src/bin/setup_git_hook.rs"
+
 [lib]
 name = "surmount_private_data"
 path = "src/lib.rs"

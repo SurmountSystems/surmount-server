@@ -1,12 +1,11 @@
 //! Interactive (and batch) Domain A secret intake for Surmount operators.
 //!
 //! Prompts without echoing secrets (rpassword). Writes private staging for
-//! `secrets-install-host --from-staging`. Optional `secret-tool store`.
+//! `secrets-install-host --from-staging`. Optional Secret Service store (oo7).
 //! Never prints secret values after entry.
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
@@ -18,13 +17,14 @@ use surmount_secrets_prompt::{
     explain_api_user, explain_client_ip, explain_domain, explain_host_id, explain_shc_api_base,
     explain_shc_api_key, explain_shc_service_id, explain_stalwart_token, explain_synology_afp,
     explain_user_name, generate_session_secret_hex, generate_token_hex, namecheap_intro_banner,
-    network_password_store_args, next_steps_after_shc_api, next_steps_after_stalwart_token,
-    prompt_label_api_key, prompt_label_api_user, prompt_label_client_ip, prompt_label_domain,
-    prompt_label_host_id, prompt_label_shc_api_base, prompt_label_shc_api_key,
-    prompt_label_shc_service_id, prompt_label_user_name, read_secret_file, require_nonempty_secret,
-    resolve_sld_tld, secret_tool_store_args, shc_intro_banner, split_domain,
-    stalwart_token_intro_banner, synology_afp_intro_banner, validate_host_id,
-    validate_synology_afp_host, wipe_paste_buffers, write_staging_item,
+    network_password_item_label, network_password_store_attributes, next_steps_after_shc_api,
+    next_steps_after_stalwart_token, prompt_label_api_key, prompt_label_api_user,
+    prompt_label_client_ip, prompt_label_domain, prompt_label_host_id, prompt_label_shc_api_base,
+    prompt_label_shc_api_key, prompt_label_shc_service_id, prompt_label_user_name,
+    read_secret_file, require_nonempty_secret, resolve_sld_tld, secret_service_item_label,
+    secret_service_store_attributes, shc_intro_banner, split_domain, stalwart_token_intro_banner,
+    store_secret_service, synology_afp_intro_banner, validate_host_id, validate_synology_afp_host,
+    write_staging_item,
 };
 
 #[cfg(unix)]
@@ -33,7 +33,7 @@ use surmount_secrets_prompt::read_secret_from_fd;
 #[derive(Debug, Parser)]
 #[command(
     name = "surmount-secrets-prompt",
-    about = "Interactive no-echo secret intake into Domain A staging (optional secret-tool)",
+    about = "Interactive no-echo secret intake into Domain A staging (optional Secret Service)",
     long_about = "Collect deploy secret material without pasting into chat or shell history.\n\
 \n\
 Writes a private staging tree for nix run .#secrets-install-host. Secret values\n\
@@ -83,7 +83,7 @@ struct Cli {
     #[arg(long, global = true)]
     item_id: Option<String>,
 
-    /// Also store via `secret-tool store` (subprocess; fails clear if missing).
+    /// Also store via Secret Service (oo7; fails clear if the collection is missing).
     #[arg(long, global = true)]
     secret_service: bool,
 
@@ -242,9 +242,9 @@ Paste the password (no-echo). --generate is refused: inventing a random string\n
 is not the DiskStation LAN password.\n\
 \n\
 Laptop GNOME Secret Service only. Label: surmount synology-afp <host>\n\
-Host id must be DS1513 or DS3018xs (one item per NAS). Lookup:\n\
-  secret-tool lookup surmount.kind synology-afp surmount.host DS1513\n\
-  secret-tool lookup surmount.kind synology-afp surmount.host DS3018xs\n\
+Host id must be DS1513 or DS3018xs (one item per NAS). Lookup (Secret Service attributes, never put the password on argv):\n\
+  surmount.kind=synology-afp surmount.host=DS1513\n\
+  surmount.kind=synology-afp surmount.host=DS3018xs\n\
 \n\
 Also stores org.gnome.keyring.NetworkPassword (protocol=afp, user=hunter,\n\
 server=DS1513 or DS3018xs, plus <id>.local). --afp-host / --uri / hint may\n\
@@ -334,7 +334,16 @@ fn run() -> Result<()> {
             tld,
             user_name,
         } => collect_namecheap(
-            &cli, &host, api_user, client_ip, domain, sld, tld, user_name,
+            &cli,
+            &host,
+            NamecheapFlags {
+                api_user,
+                client_ip,
+                domain,
+                sld,
+                tld,
+                user_name,
+            },
         )?,
         KindCmd::ShcApi {
             api_base,
@@ -407,10 +416,10 @@ fn run() -> Result<()> {
     }
 
     if cli.secret_service {
-        store_secret_tool(kind, &host, &path, &secret_body)?;
+        store_via_oo7(kind, &host, &path, &secret_body)?;
         if kind.is_laptop_only() {
             eprintln!(
-                "surmount-secrets-prompt: stored via secret-tool kind={} host={} (laptop-only; no Domain B path)",
+                "surmount-secrets-prompt: stored via Secret Service kind={} host={} (laptop-only; no Domain B path)",
                 kind.as_str(),
                 host
             );
@@ -419,7 +428,7 @@ fn run() -> Result<()> {
             }
         } else {
             eprintln!(
-                "surmount-secrets-prompt: stored via secret-tool kind={} host={} path={}",
+                "surmount-secrets-prompt: stored via Secret Service kind={} host={} path={}",
                 kind.as_str(),
                 host,
                 path
@@ -462,7 +471,6 @@ fn resolve_host(cli: &Cli) -> Result<String> {
     Ok(host.trim().to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_shc(
     cli: &Cli,
     host: &str,
@@ -530,17 +538,26 @@ fn collect_shc(
     build_shc_body(&fields)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn collect_namecheap(
-    cli: &Cli,
-    host: &str,
-    api_user: &Option<String>,
-    client_ip: &Option<String>,
-    domain: &Option<String>,
-    sld: &Option<String>,
-    tld: &Option<String>,
-    user_name: &Option<String>,
-) -> Result<String> {
+/// `namecheap-api` subcommand flags (each may still be prompted for).
+#[derive(Clone, Copy)]
+struct NamecheapFlags<'a> {
+    api_user: &'a Option<String>,
+    client_ip: &'a Option<String>,
+    domain: &'a Option<String>,
+    sld: &'a Option<String>,
+    tld: &'a Option<String>,
+    user_name: &'a Option<String>,
+}
+
+fn collect_namecheap(cli: &Cli, host: &str, flags: NamecheapFlags<'_>) -> Result<String> {
+    let NamecheapFlags {
+        api_user,
+        client_ip,
+        domain,
+        sld,
+        tld,
+        user_name,
+    } = flags;
     if cli.generate {
         bail!("--generate is not valid for namecheap-api (paste ApiKey only)");
     }
@@ -803,8 +820,9 @@ fn store_synology_afp_network_passwords(cli: &Cli, secret_host: &str, secret: &s
     let hint = default_afp_hint_path();
     let servers = collect_afp_network_servers(secret_host, afp_host, uri, Some(hint.as_path()))?;
     for server in servers {
-        let args = network_password_store_args(&server, afp_user)?;
-        store_secret_tool_args(&args, secret)?;
+        let label = network_password_item_label(&server, afp_user)?;
+        let attrs = network_password_store_attributes(&server, afp_user)?;
+        store_secret_service(&label, &attrs, secret)?;
         eprintln!(
             "surmount-secrets-prompt: stored GNOME NetworkPassword protocol=afp user={} server={}",
             afp_user, server
@@ -813,67 +831,8 @@ fn store_synology_afp_network_passwords(cli: &Cli, secret_host: &str, secret: &s
     Ok(())
 }
 
-fn store_secret_tool(kind: Kind, host: &str, path: &str, secret: &str) -> Result<()> {
-    let args = secret_tool_store_args(kind, host, path)?;
-    store_secret_tool_args(&args, secret)
-}
-
-fn store_secret_tool_args(args: &[String], secret: &str) -> Result<()> {
-    let bin = which_secret_tool()?;
-    let mut child = Command::new(&bin)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("spawn secret-tool (is libsecret tools installed?). Staging still available.")?;
-
-    {
-        let mut stdin = child.stdin.take().context("secret-tool stdin not piped")?;
-        stdin
-            .write_all(secret.as_bytes())
-            .context("write secret to secret-tool stdin")?;
-        // secret-tool often wants a trailing newline for password items.
-        if !secret.ends_with('\n') {
-            stdin.write_all(b"\n").ok();
-        }
-    }
-
-    let output = child.wait_with_output().context("wait for secret-tool")?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        // Do not echo possible secret leakage; stderr from secret-tool is usually safe.
-        bail!(
-            "secret-tool store failed (exit {:?}): {}. Staging write (if any) was kept.",
-            output.status.code(),
-            err.trim()
-        );
-    }
-    // Best-effort: never fail the store because wipe tools are missing.
-    wipe_paste_buffers();
-    Ok(())
-}
-
-fn which_secret_tool() -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("SURMOUNT_SECRET_TOOL") {
-        let pb = PathBuf::from(&p);
-        if pb.is_file() {
-            return Ok(pb);
-        }
-        bail!("SURMOUNT_SECRET_TOOL set but not a file: {p}");
-    }
-    // PATH lookup without shell.
-    if let Ok(path) = std::env::var("PATH") {
-        for dir in path.split(':') {
-            let cand = PathBuf::from(dir).join("secret-tool");
-            if cand.is_file() {
-                return Ok(cand);
-            }
-        }
-    }
-    bail!(
-        "secret-tool not found on PATH. Install libsecret tools (secret-tool), \
-         or omit --secret-service and use staging only. \
-         Example staging: secrets-install-host --from-staging ..."
-    );
+fn store_via_oo7(kind: Kind, host: &str, path: &str, secret: &str) -> Result<()> {
+    let label = secret_service_item_label(kind, host);
+    let attrs = secret_service_store_attributes(kind, host, path)?;
+    store_secret_service(&label, &attrs, secret)
 }

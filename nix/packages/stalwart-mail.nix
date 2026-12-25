@@ -1,7 +1,7 @@
 # Surmount-controlled Stalwart Mail and Collaboration Server package.
 #
 # Why not pkgs.stalwart / pkgs.stalwart-mail from the host nixpkgs channel?
-#   Host channel is nixos-26.05; stock packages still lag Surmount's pin and
+#   Host channel is nixos-unstable; stock packages still lag Surmount's pin and
 #   stock modules still assume older config (TOML / rename path). Early scaffold
 #   on nixos-25.05 briefly saw channel 0.11.8; that was channel lag, not a
 #   product pin. Greenfield Surmount pins the engine here.
@@ -12,20 +12,29 @@
 #   config.json (see modules/stalwart-service.nix).
 #
 # Packaging mode: pinned upstream *release binary* FODs (default).
-#   Cargo source builds (rustPlatform) are preferred when cargo vendor works,
-#   but crates.io returned HTTP 403 from this environment's fetch-cargo-vendor
-#   (2026-07-30). Release tarballs are hermetic fixed-output hashes and match
-#   the published tag. Revisit source builds when vendor works again (see
-#   nix/packages/stalwart-mail-from-source.nix.disabled notes in the join).
+#   Cargo source builds (rustPlatform) are preferred when cargo vendor works.
+#
+# Two pins live in this file, chosen by the version argument:
+#   0.16.27 (default)  remains in tree as packages.stalwart-mail.
+#                      The live store was created before 1.0. Do not
+#                      point this binary at that store after cutover.
+#   1.3.2              repository pin for packages.stalwart-mail-v1
+#                      (the cutover-target package). The live mail server
+#                      stays on 1.2.4 until a separately approved mail-vps
+#                      upgrade. Do not call 1.3.2 live. cutover stays true.
+#                      Do not delete, replace, or reimport the live
+#                      Stalwart data directory.
 #
 # Bump procedure:
-#   1. Set version = "X.Y.Z" to match GitHub tag vX.Y.Z on stalwartlabs/stalwart.
+#   1. Add a pins entry "X.Y.Z" matching GitHub tag vX.Y.Z on
+#      stalwartlabs/stalwart. Change the default version only for the engine
+#      that must run live.
 #   2. Prefetch each arch:
 #        nix store prefetch-file \
 #          https://github.com/stalwartlabs/stalwart/releases/download/vX.Y.Z/stalwart-x86_64-unknown-linux-gnu.tar.gz
 #        nix store prefetch-file \
 #          https://github.com/stalwartlabs/stalwart/releases/download/vX.Y.Z/stalwart-aarch64-unknown-linux-gnu.tar.gz
-#   3. Paste hashes into sources below.
+#   3. Paste the hashes into that pins entry.
 #   4. Bump webui / spam-filter FODs if upstream release notes require it.
 #   5. Re-read UPGRADING notes in the tag for config surface changes.
 
@@ -33,31 +42,48 @@
   lib,
   stdenv,
   fetchurl,
-  autoPatchelfHook,
-  makeWrapper,
+  patchelf,
   openssl,
   zlib,
   callPackage,
+  # Which pin to build. See pins below.
+  version ? "0.16.27",
 }:
 
 let
-  # Checked 2026-10-17: GitHub tag v0.16.26 (released 2026-10-11).
-  # v0.16.25 and v0.16.26 say an upgrade from 0.16.x replaces the binary.
-  # Those notes do not change the settings schema. UPGRADING/v0_16.md is
-  # the 0.15-and-below migration, which this pin already passed.
-  version = "0.16.26";
-
   # Release asset hashes (gnu libc). musl variants exist upstream if needed.
-  sources = {
-    x86_64-linux = fetchurl {
-      url = "https://github.com/stalwartlabs/stalwart/releases/download/v${version}/stalwart-x86_64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-7VCV//2Lat342EJMBqV0lIFycW4F9S85Td/vP8K9IhE=";
+  # v0.16.27 hashes checked 2026-12-12 against GitHub releases.
+  #   v0.16.27 (published 2026-10-18) is the newest 0.16.x. Added and Changed
+  #     are empty, so the settings schema did not change from 0.16.26.
+  # v1.3.2 hashes from dest nix store prefetch-file on 2026-12-23.
+  #   1.3.2 is the repository pin for stalwart-mail-v1. The live mail
+  #   server stays on 1.2.4 until a separately approved mail-vps upgrade.
+  #   Do not call 1.3.2 live. Upstream withdrew v1.2.4 (GitHub 404).
+  # v1.0.0 notes: an existing v0.16.x deployment cannot be upgraded in place;
+  # stalwart-migrate (nix/packages/stalwart-migrate.nix) copies the store.
+  pins = {
+    "0.16.27" = {
+      x86_64-linux = "sha256-PUVIBT5xMM3GKIE04orsxQBPIlScxSodvaDKSP8LMBo=";
+      aarch64-linux = "sha256-IVMByESeO/jv1MOc1VfcZdw37Fvtq0fxXCLvJGMRANc=";
     };
-    aarch64-linux = fetchurl {
-      url = "https://github.com/stalwartlabs/stalwart/releases/download/v${version}/stalwart-aarch64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-uqWBIx97SlO/7pAPfhhrXPRgWHRVimKYPjiI0McPp8k=";
+    "1.3.2" = {
+      x86_64-linux = "sha256-k/Z9qgT0Rts+0HdUnhFvCqjNJeI/yNJmFvz83FxWqkU=";
+      aarch64-linux = "sha256-tdW0TBKAkyWVyhTQHOcRTf9MbFpRxS/Eh+96Y8v5Fvk=";
     };
   };
+
+  hashes = pins.${version} or (throw "stalwart-mail: no pin for version ${version}");
+
+  sources = lib.mapAttrs (
+    system: hash:
+    let
+      arch = lib.head (lib.splitString "-" system);
+    in
+    fetchurl {
+      url = "https://github.com/stalwartlabs/stalwart/releases/download/v${version}/stalwart-${arch}-unknown-linux-gnu.tar.gz";
+      inherit hash;
+    }
+  ) hashes;
 
   src =
     sources.${stdenv.hostPlatform.system}
@@ -68,8 +94,7 @@ stdenv.mkDerivation (finalAttrs: {
   inherit version src;
 
   nativeBuildInputs = [
-    autoPatchelfHook
-    makeWrapper
+    patchelf
   ];
 
   buildInputs = [
@@ -97,10 +122,20 @@ stdenv.mkDerivation (finalAttrs: {
     runHook postInstall
   '';
 
-  # Keep OpenSSL discoverable if the binary is dynamically linked against it.
-  autoPatchelfIgnoreMissingDeps = [
-    # Some builds are mostly static; ignore soft missing libs if any.
-  ];
+  # patchelf is the binary. autoPatchelfHook pulls python3, which this
+  # mail host eval refuses.
+  postFixup = ''
+    patchelf \
+      --set-interpreter "$(< $NIX_CC/nix-support/dynamic-linker)" \
+      --set-rpath "${
+        lib.makeLibraryPath [
+          openssl
+          zlib
+          stdenv.cc.cc.lib
+        ]
+      }" \
+      "$out/bin/stalwart"
+  '';
 
   passthru = {
     # FOD companions (file:// pins for hermetic hosts).

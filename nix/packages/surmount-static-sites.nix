@@ -45,7 +45,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-static-sites";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   postBuild = ''
     wrapProgram $out/bin/surmount-deploy-static-sites \
       --prefix PATH : ${

@@ -50,7 +50,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-niced-builder";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   postBuild = ''
     wrapProgram $out/bin/surmount-niced-builder \
       --prefix PATH : ${

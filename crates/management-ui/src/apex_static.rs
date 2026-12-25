@@ -14,6 +14,27 @@ pub fn document_root_is_ready(root: &Path) -> bool {
     root.join("index.html").is_file()
 }
 
+/// True when the request path has a `..` segment after percent-decode.
+///
+/// Decode repeats until stable so nested `%252e%252e` becomes `..`. Encoded
+/// `%2e%2e` (any hex case, mixed with `.`) is `..`. Invalid percent-encoding
+/// and backslash separators are treated as traversal. Reject this before any
+/// filesystem call and before falling through to page handlers.
+pub fn request_path_has_parent_dir(req_path: &str) -> bool {
+    let path_only = req_path.split('?').next().unwrap_or(req_path);
+    if path_only.contains('\\') {
+        return true;
+    }
+    let Some(decoded) = percent_decode_path(path_only) else {
+        return true;
+    };
+    decoded.contains('\\')
+        || decoded.split('/').any(|seg| seg == "..")
+        || Path::new(&decoded)
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::Prefix(_)))
+}
+
 /// Resolve a request path to a file under `root`.
 ///
 /// `/` and empty become `index.html`. Query strings are stripped. Percent-
@@ -26,6 +47,9 @@ pub fn apex_static_file(root: &Path, req_path: &str) -> Option<PathBuf> {
 
 /// Resolve a request path to a file under `root` (see [`apex_static_file`]).
 pub fn resolve_apex_static_path(root: &Path, req_path: &str) -> Option<PathBuf> {
+    if request_path_has_parent_dir(req_path) {
+        return None;
+    }
     let path_only = req_path.split('?').next().unwrap_or(req_path);
     let decoded = percent_decode_path(path_only)?;
     let rel = if decoded.is_empty() || decoded == "/" {
@@ -44,6 +68,9 @@ pub fn resolve_apex_static_path(root: &Path, req_path: &str) -> Option<PathBuf> 
             Component::CurDir => {}
             Component::Prefix(_) | Component::RootDir | Component::ParentDir => return None,
         }
+    }
+    if !joined.starts_with(root) {
+        return None;
     }
     if joined.is_dir() {
         joined.push("index.html");
@@ -97,6 +124,18 @@ pub fn serve_apex_static_file(path: &Path) -> Response {
 }
 
 fn percent_decode_path(input: &str) -> Option<String> {
+    let mut current = percent_decode_once(input)?;
+    for _ in 0..4 {
+        let next = percent_decode_once(&current)?;
+        if next == current {
+            return Some(current);
+        }
+        current = next;
+    }
+    None
+}
+
+fn percent_decode_once(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -210,6 +249,11 @@ mod tests {
         assert!(apex_static_file(&dir, "/..%2f..%2fetc/passwd").is_none());
         assert!(apex_static_file(&dir, &format!("/%2e%2e/{name}")).is_none());
         assert!(apex_static_file(&dir, &format!("/fonts/%2e%2e/%2e%2e/{name}")).is_none());
+        assert!(apex_static_file(&dir, &format!("/%252e%252e/{name}")).is_none());
+        assert!(request_path_has_parent_dir(&format!("/%2e%2e/{name}")));
+        assert!(request_path_has_parent_dir(&format!("/%252e%252e/{name}")));
+        assert!(request_path_has_parent_dir("/%zz"));
+        assert!(!request_path_has_parent_dir("/philosophy.html"));
         let _ = fs::remove_file(&secret);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -2,18 +2,18 @@ use serde_json::Value;
 
 /// Domain id whose `name` matches, never the first id in the blob.
 pub fn find_domain_id(out: &str, name: &str) -> Option<String> {
-    if let Ok(v) = serde_json::from_str::<Value>(out) {
-        if let Some(id) = walk_named_id(&v, name) {
-            return Some(id);
-        }
+    if let Ok(v) = serde_json::from_str::<Value>(out)
+        && let Some(id) = walk_named_id(&v, name)
+    {
+        return Some(id);
     }
     // Compact array of objects.
     if let Some(items) = extract_items(out) {
         for item in items {
-            if item.get("name").and_then(Value::as_str) == Some(name) {
-                if let Some(id) = item.get("id").and_then(Value::as_str) {
-                    return Some(id.to_string());
-                }
+            if item.get("name").and_then(Value::as_str) == Some(name)
+                && let Some(id) = item.get("id").and_then(Value::as_str)
+            {
+                return Some(id.to_string());
             }
         }
     }
@@ -30,10 +30,10 @@ pub fn find_domain_id(out: &str, name: &str) -> Option<String> {
 fn walk_named_id(v: &Value, name: &str) -> Option<String> {
     match v {
         Value::Object(m) => {
-            if m.get("name").and_then(Value::as_str) == Some(name) {
-                if let Some(id) = m.get("id").and_then(Value::as_str) {
-                    return Some(id.to_string());
-                }
+            if m.get("name").and_then(Value::as_str) == Some(name)
+                && let Some(id) = m.get("id").and_then(Value::as_str)
+            {
+                return Some(id.to_string());
             }
             for val in m.values() {
                 if let Some(id) = walk_named_id(val, name) {
@@ -109,11 +109,11 @@ pub fn extract_created_id(out: &str, kind: &str) -> Option<String> {
     for line in out.lines() {
         let t = line.trim_start();
         let tl = t.to_ascii_lowercase();
-        if let Some(rest) = tl.strip_prefix("created ") {
-            if rest.starts_with(&lower_kind) {
-                let orig = t.split_whitespace().nth(2)?;
-                return Some(orig.trim_end_matches('\r').to_string());
-            }
+        if let Some(rest) = tl.strip_prefix("created ")
+            && rest.starts_with(&lower_kind)
+        {
+            let orig = t.split_whitespace().nth(2)?;
+            return Some(orig.trim_end_matches('\r').to_string());
         }
     }
     None
@@ -143,15 +143,15 @@ pub fn file_cert_id_in_query(out: &str, path: &str, expected: &str) -> Option<St
         let mut best: Option<(String, usize)> = None;
         for item in items {
             let id = item.get("id").and_then(Value::as_str)?;
-            if let Some(fp) = item.get("filePath").and_then(Value::as_str) {
-                if fp == path {
-                    return Some(id.to_string());
-                }
+            if let Some(fp) = item.get("filePath").and_then(Value::as_str)
+                && fp == path
+            {
+                return Some(id.to_string());
             }
-            if let Some(cert) = item.get("certificate") {
-                if cert.get("filePath").and_then(Value::as_str) == Some(path) {
-                    return Some(id.to_string());
-                }
+            if let Some(cert) = item.get("certificate")
+                && cert.get("filePath").and_then(Value::as_str) == Some(path)
+            {
+                return Some(id.to_string());
             }
             let mut hits = 0usize;
             collect_host_hits(&item, expected, &mut hits);

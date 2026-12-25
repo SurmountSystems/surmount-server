@@ -26,5 +26,9 @@ path = "src/bin/surmount-fix-public-dashboard.rs"
 name = "surmount_diskstation"
 path = "src/lib.rs"
 
+[dependencies]
+oo7.workspace = true
+tokio.workspace = true
+
 [lints]
 workspace = true

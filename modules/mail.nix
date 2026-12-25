@@ -47,8 +47,68 @@ let
 
   spamFilter = config.services.stalwart.package.spam-filter or null;
   webui = config.services.stalwart.package.webui or null;
+
+  # Google's published mail netblocks (SPF records _netblocks.google.com and
+  # _netblocks2.google.com, read 2026-12-07). Gmail forwarding for
+  # cryptoquick.com arrives from these. Stalwart 0.16 keeps its ban list and
+  # allow list in the datastore, so Nix cannot set them directly. This list is
+  # rendered into an `apply` plan under /etc/surmount/stalwart/ for the
+  # operator to run. Public provider CIDRs only, never host or client IPs.
+  # Docs: https://stalw.art/docs/server/auto-ban/ (Exemptions)
+  googleMailNetblocks = [
+    "74.125.0.0/16" # _netblocks.google.com
+    "209.85.128.0/17" # _netblocks.google.com
+    "2001:4860:4000::/36" # _netblocks2.google.com
+    "2404:6800:4000::/36" # _netblocks2.google.com
+    "2607:f8b0:4000::/36" # _netblocks2.google.com
+    "2800:3f0:4000::/36" # _netblocks2.google.com
+    "2a00:1450:4000::/36" # _netblocks2.google.com
+    "2c0f:fb50:4000::/36" # _netblocks2.google.com
+  ];
+  googleMailAllowPlan =
+    builtins.toJSON {
+      "@type" = "upsert";
+      object = "AllowedIp";
+      matchOn = [ "address" ];
+      value = builtins.listToAttrs (
+        map (cidr: {
+          name = "google-" + builtins.replaceStrings [ "." "/" ":" ] [ "-" "-" "-" ] cidr;
+          value = {
+            address = cidr;
+            reason = "Google mail netblock (Gmail forwarding); never auto-ban";
+          };
+        }) googleMailNetblocks
+      );
+    }
+    + "\n";
+
+  # Outbound DMARC reports (SER-20). One singleton update, so a re-run
+  # converges. Inline text so flake eval does not depend on a new untracked
+  # source file. Operator-run, not auto-applied (needs an admin token).
+  # failureSendFrequency "false" turns ruf (failure) reports off. Aggregate
+  # (rua) reports stay daily; the constant is bare, not quoted. Both are
+  # DmarcReportSettings fields in Stalwart 1.2.4. See README-dmarc-reports.txt.
+  # Docs: https://stalw.art/docs/ref/object/dmarc-report-settings
+  #       https://stalw.art/docs/mta/reports/dmarc
+  dmarcReportSettingsPlan =
+    builtins.toJSON {
+      "@type" = "update";
+      object = "DmarcReportSettings";
+      value = {
+        failureSendFrequency."else" = "false";
+        aggregateSendFrequency."else" = "daily";
+      };
+    }
+    + "\n";
+
 in
 {
+  # nixos/modules/system/activation/pre-switch-check.nix
+  # Replacement lives in modules/options.nix: empty map uses coreutils true.
+  disabledModules = [
+    "system/activation/pre-switch-check.nix"
+  ];
+
   config = mkIf cfg.enable (mkMerge [
     {
       services.stalwart = {
@@ -58,7 +118,9 @@ in
         openFirewall = lib.mkDefault false;
         dataDir = cfg.mailDataDir;
         storeType = "RocksDb";
-        storePath = "${cfg.mailDataDir}/db";
+        # mkDefault: surmount.stalwartStoreMigrate.cutover retargets this to the
+        # migrated v1 store (modules/stalwart-store-migrate.nix).
+        storePath = lib.mkDefault "${cfg.mailDataDir}/db";
 
         # Hostname for logs / defaults. Public URL can be set later.
         extraEnvironment = {
@@ -115,6 +177,13 @@ in
           "surmount/mail-domains.txt".text = concatMapStringsSep "\n" (d: d) allDomains + "\n";
           "surmount/stalwart/free-public-443-for-axum-edge.ndjson".source =
             ../nix/stalwart/free-public-443-for-axum-edge.ndjson;
+          # 1.x store after stalwart-migrate has no 'report' delivery schedule
+          # (the 0.16 MtaDeliverySchedule singleton was unreadable). Without it
+          # every DMARC/TLS report logs "Strategy not found" and is never sent.
+          "surmount/stalwart/report-delivery-schedule.ndjson".source =
+            ../nix/stalwart/report-delivery-schedule.ndjson;
+          # 1.x Application resourceUrl must stay on the Nix-managed zip.
+          "surmount/stalwart/webui-resource.ndjson".source = ../nix/stalwart/webui-resource.ndjson;
           "surmount/stalwart/README-free-public-443.txt".source = ../nix/stalwart/README-free-public-443.txt;
           # DKIM Day-1: Ed25519 example apply plan + host runbook (operator
           # applies after valid stalwart-token). Private key is Domain B path,
@@ -185,9 +254,115 @@ in
                   https://stalw.art/docs/ref/object/imap#timeoutanonymous
                   (accessed: 2026-08-14)
           '';
+          # Inline text so flake eval does not depend on a new untracked source
+          # file. Operator-run, not auto-applied (needs an admin token).
+          "surmount/stalwart/allowed-ip-google-mail.ndjson".text = googleMailAllowPlan;
+          "surmount/stalwart/README-allowed-ip-google-mail.txt".text = ''
+            Stop Stalwart auto-ban from blocking Gmail forwarders (AllowedIp)
+
+            Stalwart 0.16 bans an address by writing a BlockedIp object to the
+            datastore. Allowed addresses and networks (AllowedIp objects) are
+            never banned or blocked. Bans are permanent unless a ban period is
+            set. config.json cannot hold either list, so apply this plan by hand:
+
+              export STALWART_URL=http://127.0.0.1:8080
+              stalwart-cli apply --file /etc/surmount/stalwart/allowed-ip-google-mail.ndjson --dry-run
+              stalwart-cli apply --file /etc/surmount/stalwart/allowed-ip-google-mail.ndjson
+              stalwart-cli create Action/ReloadSettings
+
+            The allow list only takes effect after ReloadSettings or a restart
+            (upstream issue stalwartlabs/stalwart#3208 reports it can need a
+            restart on 0.16.11). Allowed addresses are never blocked, so this
+            also lifts existing bans on those addresses. To tidy the ban list:
+
+              stalwart-cli query BlockedIp --where address=209.85
+              stalwart-cli delete BlockedIp --ids <id> ...
+              stalwart-cli create Action/ReloadBlockedIps
+
+            Check which category banned them (reason field) before deleting.
+
+            Docs: https://stalw.art/docs/server/auto-ban/
+                  https://stalw.art/docs/ref/object/allowed-ip/
+                  https://stalw.art/docs/faq/networking/
+                  (accessed: 2026-12-07)
+          '';
+          # Operator-run, not auto-applied (needs an admin token). Keys are the
+          # DmarcReportSettings fields of Stalwart 1.2.4 (see the README below).
+          "surmount/stalwart/dmarc-report-settings.ndjson".text = dmarcReportSettingsPlan;
+          "surmount/stalwart/README-dmarc-reports.txt".text = ''
+            DMARC report clutter at noreply-dmarc (SER-20)
+
+            Problem (read 2026-12-16 from DNS and the Stalwart 1.2.4 source):
+            Stalwart sends DMARC failure (ruf) reports and aggregate (rua) reports
+            from noreply-dmarc@ the report domain. Popmenu publishes
+            p=reject; ruf=mailto:dmarc@popmenu.com; fo=1 and that mailbox is full
+            (554 5.2.2), so each failure report bounces back to noreply-dmarc@.
+
+            What the plan changes (DmarcReportSettings singleton, one update):
+
+              failureSendFrequency   {"else":"false"}   no ruf reports at all
+              aggregateSendFrequency {"else":"daily"}   rua reports kept, daily
+
+            Why these values:
+              - failureSendFrequency: the docs say "false disables failure
+                reports". In v1.2.4 the field is parsed as a Rate, and only a
+                [count, period] pair parses (crates/common/src/expr/mod.rs,
+                TryFrom<Variable> for Rate), and the failure branch needs that
+                Rate (crates/smtp/src/reporting/dmarc.rs, send_dmarc_report).
+              - aggregateSendFrequency: constants are written bare. A quoted
+                value is not a valid frequency and silently disables reports.
+              - Aggregate reports cannot be limited to mail that passed SPF or
+                DKIM. The field is evaluated per received message with only
+                session variables (sender, sender_domain, rcpt, rcpt_domain,
+                remote_ip, listener, asn, country and similar), never an SPF,
+                DKIM or DMARC result, and v1.2.4 records every message that asks
+                for reports. There is no setting for it.
+
+            Docs: https://stalw.art/docs/ref/object/dmarc-report-settings
+                  https://stalw.art/docs/mta/reports/dmarc
+                  https://stalw.art/docs/mta/reports/overview
+                  Source tag v1.2.4 (efe45e298babd96a7c20118bdb465990ff73a754),
+                  mail-auth 0.17.x failure_report() for the fo= logic
+                  (accessed: 2026-12-16)
+
+            Apply (operator, on the host, with a Stalwart-accepted token):
+
+              export STALWART_URL=http://127.0.0.1:8080
+              stalwart-cli apply --file /etc/surmount/stalwart/dmarc-report-settings.ndjson --dry-run
+              stalwart-cli apply --file /etc/surmount/stalwart/dmarc-report-settings.ndjson
+              stalwart-cli create Action/ReloadSettings
+              stalwart-cli get DmarcReportSettings --fields failureSendFrequency,aggregateSendFrequency --json
+
+            Bounces already addressed to noreply-dmarc@:
+            A failed report makes Stalwart build a DSN to the report's return path,
+            noreply-dmarc@ the report domain. The DSN recipient goes through the
+            same resolution as inbound mail (crates/smtp/src/queue/spool.rs,
+            expand_and_add_recipient calls rcpt_resolve with catch-all allowed).
+            The order is: account address or alias, mailing list, then the
+            domain catchAllAddress, then unknown (dropped as a double bounce).
+            So a bounce can only reach a mailbox through one of the first three.
+            The registry is not in this repo, so find which one on the host
+            (read-only):
+
+              stalwart-cli query Domain --fields id,name,catchAllAddress --json
+              stalwart-cli query Account --fields id,name,aliases --json
+              stalwart-cli query MailingList --fields id,name,aliases,recipients --json
+
+            Look for noreply-dmarc in any aliases, and for a non-empty
+            catchAllAddress on the report domain. Remove that alias or list. If
+            it is the catch-all, every unknown local address lands there, so
+            clearing it is a policy choice for the operator, not a default.
+            Once ruf is off, only aggregate reports to rua addresses that reject
+            or no longer exist can still bounce. The other report senders use
+            noreply-dkim@, noreply-spf@ and noreply-tls@ with the same routing
+            and are unchanged here.
+
+            Docs: https://stalw.art/docs/email/addresses/
+                  (accessed: 2026-12-16)
+          '';
         }
         (lib.mkIf (spamFilter != null) {
-          "surmount/stalwart/spam-filter.toml".source = "${spamFilter}/spam-filter.toml";
+          # spam-filter 3.0.3 and later publish only the rules archive.
           "surmount/stalwart/spam-filter-rules.json.gz".source = "${spamFilter}/spam-filter-rules.json.gz";
         })
         (lib.mkIf (webui != null) {
@@ -222,7 +397,7 @@ in
           if [ -f "$srcCert" ] && [ -f "$srcKey" ]; then
             mkdir -p "$dst"
             chmod 0750 "$dst"
-            chown stalwart-mail:stalwart-mail "$dst" || true
+            chown stalwart-mail:stalwart-mail "$dst"
             install -o stalwart-mail -g stalwart-mail -m 0640 "$srcCert" "$dst/cert.pem"
             install -o stalwart-mail -g stalwart-mail -m 0600 "$srcKey" "$dst/key.pem"
           fi

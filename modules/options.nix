@@ -4,12 +4,15 @@
 
 {
   lib,
+  pkgs,
   ...
 }:
 let
   inherit (lib) mkOption mkEnableOption types;
 in
 {
+  disabledModules = [ "system/activation/pre-switch-check.nix" ];
+
   options.surmount = {
     enable = mkEnableOption "Surmount mail + web stack modules";
 
@@ -292,20 +295,24 @@ in
         '';
       };
 
-      # In-process ACME (DNS-01). Default off. Not ACME-only forever; static PEMs stay.
-      # HTTP-01 on product :80 parked. external-hook = operator DNS-01 adapter;
-      # live host LE + hot-reload residual (not a commercial DNS brand lock-in).
+      # In-process ACME. Default off. Not ACME-only forever; static PEMs stay.
+      # dns-01 uses an operator hook. http-01 is the surmount-1 renew path
+      # (timer surmount-cert-renew, webroot on the product :80 listener).
+      # Namecheap API credentials stay off surmount-1.
       acme = {
         enable = mkOption {
           type = types.bool;
           default = false;
           description = ''
-            Enable in-process ACME issuance inside management-ui (instant-acme,
-            DNS-01). Default false. When false, listenMode=https requires
-            existing host PEMs at tlsCertPath/tlsKeyPath. When true, the binary
-            reuses valid PEMs or attempts issuance (fail-closed on failure; no
-            silent cleartext). CI never requires live Let's Encrypt. Prefer
-            staging directory first. See docs/EDGE_AND_TLS.md and docs/OPS.md.
+            Enable ACME for the management UI (instant-acme). Default false.
+            When false, listenMode=https requires existing host PEMs at
+            tlsCertPath/tlsKeyPath. When true with challenge dns-01, the
+            binary reuses valid PEMs or attempts issuance (fail-closed; no
+            silent cleartext). When true with challenge http-01, the
+            long-running process keeps serving unexpired PEMs and the
+            surmount-cert-renew timer on this host writes new PEMs.
+            Public module default stays false. CI never requires live
+            Let's Encrypt. See docs/EDGE_AND_TLS.md and docs/OPS.md.
           '';
         };
 
@@ -357,12 +364,30 @@ in
         };
 
         challenge = mkOption {
-          type = types.enum [ "dns-01" ];
+          type = types.enum [
+            "dns-01"
+            "http-01"
+          ];
           default = "dns-01";
           description = ''
-            ACME challenge type. Only dns-01 in this build (fits redirect-only
-            product :80). HTTP-01 on product :80 is parked. Emitted as
+            ACME challenge type. dns-01 uses the DNS challenge adapter
+            (external-hook or mock). http-01 is the surmount-1 renew path:
+            the plain HTTP listener serves /.well-known/acme-challenge/
+            from http01Webroot, and systemd timer surmount-cert-renew runs
+            the ACME client. http-01 does not use Namecheap. Emitted as
             SURMOUNT_ACME_CHALLENGE.
+          '';
+        };
+
+        http01Webroot = mkOption {
+          type = types.str;
+          default = "";
+          example = "/var/lib/surmount/acme-http01";
+          description = ''
+            Absolute host path for HTTP-01 token files. Empty default.
+            When challenge is http-01 and this is empty, the management-ui
+            module uses ''${stateDir}/acme-http01. Emitted as
+            SURMOUNT_ACME_HTTP01_WEBROOT. Not a Namecheap credential path.
           '';
         };
 
@@ -442,8 +467,10 @@ in
           SURMOUNT_REDIRECT_HTTP_TO_HTTPS. Requires listenMode=https (eval
           asserts). Product path: web.enable=false. Fail-closed at eval if
           web.enable is true (nginx dual-run owns public :80/:443 ACME/redirect).
-          ACME HTTP-01 on the product :80 listener is not implemented (parked;
-          Q-EDGE / RESIDUAL).
+          When acme.challenge is http-01, this listener also serves
+          /.well-known/acme-challenge/ from the HTTP-01 webroot before
+          the redirect. That is the surmount-1 Let's Encrypt production
+          renew path. It does not use Namecheap.
         '';
       };
 
@@ -1063,6 +1090,75 @@ in
           option). Management-publish config stays lean either way.
         '';
       };
+
+      # Onion service DoS and guard-discovery hardening (arti-v2.9.0 keys).
+      pow = {
+        enable = mkOption {
+          type = types.bool;
+          default = true;
+          description = ''
+            Set enable_pow in every [onion_services."<nickname>"] table:
+            clients must solve an Equi-X proof-of-work puzzle when the service
+            is under high load, and higher-effort requests are served first.
+            Needs an Arti built with the hs-pow-full cargo feature (the
+            Surmount artiOnionService package sets
+            passthru.surmountHsPowFull). Arti rejects the whole config when
+            enable_pow is true on a binary built without it, so startDaemon
+            fails closed at eval for a package without that claim. Arti reads
+            enable_pow only at start, so a change restarts the unit.
+          '';
+        };
+
+        rendQueueDepth = mkOption {
+          type = types.ints.positive;
+          default = 8192;
+          description = ''
+            pow_rend_queue_depth: the maximum number of entries in the
+            rendezvous request queue while PoW is on. Each entry takes a few
+            KB (about 32 MB per onion service at the default 8192).
+          '';
+        };
+      };
+
+      introRateLimit = {
+        perSecond = mkOption {
+          type = types.ints.positive;
+          default = 25;
+          description = ''
+            First element of rate_limit_at_intro: the allowed introduction
+            request rate per second, sent to the introduction point (the
+            DOS_PARAMS extension, C Tor HiddenServiceEnableIntroDoSRatePerSec).
+            Arti does not enforce it locally. Zero would disable the defense
+            upstream, so the option only accepts positive values.
+          '';
+        };
+
+        burst = mkOption {
+          type = types.ints.positive;
+          default = 200;
+          description = ''
+            Second element of rate_limit_at_intro: the maximum number of
+            introductions in a single burst (C Tor
+            HiddenServiceEnableIntroDoSBurstPerSec).
+          '';
+        };
+      };
+
+      vanguards.mode = mkOption {
+        type = types.enum [
+          "auto"
+          "full"
+          "lite"
+          "disabled"
+        ];
+        default = "full";
+        description = ''
+          [vanguards] mode in arti.toml, the layer-2 and layer-3 guard sets
+          that defend an onion service against guard discovery. auto means
+          lite vanguards. Anything but auto or disabled needs Arti's default
+          vanguards cargo feature, which the Surmount package keeps.
+        '';
+      };
     };
 
     web = {
@@ -1121,7 +1217,7 @@ in
       enable = mkOption {
         type = types.bool;
         default = true;
-        description = "Apply SSH hardening, fail2ban sketch, and sensible defaults.";
+        description = "Apply SSH hardening, sshguard, and sensible defaults.";
       };
 
       allowPasswordAuth = mkOption {
@@ -1180,7 +1276,7 @@ in
         default = true;
         description = ''
           Persistent journald paper trail for host services (mail, management-ui,
-          sshd, Arti, nft/fail2ban, nix-daemon, optional Vaultwarden, optional
+          sshd, Arti, sshguard, nix-daemon, optional Vaultwarden, optional
           Lake). Default true when surmount.enable. Completeness and start-of-OOM
           clues beat aggressive rate-limit vacuum. Size-capped so logs cannot
           fill the disk (SHC ticket 261 class). Operator-only; no public log dump.
@@ -1273,6 +1369,10 @@ in
           caps for ssh-ng. Trusted ssh-ng forwards rustc to system
           nix-daemon, so MemoryMax and Nice land on nix-daemon.service
           as well as the nixbuilder user slice.
+          When enabled, also installs cc, C++, make, and Lean 4.37.1
+          onto that user's login PATH (users.users.<user>.packages).
+          Lean is nix/packages/lean4.nix (tag v4.37.1), not channel
+          pkgs.lean4. That profile is not the nix-daemon sandbox PATH.
           Default false. Enable from private host-local.
           Does not set Nice= or MemoryMax on mail or other critical units.
         '';
@@ -1333,13 +1433,13 @@ in
       };
 
       buildCores = mkOption {
-        type = types.nullOr types.ints.unsigned;
-        default = null;
+        type = types.ints.positive;
+        default = 32;
         description = ''
-          If set, nix.settings.cores (threads per job). null leaves the Nix
-          default (0 = auto) so one derivation can use online CPUs.
-          Pair a modest maxJobs with auto cores instead of one job slot
-          per online CPU.
+          nix.settings.cores (threads one derivation may use). Default 32,
+          the same cap as maxJobs. Nix treats 0 as every online CPU, so
+          this option does not accept 0. Do not set 1. Do not publish the
+          raw CPU count.
         '';
       };
 
@@ -1384,6 +1484,33 @@ in
         description = ''
           Filesystem path measured by the niced-builder disk guard. Default
           root.
+        '';
+      };
+    };
+
+    scram = {
+      availFloorGiB = mkOption {
+        type = types.ints.positive;
+        default = 16;
+        description = ''
+          MemAvailable floor in GiB for surmount-scram. Default 16.
+          Dest (surmount-2) sets 32. mail-vps stays 16.
+        '';
+      };
+      pollIntervalSecs = mkOption {
+        type = types.ints.positive;
+        default = 1;
+        description = ''
+          --watch poll interval in seconds. Default 1. types.ints.positive
+          rejects 0.
+        '';
+      };
+      logIdle = mkOption {
+        type = types.bool;
+        default = false;
+        description = ''
+          Write a plan line on every idle poll. Default false.
+          Transition and kill still write. --now still writes one line.
         '';
       };
     };
@@ -2024,5 +2151,36 @@ in
         description = "Swap file size in GiB. Default 256. Host-local may lower it.";
       };
     };
+  };
+
+  options.system.preSwitchChecks = mkOption {
+    default = { };
+    type = types.attrsOf types.str;
+    description = ''
+      Shell fragments run before a switch. Must stay empty on Surmount
+      hosts. The pre-switch check is coreutils true. Stock nixpkgs still
+      assigns switchInhibitors (switchable-system.nix) and no-nix-channel
+      (nix-channel.nix). Those keys are dropped so dest ci sees an empty
+      map. Any other key is an eval refuse.
+    '';
+    apply =
+      v:
+      let
+        extra = removeAttrs v [
+          "switchInhibitors"
+          "no-nix-channel"
+        ];
+      in
+      if extra == { } then
+        { }
+      else
+        throw "system.preSwitchChecks must stay empty; the pre-switch check is coreutils true";
+  };
+
+  options.system.preSwitchChecksScript = mkOption {
+    type = types.pathInStore;
+    internal = true;
+    readOnly = true;
+    default = lib.getExe' pkgs.coreutils "true";
   };
 }

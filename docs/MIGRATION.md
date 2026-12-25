@@ -152,14 +152,14 @@ the host allowlist. Q-AUTH-1 is unchanged.
 
 ## Import with Vandelay (Stalwart 0.16)
 
-Live `stalwart-cli` **1.0.12** is schema-driven JMAP admin only (`get`,
+Live `stalwart-cli` **1.0.14** is schema-driven JMAP admin only (`get`,
 `query`, `create`, `update`, `delete`, `describe`, `apply`, `snapshot`).
 It has **no** `import` subcommand. Do not run `stalwart-cli import messages`.
 The engine binary `stalwart -i` imports a **Stalwart store dump**, not
 Maildir.
 
-Official 0.16 Maildir++ path is **Vandelay** (pin `nix/packages/vandelay.nix`,
-currently 1.0.7): local tree -> SQLite archive -> JMAP export.
+Official Maildir++ path is **Vandelay** (pin `nix/packages/vandelay.nix`,
+currently 1.0.14): local tree -> SQLite archive -> JMAP export.
 
 See [Vandelay](https://github.com/stalwartlabs/vandelay) (accessed:
 2026-08-13) and [Vandelay: the JMAP importer-exporter](https://stalw.art/blog/jmap-account-migration/)
@@ -172,8 +172,9 @@ This repo installs `vandelay` plus a wrapper:
 # On the mail host, after the account exists and Maildir is staged.
 # Token: STALWART_TOKEN or Domain B /var/lib/surmount/secrets/ui/stalwart-api-token
 # JMAP: loopback http://127.0.0.1:8080  (/.well-known/jmap -> /jmap/session)
+MAILDIR=/var/lib/surmount/import/maildir/1029/1029
 surmount-mail-import-maildir hunter@surmount.systems \
-  /var/lib/surmount/import/maildir/1029/1029/Maildir
+  "$MAILDIR/Maildir"
 # Other uids (after create User, not Admin):
 #   1039 -> jeff@surmount.systems  --account-id d
 #   1038 -> kyle@surmount.systems  --account-id e
@@ -198,9 +199,10 @@ Equivalent manual form (same token env as the wrapper):
 ```bash
 export STALWART_URL="http://127.0.0.1:8080"
 export VANDELAY_TOKEN="$STALWART_TOKEN"
+MAILDIR=/var/lib/surmount/import/maildir/1029/1029
 
 vandelay import maildir \
-  /var/lib/surmount/import/maildir/1029/1029/Maildir \
+  "$MAILDIR/Maildir" \
   /var/lib/surmount/import/vandelay/hunter_surmount.systems.sqlite \
   --exclude 'All Mail'
 
@@ -277,3 +279,98 @@ import the result. Do not install GUI-only converters on the mail VPS.
   (`surmount.backups`).
 - MX can point back to the old host if it still accepts mail (plan this
   before decommission).
+## Stalwart 0.16 to 1.x store migration (operator 2026-12-12)
+
+The live store (`/var/lib/stalwart-mail/db`, RocksDB) was written by 0.16 and
+Stalwart 1.x refuses it. `stalwart-migrate` copies it into a new, empty v1
+RocksDB. The backend stays RocksDB. Pins: server 1.2.4, `stalwart-migrate`
+1.1.0 (`nix/packages/stalwart-mail.nix`, `nix/packages/stalwart-migrate.nix`).
+`modules/stalwart-store-migrate.nix` is the switch: with
+`surmount.stalwartStoreMigrate.cutover` false (default) nothing about the live
+0.16.27 service changes.
+
+### Rehearsal 2026-12-12 (on a copy of the cold backup 20261212T204837Z)
+
+| Step | Result |
+|------|--------|
+| `prepare --non-interactive` (Nov 22 `answers.toml`) | 3922 objects, 3911 to write, 12 dropped, 60 warnings, 0 errors, no open questions, 4 s |
+| `run` (full copy, live-safe incremental mode) | 10 accounts, 646,660 emails, 459,328 blobs (19.8 GB), 646,752 objects, 2 errors, 397 s wall |
+| `verify` (1% sample plus changed) | 10 accounts, 2 mismatches, both the 2 errors below |
+| `run --final --yes --allow-errors --verify-full` | status ok, 89 s (30 s of that is the check that the source is quiet), 0 unexplained mismatches |
+| Booted 1.2.4 on a copy of the migrated store (network namespace, no outside network) | opens the store, runs "Configuration migrated from version 0 to 1", same listeners as live (25, 465, 993, 995, 4190, 127.0.0.1:8080), Journal and Log tracers present |
+
+The 2 errors are `x:SpamTrainingSample` ids `326436163946693120` and
+`328665458161344000`: the blob is already missing in the 0.16 store, so the
+sample cannot be copied. They are spam classifier training samples, not mail.
+`stalwart-migrate` 1.1.0 still reports them as errors (the 1.0.9 change covers
+only expired samples), so the final run needs `--allow-errors` and
+`surmount.stalwartStoreMigrate.acceptSkippedObjects` records that the report
+was read.
+
+21 settings objects are unreadable in the 0.16 store and are not migrated:
+`Log`, `MtaDeliverySchedule`, `MtaExtensions`, 4 `MtaHook`, 2
+`MtaOutboundStrategy`, `MtaStageAuth`, 2 `MtaStageConnect`, 7 `OidcProvider`,
+`ReportSettings`, `WebHook`. They sit in the 0.16 store but the 0.16.27 engine
+already ignores them. The `WebHook` id in the "Registry read error" log line is
+the Log tracer stored under a WebHook id (its payload is the `/var/log/stalwart`
+path and `stalwart.log` prefix), not a real webhook: 1.x has no WebHook object
+after migration and a working Log tracer.
+
+### What lives in Nix and what lives in the registry
+
+| Item | Where | Fix |
+|------|-------|-----|
+| Which engine runs, which store path | Nix (`modules/stalwart-store-migrate.nix`) | `cutover` |
+| `/var/lib/stalwart-mail` mode | Nix (`StateDirectoryMode = "0750"`) | deploy |
+| `/var/log/stalwart` for the Log tracer | Nix (`LogsDirectory`, `logRetention` age cleanup) | deploy |
+| Log and Journal tracers | registry (migrated, present in 1.x) | none |
+| Outbound `report` delivery schedule (DMARC and TLS reports: "Strategy not found") | registry; missing after migration | `nix/stalwart/report-delivery-schedule.ndjson` via `stalwart-cli apply` after cutover |
+| OIDC providers, MTA hooks, stage and extension objects | registry; not migrated | recreate only if something used them (nothing in this repo does) |
+
+### Cutover runbook (each step needs the operator's go)
+
+Steps 1 through 4 are done. Stalwart 1.2.4 is live on surmount-1
+(`system-84-link`). Cut over 2026-12-12 19:08:34 MST. Steps 5 and 6 are
+Stage 4 post-cutover procedure. They are not claimed done. Live apply is a
+parallel contract.
+
+1. Done. Fresh cold backup of `/var/lib/stalwart-mail` (stop, `cp -a`, start,
+   `SHA256SUMS`), as on 2026-12-12.
+2. Done. On surmount-1, `stalwart-migrate prepare` then `run` into
+   `/var/lib/stalwart-mail/db-v1` with `--owner <stalwart-mail uid:gid>`. Live
+   mail keeps running; `--max-ops-per-sec` limits the read load. Repeat `run`
+   as often as wanted. It is incremental.
+3. Done. `systemctl stop stalwart-mail`, then `stalwart-migrate run --final
+   --yes --allow-errors` and `verify`. Only the unexplained-mismatch count must
+   be 0.
+4. Done. Set `cutover = true`, `acceptSkippedObjects = true`,
+   `updateRolePermissions = true` in the host profile, `just deploy-dry-run`,
+   `just deploy`. The switch starts 1.2.4 on `db-v1`. Check `journalctl -u
+   stalwart-mail`, the listeners, and that the search index rebuild progresses.
+   1.2.4 is live on surmount-1 (`system-84-link`). Cut over 2026-12-12
+   19:08:34 MST.
+5. Stage 4 post-cutover procedure (not claimed done; live apply is a parallel
+   contract). Apply `/etc/surmount/stalwart/report-delivery-schedule.ndjson`
+   and `/etc/surmount/stalwart/allowed-ip-google-mail.ndjson` with
+   `stalwart-cli apply` after `--dry-run`. Then `stalwart-cli create
+   Action/ReloadSettings`. Clear quoted Gmail `209.85.*` `BlockedIp` auto-bans.
+   Pin Application `resourceUrl` to `file:///etc/surmount/stalwart/webui.zip`.
+   Then `stalwart-cli create Action/UpdateApps`. Do not run an extra
+   `systemctl restart` of `stalwart-mail`.
+6. Stage 4 post-cutover procedure (not claimed done; live apply is a parallel
+   contract). Remove `updateRolePermissions` from
+   `hosts/mail-vps/configuration.nix`. The Operator GPG-signs on HB-1. The
+   Agent runs `just deploy-dry-run`. The Operator runs `just deploy` (that
+   deploy is the single `stalwart-mail` restart). After that restart, check
+   `journalctl -u stalwart-mail --since <post-deploy-restart-ts>` and
+   `/var/log/stalwart/stalwart.log.<UTC-date>` for zero `smtp.id-not-found` /
+   report strategy warnings, zero `209.85.*` `security.ip-blocked`, and zero
+   GitHub `webui.zip` fetches.
+7. Keep `/var/lib/stalwart-mail/db` (0.16) and the 2026-12-12 cold backup
+   until the operator confirms 1.x. Rollback before users depend on 1.x:
+   previous NixOS generation (it still runs 0.16.27 on the untouched `db`).
+   After that, `stalwart-migrate rollback` copies a v1 store into a new 0.16
+   store.
+
+Users sign in again for OAuth clients, and CalDAV, CardDAV and WebDAV clients
+fetch their data once more.

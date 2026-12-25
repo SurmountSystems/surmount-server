@@ -1,0 +1,18 @@
+[package]
+name = "surmount-nix-hdd-cutover"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dest dedicated Nix SSD inspect, format-blank, sync-onto, cutover-direct, cleanup-hdd-nix"
+publish = false
+
+[[bin]]
+name = "dest-nix-hdd-cutover"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_nix_hdd_cutover"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

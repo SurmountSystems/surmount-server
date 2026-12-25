@@ -11,23 +11,26 @@
   lib,
   stdenv,
   fetchurl,
-  autoPatchelfHook,
+  patchelf,
   openssl,
   zlib,
 }:
 
 let
-  version = "1.0.13";
+  # Checked 2026-11-30: GitHub releases/latest is v2.0.1
+  # (published 2026-11-29T19:12Z, not a prerelease).
+  # Directory names inside the gnu tarballs are unchanged.
+  version = "2.0.1";
 
   sources = {
     x86_64-linux = {
       url = "https://github.com/stalwartlabs/cli/releases/download/v${version}/stalwart-cli-x86_64-unknown-linux-gnu.tar.xz";
-      hash = "sha256-G4UJt2ft0aF2k+CStRjEFhDsS3JPTmLEYb0ozUDGafc=";
+      hash = "sha256-4qTqru7doiMz+5ccw/mKQXQ6oZRvv+/S8jxON/zMgd4=";
       dir = "stalwart-cli-x86_64-unknown-linux-gnu";
     };
     aarch64-linux = {
       url = "https://github.com/stalwartlabs/cli/releases/download/v${version}/stalwart-cli-aarch64-unknown-linux-gnu.tar.xz";
-      hash = "sha256-ZfS25SjYQ4iVP8mNlGM53YJG+wO/TKqmTh2bN49S2JI=";
+      hash = "sha256-LWLHdS1qDt5tZNWzAs1+JFuVy2qU88kxJfeRlS3QoqM=";
       dir = "stalwart-cli-aarch64-unknown-linux-gnu";
     };
   };
@@ -44,7 +47,7 @@ stdenv.mkDerivation {
     inherit (spec) url hash;
   };
 
-  nativeBuildInputs = [ autoPatchelfHook ];
+  nativeBuildInputs = [ patchelf ];
   buildInputs = [
     openssl
     zlib
@@ -54,12 +57,26 @@ stdenv.mkDerivation {
   sourceRoot = spec.dir;
 
   dontBuild = true;
+  dontPatchELF = true;
 
   installPhase = ''
     runHook preInstall
     mkdir -p $out/bin
     install -Dm755 stalwart-cli $out/bin/stalwart-cli
     runHook postInstall
+  '';
+
+  postFixup = ''
+    patchelf \
+      --set-interpreter "${stdenv.cc.bintools.dynamicLinker}" \
+      --set-rpath "${
+        lib.makeLibraryPath [
+          openssl
+          zlib
+          stdenv.cc.cc.lib
+        ]
+      }" \
+      "$out/bin/stalwart-cli"
   '';
 
   meta = {

@@ -355,3 +355,90 @@ fn staged_mode_scans_index_blob_not_workdir() {
     assert!(err.contains("api-token-shape"), "{err}");
     assert!(!err.contains("ghp_Fake"), "{err}");
 }
+
+#[test]
+fn cli_quoted_upper_env_name_is_not_secret_assignment() {
+    let dir = temp_dir("upper-env");
+    let nix = dir.join("stalwart.nix");
+    fs::write(&nix, "{ secretKey = \"STALWART_RECOVERY_ADMIN\"; }\n").unwrap();
+    let out = run_paths(&[&nix]);
+    assert!(
+        out.status.success(),
+        "a quoted upper-case env name is not a secret: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn cli_quoted_secret_on_secret_key_still_exits_1() {
+    let dir = temp_dir("secret-key-literal");
+    let nix = dir.join("stalwart.nix");
+    fs::write(&nix, "{ secretKey = \"Zq81mXk0Pw\"; }\n").unwrap();
+    let out = run_paths(&[&nix]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("secret-assignment"), "{err}");
+    assert!(
+        !err.contains("Zq81mXk0Pw"),
+        "hit text must not include the literal: {err}"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("Zq81mXk0Pw"), "{stdout}");
+}
+
+fn hook_uncommented(text: &str) -> String {
+    text.lines()
+        .filter(|l| {
+            let t = l.trim();
+            !t.is_empty() && !t.starts_with('#')
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn pre_commit_hook_scans_private_data_and_does_not_invoke_nix() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../script/git-hooks/pre-commit");
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let live = hook_uncommented(&text);
+    assert!(
+        text.contains("surmount-private-data") && live.contains("--git-hook"),
+        "hook must still run the private-data scan"
+    );
+    assert!(
+        live.contains("docs/hygiene.md"),
+        "missing PATH must name docs/hygiene.md: {live}"
+    );
+    assert!(
+        !live.contains("--help"),
+        "hook must not --help-probe before exec: {live}"
+    );
+    assert!(
+        !text.contains("--no-verify"),
+        "hook must not mention --no-verify: {text}"
+    );
+    assert!(
+        !text.contains("ld-linux-x86-64.so.2"),
+        "hook must not retry a missing INTERP via the system loader"
+    );
+    assert!(
+        !text.contains("crates/target"),
+        "hook must not walk crates/target: {text}"
+    );
+    for forbidden in [
+        "nix run",
+        "nix build",
+        "nix flake",
+        "nix eval",
+        "nix shell",
+        "perl",
+        "cargo install",
+        "cargo-install",
+    ] {
+        assert!(
+            !live.contains(forbidden),
+            "hook must not invoke {forbidden}: {}",
+            path.display()
+        );
+    }
+}

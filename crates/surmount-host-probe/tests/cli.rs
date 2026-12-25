@@ -1,7 +1,6 @@
 //! Hermetic CLI contracts for inxi/btop/tls-hybrid. Synthetic example.test only.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,24 +34,16 @@ fn temp_dir(label: &str) -> PathBuf {
     p
 }
 
-fn chmod_x(p: &std::path::Path) {
-    let mut perms = fs::metadata(p).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(p, perms).unwrap();
-}
-
 fn fake_ssh(dir: &std::path::Path) -> (PathBuf, PathBuf) {
     let log = dir.join("ssh.log");
     let bin = dir.join("fake-ssh");
-    fs::write(
+    write_exec_via_child_sh(
         &bin,
         format!(
             "#!/bin/sh\nprintf 'ssh-args: %s\\n' \"$*\" >>{}\nexit 0\n",
             log.display()
         ),
-    )
-    .unwrap();
-    chmod_x(&bin);
+    );
     (bin, log)
 }
 
@@ -339,15 +330,13 @@ fn btop_nested_execs_local_btop() {
     let dir = temp_dir("btop-local-bin");
     let log = dir.join("btop.log");
     let bin = dir.join("fake-btop");
-    fs::write(
+    write_exec_via_child_sh(
         &bin,
         format!(
             "#!/bin/sh\nprintf 'btop-args: %s\\n' \"$*\" >>{}\nexit 0\n",
             log.display()
         ),
-    )
-    .unwrap();
-    chmod_x(&bin);
+    );
     let out = Command::new(btop())
         .env("SURMOUNT_BTOP_SESSION", "local")
         .env("SURMOUNT_BTOP_BIN", &bin)
@@ -421,7 +410,7 @@ fn tls_http_refused() {
 
 fn install_mock_openssl(dir: &std::path::Path) {
     let p = dir.join("openssl");
-    fs::write(
+    write_exec_via_child_sh(
         &p,
         r#"#!/bin/sh
 set -e
@@ -447,9 +436,7 @@ fi
 echo "mock openssl unexpected: $*" >&2
 exit 99
 "#,
-    )
-    .unwrap();
-    chmod_x(&p);
+    );
 }
 
 #[test]
@@ -863,4 +850,26 @@ fn et_status_after_double_dash() {
         "2022 up should not push grok-oss: {t}"
     );
     assert!(!t.contains("example.test"), "{t}");
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
 }

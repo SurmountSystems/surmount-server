@@ -118,20 +118,40 @@ impl OnionDiscoveryConfig {
     }
 }
 
+/// Per-mapping discovery headers: Alt-Svc `ma` lifetime and whether this
+/// Host emits Onion-Location and Alt-Svc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OnionHeaders {
+    pub ma_seconds: u64,
+    pub onion_location_enabled: bool,
+    pub alt_svc_enabled: bool,
+}
+
+/// Table-wide discovery header switches plus per-Host opt-outs.
+#[derive(Debug, Clone, Copy)]
+pub struct OnionHeaderSwitches<'a> {
+    pub onion_location_enabled: bool,
+    pub alt_svc_enabled: bool,
+    pub location_disabled_hosts: &'a [String],
+    pub alt_svc_disabled_hosts: &'a [String],
+}
+
 impl OnionMapping {
     /// Build a mapping after validating v3 onion, scheme, port, and protocols.
     /// Returns `None` for invalid input (never panics).
-    #[allow(clippy::too_many_arguments)]
     pub fn try_new(
         clearnet_host: &str,
         onion_host: &str,
         onion_port: u16,
         protocols: Vec<String>,
         onion_scheme: &str,
-        ma_seconds: u64,
-        onion_location_enabled: bool,
-        alt_svc_enabled: bool,
+        headers: OnionHeaders,
     ) -> Option<Self> {
+        let OnionHeaders {
+            ma_seconds,
+            onion_location_enabled,
+            alt_svc_enabled,
+        } = headers;
         let clearnet_host = normalize_clearnet_host(clearnet_host);
         if clearnet_host.is_empty() || host_is_onion(&clearnet_host) {
             return None;
@@ -173,9 +193,11 @@ impl OnionMapping {
             DEFAULT_ONION_PORT,
             vec!["h2".into()],
             scheme,
-            DEFAULT_MA_SECONDS,
-            true,
-            true,
+            OnionHeaders {
+                ma_seconds: DEFAULT_MA_SECONDS,
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+            },
         )
     }
 }
@@ -262,8 +284,9 @@ fn sanitize_protocols(protocols: Vec<String>) -> Vec<String> {
 
 /// Public HTTP Hosts that may receive a per-site v3 onion.
 ///
-/// Apex, `www.{apex}`, services, `mta-sts.{apex}`, plus extra static Hosts.
-/// Never mail. Never onion names. De-duplicated, insertion order.
+/// Apex, `www.{apex}`, services, `mta-sts.{apex}`, `status.{apex}`, plus
+/// extra static Hosts. Never mail. Never onion names. De-duplicated,
+/// insertion order.
 #[cfg(test)]
 pub fn auto_clearnet_hosts(
     primary_domain: &str,
@@ -299,6 +322,10 @@ pub fn auto_clearnet_hosts_excluding_mail(
         let mta = format!("mta-sts.{apex}");
         if !out.iter().any(|h| h == &mta) {
             out.push(mta);
+        }
+        let status = format!("status.{apex}");
+        if !out.iter().any(|h| h == &status) {
+            out.push(status);
         }
     }
     for raw in extra_static_hosts {
@@ -367,50 +394,37 @@ pub fn per_site_mappings(
 /// Other public Hosts need their own onion in `extra` (map file / sites dir).
 /// Sharing one v3 across Hosts is a correlation leak; do not auto-copy it.
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 pub fn build_onion_discovery(
     primary_domain: &str,
     services_hostname: &str,
     onion_url: Option<&str>,
-    onion_location_enabled: bool,
-    alt_svc_enabled: bool,
+    switches: OnionHeaderSwitches<'_>,
     extra: impl IntoIterator<Item = OnionMapping>,
-    location_disabled_hosts: &[String],
-    alt_svc_disabled_hosts: &[String],
-    extra_static_hosts: impl IntoIterator<Item = impl AsRef<str>>,
 ) -> OnionDiscoveryConfig {
     build_onion_discovery_with_mail(
         primary_domain,
         services_hostname,
         onion_url,
-        onion_location_enabled,
-        alt_svc_enabled,
+        switches,
         extra,
-        location_disabled_hosts,
-        alt_svc_disabled_hosts,
-        extra_static_hosts,
         &[],
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn build_onion_discovery_with_mail(
     primary_domain: &str,
     services_hostname: &str,
     onion_url: Option<&str>,
-    onion_location_enabled: bool,
-    alt_svc_enabled: bool,
+    switches: OnionHeaderSwitches<'_>,
     extra: impl IntoIterator<Item = OnionMapping>,
-    location_disabled_hosts: &[String],
-    alt_svc_disabled_hosts: &[String],
-    extra_static_hosts: impl IntoIterator<Item = impl AsRef<str>>,
     extra_mail_hosts: &[String],
 ) -> OnionDiscoveryConfig {
-    let extra_static: Vec<String> = extra_static_hosts
-        .into_iter()
-        .map(|h| normalize_clearnet_host(h.as_ref()))
-        .filter(|h| !h.is_empty())
-        .collect();
+    let OnionHeaderSwitches {
+        onion_location_enabled,
+        alt_svc_enabled,
+        location_disabled_hosts,
+        alt_svc_disabled_hosts,
+    } = switches;
     let apex = normalize_clearnet_host(primary_domain);
     let mail_block = mail_hosts_blocked(&apex, extra_mail_hosts);
     let services = normalize_clearnet_host(services_hostname);
@@ -429,7 +443,6 @@ pub fn build_onion_discovery_with_mail(
     {
         mappings.insert(m.clearnet_host.clone(), m);
     }
-    let _ = extra_static;
     for host in location_disabled_hosts {
         let key = normalize_clearnet_host(host);
         if let Some(m) = mappings.get_mut(&key) {
@@ -457,7 +470,6 @@ pub fn onion_discovery_from_env(
     primary_domain: &str,
     services_hostname: &str,
     onion_url: Option<&str>,
-    extra_static_hosts: &[String],
 ) -> OnionDiscoveryConfig {
     let onion_location_enabled = env_flag("SURMOUNT_ONION_LOCATION_ENABLED", true);
     let alt_svc_enabled = env_flag("SURMOUNT_ONION_ALT_SVC_ENABLED", true);
@@ -477,12 +489,13 @@ pub fn onion_discovery_from_env(
         primary_domain,
         services_hostname,
         onion_url,
-        onion_location_enabled,
-        alt_svc_enabled,
+        OnionHeaderSwitches {
+            onion_location_enabled,
+            alt_svc_enabled,
+            location_disabled_hosts: &location_disabled,
+            alt_svc_disabled_hosts: &alt_disabled,
+        },
         extra,
-        &location_disabled,
-        &alt_disabled,
-        extra_static_hosts,
         &mail_hosts,
     )
 }
@@ -714,9 +727,11 @@ fn load_map_file(path: &Path) -> Vec<OnionMapping> {
             entry.onion_port.unwrap_or(DEFAULT_ONION_PORT),
             protocols,
             scheme,
-            entry.ma_seconds.unwrap_or(DEFAULT_MA_SECONDS),
-            entry.onion_location_enabled.unwrap_or(true) && file_ol,
-            entry.alt_svc_enabled.unwrap_or(true) && file_alt,
+            OnionHeaders {
+                ma_seconds: entry.ma_seconds.unwrap_or(DEFAULT_MA_SECONDS),
+                onion_location_enabled: entry.onion_location_enabled.unwrap_or(true) && file_ol,
+                alt_svc_enabled: entry.alt_svc_enabled.unwrap_or(true) && file_alt,
+            },
         ) else {
             tracing::warn!(
                 clearnet_host = %redact_onion_in_text(host),
@@ -872,10 +887,11 @@ pub fn apply_onion_discovery_headers(
         headers.insert(ONION_LOCATION.clone(), hv);
         injected = true;
     }
-    if emit_alt && let Some(val) = alt_svc_value(mapping) {
-        if merge_alt_svc_token(headers, &val) {
-            injected = true;
-        }
+    if emit_alt
+        && let Some(val) = alt_svc_value(mapping)
+        && merge_alt_svc_token(headers, &val)
+    {
+        injected = true;
     }
     if injected {
         let (clearnet, onion) = onion_discovery_trace_fields(host, &mapping.onion_host);
@@ -928,9 +944,11 @@ mod tests {
                 0,
                 vec!["h2".into()],
                 "http",
-                60,
-                true,
-                true,
+                OnionHeaders {
+                    ma_seconds: 60,
+                    onion_location_enabled: true,
+                    alt_svc_enabled: true
+                }
             )
             .is_none()
         );
@@ -941,9 +959,11 @@ mod tests {
                 443,
                 vec![],
                 "http",
-                60,
-                true,
-                true,
+                OnionHeaders {
+                    ma_seconds: 60,
+                    onion_location_enabled: true,
+                    alt_svc_enabled: true
+                }
             )
             .is_none()
         );
@@ -954,9 +974,11 @@ mod tests {
                 443,
                 vec!["h2".into()],
                 "ftp",
-                60,
-                true,
-                true,
+                OnionHeaders {
+                    ma_seconds: 60,
+                    onion_location_enabled: true,
+                    alt_svc_enabled: true
+                }
             )
             .is_none()
         );
@@ -972,6 +994,7 @@ mod tests {
                 "www.example.test".to_string(),
                 "services.example.test".to_string(),
                 "mta-sts.example.test".to_string(),
+                "status.example.test".to_string(),
             ]
         );
     }
@@ -986,6 +1009,7 @@ mod tests {
         assert!(hosts.contains(&"extra.test".to_string()));
         assert!(hosts.contains(&"www.extra.test".to_string()));
         assert!(hosts.contains(&"mta-sts.example.test".to_string()));
+        assert!(hosts.contains(&"status.example.test".to_string()));
         assert!(
             !hosts.contains(&"mail.example.test".to_string()),
             "mail is not a public site and must not auto-map: {hosts:?}"
@@ -1005,9 +1029,11 @@ mod tests {
                 DEFAULT_ONION_PORT,
                 vec!["h2".into()],
                 "http",
-                DEFAULT_MA_SECONDS,
-                true,
-                true,
+                OnionHeaders {
+                    ma_seconds: DEFAULT_MA_SECONDS,
+                    onion_location_enabled: true,
+                    alt_svc_enabled: true,
+                },
             )
             .unwrap(),
             OnionMapping::try_new(
@@ -1016,9 +1042,11 @@ mod tests {
                 DEFAULT_ONION_PORT,
                 vec!["h2".into()],
                 "http",
-                DEFAULT_MA_SECONDS,
-                true,
-                true,
+                OnionHeaders {
+                    ma_seconds: DEFAULT_MA_SECONDS,
+                    onion_location_enabled: true,
+                    alt_svc_enabled: true,
+                },
             )
             .unwrap(),
         ];
@@ -1026,12 +1054,13 @@ mod tests {
             "example.test",
             "services.example.test",
             None,
-            true,
-            true,
+            OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            &[] as &[&str],
         );
         let apex = cfg.lookup("example.test").expect("apex mapped");
         let www = cfg.lookup("www.example.test").expect("www mapped");
@@ -1082,12 +1111,13 @@ mod tests {
             "example.test",
             "services.example.test",
             None,
-            true,
-            true,
+            OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            ["extra.test", "mail.cryptoquick.com"],
             &["mail.cryptoquick.com".into()],
         );
         assert!(
@@ -1110,12 +1140,13 @@ mod tests {
             "example.test",
             "services.example.test",
             None,
-            true,
-            true,
+            OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            ["extra.test"],
         );
         let extra_map = cfg.lookup("extra.test").expect("extra mapped");
         let apex = cfg.lookup("example.test").expect("apex mapped");
@@ -1158,12 +1189,13 @@ mod tests {
             "example.test",
             "services.example.test",
             Some("http://not-valid.onion"),
-            true,
-            true,
+            OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             Vec::new(),
-            &[],
-            &[],
-            &[] as &[&str],
         );
         assert_eq!(cfg.mappings().count(), 0);
     }
@@ -1326,12 +1358,13 @@ mod tests {
             "example.test",
             "services.example.test",
             None,
-            true,
-            true,
+            OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            &[] as &[&str],
         );
         let dump = cfg.dump();
         assert!(dump.onion_location_enabled);
@@ -1345,6 +1378,7 @@ mod tests {
         assert!(hosts.contains(&"www.example.test"));
         assert!(hosts.contains(&"services.example.test"));
         assert!(hosts.contains(&"mta-sts.example.test"));
+        assert!(hosts.contains(&"status.example.test"));
         assert!(!hosts.contains(&"mail.example.test"));
     }
 

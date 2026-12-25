@@ -4,7 +4,9 @@ Intentional design of every durable and semi-durable store in the Surmount
 mail + web stack. Written for a senior database engineer: precise, no
 "defaults are fine," explicit unknowns, load-test honesty.
 
-**Last updated:** 2026-09-11 (per-site onion nicknames JSON + published-hostnames
+**Last updated:** 2026-12-15 (bus-relay durable queue
+`/var/lib/surmount-bus-relay`; living doc [bus-relay.md](bus-relay.md)).
+Prior 2026-09-11 (per-site onion nicknames JSON + published-hostnames
 dir; HS keys still off git). Prior 2026-08-19 (sshd host keys: module generates ed25519 only;
 leftover RSA files on a live host are not deleted by hostKeys). Prior
 2026-08-17 (Arti HS identity dir + optional onion map file)
@@ -20,8 +22,15 @@ leftover RSA files on a live host are not deleted by hostKeys). Prior
 > Historical 0.11.8 only:
 > [research/stalwart-stores-evidence-2026-07-30.md](research/stalwart-stores-evidence-2026-07-30.md).
 
-> **Engine version:** Surmount pins Stalwart **0.16.15** via release-binary FODs
-> (`nix/packages/stalwart-mail.nix`, `modules/stalwart-service.nix`). Host
+> **Engine version (2026-12-22):** the live server is Stalwart **1.2.4**.
+> The 1.x target is repository pin **1.3.2** (`stalwart-mail-v1`) because
+> upstream withdrew v1.2.4, and upgrading the live server is a separate
+> decision. **0.16.27** remains in tree as the default package argument.
+> Both are release-binary FODs
+> (`nix/packages/stalwart-mail.nix`, `modules/stalwart-service.nix`). The
+> 0.16 store is pre-1.0 and 1.x refuses it, so the 1.x package only runs
+> after the gated cutover in `modules/stalwart-store-migrate.nix`
+> ([MIGRATION.md](MIGRATION.md)). Host
 > channel is **nixos-26.05**; engine is not the channel package. Early scaffold
 > briefly used channel **0.11.8** on host **25.05** (historical only).
 
@@ -426,7 +435,7 @@ Current engine store evidence:
 
 **Hermetic FODs (not auto-applied as engine config):**
 
-- Spam-filter **3.0.0** and WebUI zip are installed under
+- Spam-filter **3.0.4** (`spam-filter-rules.json.gz` only) and WebUI zip are installed under
   `/etc/surmount/stalwart/` via `environment.etc` in `modules/mail.nix`.
 - They are **not** the message DB and are **not** wired through TOML
   `spam-filter.resource` settings. Operator points SpamSettings / resource URL
@@ -452,9 +461,10 @@ section 2.
 
 ### 5.4 Spam-filter FOD is not the message store
 
-`nix/packages/stalwart-spam-filter.nix` pins spam-filter **3.0.0**
-(`spam-filter.toml` + `spam-filter-rules.json.gz` FODs). `modules/mail.nix`
-installs them under `/etc/surmount/stalwart/` for operators. That material is
+`nix/packages/stalwart-spam-filter.nix` pins spam-filter **3.0.4**
+(`spam-filter-rules.json.gz` only; v3.0.3 dropped `spam-filter.toml`).
+`modules/mail.nix` installs that archive under `/etc/surmount/stalwart/`
+for operators. That material is
 **anti-spam configuration**, completely separate from RocksDB message data.
 Do not back it up as if it were mail; it is in the Nix store via the system
 closure. Engine consumption is Day-2 apply/WebUI, not automatic first-boot
@@ -554,13 +564,14 @@ wired in modules yet.
 | Stalwart data+blob+FTS+lookup | RocksDB (provisional) | `/var/lib/stalwart-mail/db` | WAL + process; stop-service backup preferred | restic `mailDataDir`; test restore | Mail passwords inside engine DB | Stalwart |
 | Stalwart internal directory | Same RocksDB | inside `db` | Same | Same | Credential hashes | Stalwart |
 | Stalwart webadmin cache | Files | `/var/cache/stalwart-mail` | Ephemeral cache | Optional / skip | No | Stalwart package |
-| Spam-filter rules | TOML + rules FODs in Nix store | `/etc/surmount/stalwart/` (3.0.0); apply/WebUI to engine | Immutable in closure | Via nix / flake | No | `mail.nix` + spam-filter package |
+| Spam-filter rules | rules JSON FOD in Nix store | `/etc/surmount/stalwart/spam-filter-rules.json.gz` (3.0.4); apply/WebUI to engine | Immutable in closure | Via nix / flake | No | `mail.nix` + spam-filter package |
 | MailPlus import staging | Maildir files | `/var/lib/surmount/import/...` | Files | Optional until import done | May contain mail | Operator |
 | Surmount state root | dir | `/var/lib/surmount` | Files | restic `stateDir` | Future sessions etc. | Surmount |
 | Management UI durable state | Optional ban/whitelist-last-used JSON; future sessions | default `stateDir/ui/ban-state.json` when accessControl.enable; no secrets | Files | With `stateDir` | Session secrets via sops (future); ban state is IPs only | Surmount management-ui |
 | Console account map | Versioned JSON list | `/var/lib/surmount/console/accounts.json` (Nix `consoleAccountsFile` / `SURMOUNT_CONSOLE_ACCOUNTS`; owner `surmount-ui` mode 0600) | Files | With `stateDir` | Optional npub hex + mailbox + role; **never nsec**; not the host allowlist | Surmount management-ui |
 | Contributor NWC store | Versioned JSON list | `/var/lib/surmount/secrets/ui/nwc.json` (Nix `nwcStoreFile` / `SURMOUNT_NWC_STORE`; owner `surmount-ui` mode 0600) | Files | With durable Domain B | NIP-47 `nostr+walletconnect` URIs per mailbox; **never nsec**; never echoed in HTML/JSON/logs | Surmount management-ui |
 | Extra static site document roots | Static HTML/CSS/JS/media | `/var/lib/surmount/static-sites/<slug>` (Nix `managementUi.staticVhosts`; env `SURMOUNT_STATIC_VHOSTS_FILE`) | Files | Operator copy from DS3018xs GVFS; not git | Public site files (no deploy secrets) | surmount-management-ui |
+| Bus relay durable queue | JSON files + seen markers | `/var/lib/surmount-bus-relay` (`queue/`, `seen/`, `dead/`; systemd StateDirectory 0700) | Files; fsync then rename | Not in restic `mailDataDir`/`stateDir` today; 7-day queue; **not** a Stalwart store | No (webhook HMAC key is Domain B, not this dir) | `modules/bus-relay.nix`, [bus-relay.md](bus-relay.md) |
 | Arti HS identity | Arti onion-service keystore | `surmount.artiHiddenService.onionServiceStateDir` (module default `/run/surmount-secrets/arti/onion-service` is **ephemeral**; live host uses durable Domain B under `/var/lib/surmount/secrets/arti/onion-service`) | Files; **reboot-safe only if not `/run`** | **Operator offline backup** (still residual). Never public git | **HS private keys** (0700 keystore). Onion **hostname** is not a secret | `surmount-arti`; module does not create the dir |
 | Arti process cache / HOME | Arti cache + `port_info.json` | `/var/lib/surmount/arti` (tmpfiles 0750 `surmount-arti`). Live host-local sets unit `HOME=` here | Files | Optional / skip | No keys | `surmount-arti` |
 | Optional onion map file | JSON host-to-onion overrides | `SURMOUNT_ONION_MAP_FILE` only if set | Files | With operator path | Onion hostnames only; never HS keys | Operator / management-ui (loaded at process start) |
@@ -607,6 +618,18 @@ Prefer a **small dedicated SQLite** (or files) under `/var/lib/surmount`,
 backed up with `stateDir`, rather than stuffing product state into Stalwart
 RocksDB. Never a second mailbox corpus.
 
+### 7.3 Bus relay queue (`/var/lib/surmount-bus-relay`)
+
+Grok OSS session events queued for elephant webhook delivery. systemd
+`StateDirectory=surmount-bus-relay` mode `0700`. Layout from
+`crates/surmount-bus-relay/src/store.rs` is `queue/` (pending JSON),
+`seen/` (dedupe markers with first-seen Unix ms, seven-day window), and
+`dead/` (JSON after the 24 h retry window). This directory is not a
+Stalwart store and is not under restic `stateDir` (`/var/lib/surmount`).
+The webhook HMAC key is Domain B at
+`/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec`, not a file
+under this directory. Living operator doc: [bus-relay.md](bus-relay.md).
+
 ---
 
 ## 8. Backup and migration integrity
@@ -650,7 +673,7 @@ A backup never restored is theater ([SECURITY.md](SECURITY.md)).
 |----------|------|
 | MailPlus Maildir export | **Import source only** |
 | MBOX/PST conversions | Import source |
-| spam-filter.toml FOD | Config in Nix store |
+| spam-filter-rules.json.gz FOD | Config in Nix store |
 | git history | Not a mail backup |
 | FTS alone | Not a restore path for bodies |
 
@@ -681,6 +704,7 @@ duplicate messages. Operator-run only.
 | `modules/mail.nix` | Stalwart wiring; store layout choice documented here |
 | `modules/backups.nix` | restic paths |
 | `modules/options.nix` | `mailDataDir`, `stateDir`, backup knobs |
+| [bus-relay.md](bus-relay.md) / `modules/bus-relay.nix` | Grok OSS session queue; not a Stalwart store |
 
 ---
 

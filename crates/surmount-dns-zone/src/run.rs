@@ -232,11 +232,13 @@ where
                 &cred,
                 mock.as_deref(),
                 flags.live,
-                host,
-                flags_v,
-                tag,
-                value,
-                &ttl,
+                CaaArgs {
+                    host_raw: host,
+                    flags_v,
+                    tag,
+                    value,
+                    ttl: &ttl,
+                },
             )
         }
         "set-mx" => {
@@ -604,17 +606,30 @@ fn cmd_set_txt(
     apply_or_dry(cred, live, mock, &zone, &host, " type=TXT")
 }
 
-#[allow(clippy::too_many_arguments)]
+/// `set-caa HOST FLAGS TAG VALUE` operands plus `--ttl`, as typed (not
+/// yet validated).
+#[derive(Clone, Copy)]
+struct CaaArgs<'a> {
+    host_raw: &'a str,
+    flags_v: &'a str,
+    tag: &'a str,
+    value: &'a str,
+    ttl: &'a str,
+}
+
 fn cmd_set_caa(
     cred: &crate::cred::Credentials,
     mock: Option<&std::path::Path>,
     live: bool,
-    host_raw: &str,
-    flags_v: &str,
-    tag: &str,
-    value: &str,
-    ttl: &str,
+    caa: CaaArgs<'_>,
 ) -> Result<u8> {
+    let CaaArgs {
+        host_raw,
+        flags_v,
+        tag,
+        value,
+        ttl,
+    } = caa;
     let flags_n: u32 = flags_v
         .parse()
         .map_err(|_| die(format!("CAA FLAGS must be integer 0-255: {flags_v}")))?;

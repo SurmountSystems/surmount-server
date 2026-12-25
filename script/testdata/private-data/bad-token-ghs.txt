@@ -1,0 +1,3 @@
+# FAKE detector fixture only. GitHub Actions / installation token shape (ghs_).
+# Documented fake prefix plus junk; not a live token.
+ghs_FakeNotARealGitHubActions0001

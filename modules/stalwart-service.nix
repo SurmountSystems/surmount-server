@@ -55,6 +55,61 @@ in
     "services/mail/stalwart.nix"
   ];
 
+  # Separate module so the secret ban can see a direct unit
+  # environment assignment. Do not read
+  # config.systemd.services.stalwart-mail.environment: that is the
+  # merged attrsOf value, and NixOS discharges every service while
+  # building it, which overflows the stack and re-enters
+  # system.build.toplevel. Do not read
+  # options.systemd.services.stalwart-mail either: that attribute is
+  # not on the option. The secret ban stays. Read the parent
+  # definitions list only far enough to see the stalwart-mail key,
+  # then only that key's environment attribute names. Other units
+  # and merged values such as PATH are not read.
+  imports = [
+    (
+      {
+        config,
+        lib,
+        options,
+        ...
+      }:
+      {
+        config = lib.mkIf config.services.stalwart.enable {
+          assertions = [
+            {
+              assertion =
+                let
+                  recoveryAdminEnvName = "STALWART_RECOVERY_ADMIN";
+                  # `?` does not force attribute values, so PATH and other
+                  # environment strings are not read. Do not unwrap mkMerge
+                  # or mkIf here: walking those wrappers re-enters
+                  # system.build.toplevel.
+                  hasSecret =
+                    def:
+                    (
+                      builtins.isAttrs def
+                      && def ? stalwart-mail
+                      && builtins.isAttrs def.stalwart-mail
+                      && def.stalwart-mail ? environment
+                      && builtins.isAttrs def.stalwart-mail.environment
+                      && def.stalwart-mail.environment ? ${recoveryAdminEnvName}
+                    );
+                in
+                !(builtins.any hasSecret options.systemd.services.definitions);
+              message = ''
+                systemd.services.stalwart-mail.environment must not set
+                STALWART_RECOVERY_ADMIN (secret would enter the Nix store).
+                Use recoveryAdminEnvFile for a host EnvironmentFile path only,
+                or temporary unlock drop-in from nix run .#stalwart-recovery-unlock.
+              '';
+            }
+          ];
+        };
+      }
+    )
+  ];
+
   options.services.stalwart = {
     enable = lib.mkEnableOption "Stalwart mail and collaboration server (Surmount 0.16+ module)";
 
@@ -179,6 +234,20 @@ in
 
     # Kept so older mail.nix references to settings do not explode during
     # migration. 0.16 ignores TOML; settings are not written to disk here.
+    logRetention = lib.mkOption {
+      type = lib.types.str;
+      default = "30d";
+      example = "14d";
+      description = ''
+        How long files under /var/log/stalwart are kept. Stalwart's Log
+        tracer (the default tracer of the 0.16 and 1.x registry) starts a new
+        file every day and never deletes old ones, and the unit only writes
+        the directory systemd creates for it (LogsDirectory). A systemd-tmpfiles
+        age rule removes older files and nothing else. Use a systemd time span
+        such as 30d.
+      '';
+    };
+
     settings = lib.mkOption {
       type = lib.types.attrs;
       default = { };
@@ -207,26 +276,15 @@ in
       }
       {
         # Password body must never land in the store via Environment=.
+        # Caller keys are cfg.extraEnvironment. A direct
+        # systemd.services.stalwart-mail.environment assignment is
+        # checked by the imported module above, via that option's
+        # definitions, not via the merged environment value.
         assertion = !(cfg.extraEnvironment ? STALWART_RECOVERY_ADMIN);
         message = ''
           services.stalwart.extraEnvironment must not set STALWART_RECOVERY_ADMIN
           (secret would enter the Nix store). Use recoveryAdminEnvFile for a
           host EnvironmentFile path only, or temporary unlock drop-in from
-          nix run .#stalwart-recovery-unlock. Prefer strip after permanent
-          admin API key.
-        '';
-      }
-      {
-        # Defense in depth: refuse direct unit environment too (host profile
-        # can set systemd.services.stalwart-mail.environment without going
-        # through extraEnvironment). Path-only EnvironmentFile is the only
-        # supported recovery pin load for this secret.
-        assertion = !((config.systemd.services.stalwart-mail.environment or { }) ? STALWART_RECOVERY_ADMIN);
-        message = ''
-          systemd.services.stalwart-mail.environment must not set
-          STALWART_RECOVERY_ADMIN (secret would enter the Nix store). Use
-          services.stalwart.recoveryAdminEnvFile for a host EnvironmentFile
-          path only, or temporary unlock drop-in from
           nix run .#stalwart-recovery-unlock. Prefer strip after permanent
           admin API key.
         '';
@@ -246,6 +304,17 @@ in
     systemd.tmpfiles.rules = [
       "d '${cfg.dataDir}' 0750 ${cfg.user} ${cfg.group} - -"
       "d '${cfg.storePath}' 0750 ${cfg.user} ${cfg.group} - -"
+      # Store files match the 0.16 store on surmount-1: 0600 files, owner
+      # stalwart-mail. The unit's UMask 0077 gives that to files the engine
+      # writes. stalwart-migrate --owner sets owner only and left 0644 files
+      # in db-v1 (2026-12-12). Z on the glob is a separate path from the d
+      # line above, so the two lines do not conflict. "~" keeps the execute
+      # bits a file already has: files (no x bits) become 0600, and any
+      # subdirectory would become 0700, never a non-searchable 0600.
+      "Z '${cfg.storePath}/*' ~0700 ${cfg.user} ${cfg.group} - -"
+      # Age-based cleanup only (type e: adjust an existing directory, never
+      # create it). LogsDirectory below creates it and owns its mode.
+      "e /var/log/stalwart - - - ${cfg.logRetention} -"
     ];
 
     systemd.services.stalwart-mail = {
@@ -274,14 +343,31 @@ in
         KillSignal = "SIGINT";
         Restart = "on-failure";
         RestartSec = 5;
+        # Ordinary CFS. Mail is the database process. No fifo, rr, or realtime I/O.
+        Nice = -20;
         SyslogIdentifier = "stalwart-mail";
         StandardOutput = "journal";
         StandardError = "journal";
+        # RUST_LOG stays info (no message bodies). Raise the per-unit
+        # burst so auth and SMTP info lines are not dropped at 10000/30s.
+        LogRateLimitIntervalSec = "30s";
+        LogRateLimitBurst = 50000;
         LoadCredential = lib.mapAttrsToList (key: value: "${key}:${value}") cfg.credentials;
 
         ReadWritePaths = [ cfg.dataDir ];
         CacheDirectory = "stalwart-mail";
         StateDirectory = "stalwart-mail";
+        # systemd creates StateDirectory with 0755 and re-applies that mode at
+        # every start, which overrode the 0750 tmpfiles rule for dataDir
+        # (found 0755 on surmount-1, 2026-12-12). Mail lives under it.
+        StateDirectoryMode = "0750";
+        # Stalwart's default Log tracer writes /var/log/stalwart. Without this
+        # directory every start logged "Log collector error: Failed to create
+        # log file" (2026-12-12) because ProtectSystem=strict hides /var/log.
+        # The tracer's events also go to journald; the files feed the WebUI
+        # log viewer. Pruned by logRetention above.
+        LogsDirectory = "stalwart";
+        LogsDirectoryMode = "0750";
 
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];

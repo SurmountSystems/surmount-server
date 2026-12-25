@@ -316,6 +316,7 @@ fn render_sample_and_refuse() {
     assert!(text.contains("services.example.invalid"));
     assert!(text.contains("mail.example.invalid"));
     assert!(text.contains("www.example.invalid"));
+    assert!(text.contains("status.example.invalid"));
     assert!(text.contains("ops@example.invalid"));
     assert!(text.contains("acme-staging-v02.api.letsencrypt.org"));
     assert!(text.contains("dnsProvider = \"external-hook\""));
@@ -473,7 +474,7 @@ fn laptop_blocked_print_issue_install_check() {
     let fake_ui = bin.join("surmount-management-ui");
     let issue_dir = root.join("issue");
     fs::create_dir_all(&issue_dir).unwrap();
-    fs::write(
+    write_exec_via_child_sh(
         &fake_ui,
         format!(
             "#!/bin/sh\nset -eu\nprintf '%s\\n' '{}BEGIN CERTIFICATE{}' >\"$SURMOUNT_TLS_CERT\"\nprintf '%s\\n' '{}BEGIN PRIVATE KEY{}' >\"$SURMOUNT_TLS_KEY\"\nchmod 0600 \"$SURMOUNT_TLS_CERT\" \"$SURMOUNT_TLS_KEY\"\nprintf '%s\\n' \"enable=${{SURMOUNT_ACME_ENABLE-}} dir=${{SURMOUNT_ACME_DIRECTORY-}} hook=${{SURMOUNT_ACME_DNS_HOOK-}}\" >{}/ui-env.txt\nsleep 30\n",
@@ -483,9 +484,7 @@ fn laptop_blocked_print_issue_install_check() {
             "-".repeat(5),
             issue_dir.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&fake_ui, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let out = Command::new(laptop())
         .args([
             "--issue",
@@ -519,15 +518,13 @@ fn laptop_blocked_print_issue_install_check() {
 
     let fake_install = bin.join("secrets-install-host.sh");
     let install_log = root.join("install.log");
-    fs::write(
+    write_exec_via_child_sh(
         &fake_install,
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >{}\n",
             install_log.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&fake_install, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let out = Command::new(laptop())
         .args([
             "--install",
@@ -551,8 +548,7 @@ fn laptop_blocked_print_issue_install_check() {
     assert!(log.contains("--require-kind tls-key"));
 
     let wrap_ssh = bin.join("ssh-operator");
-    fs::write(&wrap_ssh, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::set_permissions(&wrap_ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    write_exec_via_child_sh(&wrap_ssh, "#!/bin/sh\nexit 0\n");
     let out = Command::new(laptop())
         .args([
             "--install",
@@ -598,7 +594,7 @@ fn laptop_issue_wrap_execs_stored_hook_not_one_sld_only() {
     let fake_ui = bin.join("ui");
     let write_fake_ui = |issue_dir: &PathBuf| {
         fs::create_dir_all(issue_dir).unwrap();
-        fs::write(
+        write_exec_via_child_sh(
             &fake_ui,
             format!(
                 "#!/bin/sh\nset -eu\nprintf '%s\\n' '{}BEGIN CERTIFICATE{}' >\"$SURMOUNT_TLS_CERT\"\nprintf '%s\\n' '{}BEGIN PRIVATE KEY{}' >\"$SURMOUNT_TLS_KEY\"\nchmod 0600 \"$SURMOUNT_TLS_CERT\" \"$SURMOUNT_TLS_KEY\"\nsleep 30\n",
@@ -607,12 +603,12 @@ fn laptop_issue_wrap_execs_stored_hook_not_one_sld_only() {
                 "-".repeat(5),
                 "-".repeat(5),
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&fake_ui, fs::Permissions::from_mode(0o755)).unwrap();
+        );
     };
     let one_sld_exec = "exec acme-dns-hook-namecheap \"$@\"";
-    let extra_domains = "surmount.systems,www.surmount.systems,mail.surmount.systems,services.surmount.systems,mta-sts.surmount.systems,baxterartworks.com,www.baxterartworks.com,btcfur.com,www.btcfur.com,exophiles.org,www.exophiles.org,iantuckerstudios.com,www.iantuckerstudios.com,nostrfurs.com,www.nostrfurs.com,yiffa.app,www.yiffa.app,cryptoquick.com,www.cryptoquick.com,mail.cryptoquick.com";
+    // Full intended leaf so extra-zone --issue is not refused for a dropped
+    // dashboard Host. The wrap contract is dispatcher exec, not omit-status.
+    let extra_domains = "surmount.systems,www.surmount.systems,mail.surmount.systems,services.surmount.systems,mta-sts.surmount.systems,status.surmount.systems,baxterartworks.com,www.baxterartworks.com,btcfur.com,www.btcfur.com,exophiles.org,www.exophiles.org,iantuckerstudios.com,www.iantuckerstudios.com,nostrfurs.com,www.nostrfurs.com,yiffa.app,www.yiffa.app,cryptoquick.com,www.cryptoquick.com,mail.cryptoquick.com";
 
     let stored = PathBuf::from(dispatch());
     let issue_hook = root.join("issue-hook");
@@ -723,8 +719,7 @@ fn laptop_issue_fails_when_ui_child_exits_nonzero() {
     .unwrap();
     fs::set_permissions(&envp, fs::Permissions::from_mode(0o600)).unwrap();
     let fake_ui = root.join("ui-fail");
-    fs::write(&fake_ui, "#!/bin/sh\nexit 7\n").unwrap();
-    fs::set_permissions(&fake_ui, fs::Permissions::from_mode(0o755)).unwrap();
+    write_exec_via_child_sh(&fake_ui, "#!/bin/sh\nexit 7\n");
     let work = root.join("work");
     fs::create_dir_all(&work).unwrap();
     let out = Command::new(laptop())
@@ -757,7 +752,7 @@ fn laptop_issue_fails_when_ui_child_exits_nonzero() {
 }
 
 /// Host-profile Cloudflare extras must not replace Namecheap static zones.
-/// Profile without --domains floors the intended 20-name leaf.
+/// Profile without --domains floors the intended leaf (status + extras).
 #[test]
 fn host_profile_floors_intended_leaf_and_strips_cloudflare_extras() {
     let root = scratch("laptop-profile-floor");
@@ -794,6 +789,10 @@ fn host_profile_floors_intended_leaf_and_strips_cloudflare_extras() {
         "host-profile must floor exophiles even when the profile omitted them: {t}"
     );
     assert!(
+        t.contains("status.surmount.systems"),
+        "host-profile must floor systems dashboard Host: {t}"
+    );
+    assert!(
         !t.contains("btcdragonlord.com") && !t.contains("btckitties.com"),
         "host-profile must strip Cloudflare extras: {t}"
     );
@@ -812,8 +811,7 @@ fn issue_refuses_extra_zone_list_that_drops_exophiles() {
     .unwrap();
     fs::set_permissions(&envp, fs::Permissions::from_mode(0o600)).unwrap();
     let fake_ui = root.join("ui");
-    fs::write(&fake_ui, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::set_permissions(&fake_ui, fs::Permissions::from_mode(0o755)).unwrap();
+    write_exec_via_child_sh(&fake_ui, "#!/bin/sh\nexit 0\n");
     let work = root.join("work");
     fs::create_dir_all(&work).unwrap();
     let dropped = "surmount.systems,www.surmount.systems,mail.surmount.systems,services.surmount.systems,mta-sts.surmount.systems,baxterartworks.com,www.baxterartworks.com,btcfur.com,www.btcfur.com,iantuckerstudios.com,www.iantuckerstudios.com,nostrfurs.com,www.nostrfurs.com,yiffa.app,www.yiffa.app,cryptoquick.com,www.cryptoquick.com,mail.cryptoquick.com";
@@ -1086,4 +1084,26 @@ fn hook_live_invalid_request_ip_is_blocked() {
     assert!(t.to_ascii_lowercase().contains("invalid request ip"));
     assert!(t.contains("BLOCKED"));
     assert!(!t.contains("surmount-test-apikey-not-real-live-002"));
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
 }

@@ -1,0 +1,144 @@
+# Dest-eval gate: import dest-eval files once and concatenate tokens.
+# One dest nix build: .#checks.x86_64-linux.dest-eval-contracts
+# Do not dest-eval module-eval-contract separately.
+# Optional dest-evals use pathExists so this file does not wait on
+# other writers. Existing siblings are required toToken loads.
+# tests/surmount-2-nix-hdd.nix is a required toToken load, not optionalToken.
+# tests/nix-mount-preflight.nix is a required toToken load, not optionalToken.
+# tests/runtime-headless-zero.nix is a required toToken load, not optionalToken.
+# tests/surmount-2-ssd-layout.nix is a required toToken load, not optionalToken.
+# tests/surmount-2-nix-store-signing.nix is optionalToken (pathExists).
+# When that file exists, load it. A throw is a red dest-eval (TDD until
+# dest signing product lands). Do not tryEval-swallow.
+# tests/deploy-rs-temp-path.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval contract in tests/surmount-2-nix-store-signing.nix:
+# surmount_2_nix_store_signing_ok_dest_secret_key_files_host_path
+# Named dest dest-eval contracts in tests/deploy-rs-temp-path.nix:
+# deploy_rs_temp_path_ok_mail_vps_is_run_deploy_rs
+# deploy_rs_temp_path_ok_surmount_2_is_run_deploy_rs
+# deploy_rs_temp_path_ok_public_dest_fs_does_not_shadow
+# deploy_rs_temp_path_ok_tmp_var_fixture_does_not_shadow
+# Named dest dest-eval contracts in tests/nix-mount-preflight.nix:
+# nix_mount_preflight_ok_public_config_skips_when_no_nix
+# nix_mount_preflight_ok_rejects_bind_alias_fixture
+# nix_mount_preflight_ok_passes_dedicated_uuid_fixture
+# Named dest dest-eval contracts in tests/surmount-2-ssd-layout.nix:
+# surmount_2_ssd_layout_ok_public_config_skips_home_var
+# surmount_2_ssd_layout_ok_fixture_bind_depends
+# surmount_2_ssd_layout_ok_throws_when_depends_omits_parent
+# surmount_2_ssd_layout_ok_throws_when_var_tmp_lacks_needed_for_boot
+# Named dest dest-eval contracts in tests/surmount-2-nix-hdd.nix:
+# surmount_2_nix_hdd_ok_tmpdir_is_nix_tmp
+# Named dest dest-eval contracts in tests/runtime-headless-zero.nix:
+# runtime_headless_zero_ok_clean_dest
+# runtime_headless_zero_throws_on_injected_python3
+# runtime_headless_zero_throws_on_injected_ghc
+# runtime_headless_zero_throws_on_injected_shared_mime_info
+# A red sibling dest-eval throws. Do not tryEval-swallow.
+#
+#   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
+#
+# Instantiate only. Do not just deploy.
+{
+  flake ? builtins.getFlake (toString ./..),
+}:
+let
+  pkgs = flake.inputs.nixpkgs.legacyPackages.x86_64-linux;
+  lib = pkgs.lib;
+
+  toToken =
+    value:
+    if builtins.isString value then
+      value
+    else if builtins.isAttrs value && value ? ok then
+      value.ok
+    else if builtins.isAttrs value && value ? binaryTarball then
+      "nix-pin-ok"
+    else if builtins.isAttrs value && value ? destHostAware then
+      "gccarch-host-aware-ok"
+    else if builtins.isAttrs value && (value.type or null) == "derivation" then
+      value.name
+    else if builtins.isAttrs value then
+      throw "dest-eval-contracts: dest-eval attrset has no token"
+    else
+      throw "dest-eval-contracts: dest-eval did not return a token";
+
+  load =
+    path:
+    let
+      # Sibling dest-evals call getFlake on toString ./.. of the flake
+      # store copy (unlocked). Pass the in-eval flake. currentSystem is
+      # missing in pure dest-eval; dest is x86_64-linux.
+      raw = builtins.scopedImport {
+        builtins = builtins // {
+          getFlake = _: flake;
+          currentSystem = "x86_64-linux";
+        };
+      } path;
+      # scram takes { self, pkgs, lib }. { flake }: files reject extra
+      # attrs. Pass only formals from the richer set.
+      callArgs = {
+        inherit flake pkgs lib;
+        self = flake;
+      };
+    in
+    if builtins.isFunction raw then
+      raw (builtins.intersectAttrs (builtins.functionArgs raw) callArgs)
+    else
+      raw;
+
+  optionalToken = rel: if !(builtins.pathExists rel) then "" else toToken (load rel);
+
+  pin = toToken (load ./nix-pin.nix);
+  identity = toToken (load ./rustc-floor-identity.nix);
+  identityA1 =
+    let
+      r = builtins.tryEval (load ./rustc-floor-identity-1.99.1.nix);
+    in
+    if r.success then
+      throw "tests/rustc-floor-identity-1.99.1.nix must throw"
+    else
+      "rustc-floor-identity-a1-throws";
+  testdata = toToken (load ./surmount-rustc-floor-check-src-testdata.nix);
+  package = toToken (load ./surmount-2-rustc-floor-check-package.nix);
+  lzbt = toToken (load ./lzbt-systemd-rustc-1.100.1.nix);
+  busRelay = toToken (load ./bus-relay-surmount-2.nix);
+  storeMigrate = toToken (load ./stalwart-store-migrate.nix);
+  cargo = toToken (load ./horizon-deploy-dry-run-app-cargo.nix);
+  auditable = toToken (load ./official-dist-cargo-auditable.nix);
+  mkpkgsbare = toToken (load ./mkpkgsbare-no-rust-overlay.nix);
+  gccarch = optionalToken ./gccarch-host-aware.nix;
+  scram = optionalToken ./scram-avail-floor.nix;
+  wraps = optionalToken ./make-binary-wrapper.nix;
+  pythonZero = optionalToken ./runtime-python-zero.nix;
+  nixMount = toToken (load ./nix-mount-preflight.nix);
+  nixHdd = toToken (load ./surmount-2-nix-hdd.nix);
+  ssdLayout = toToken (load ./surmount-2-ssd-layout.nix);
+  headlessZero = toToken (load ./runtime-headless-zero.nix);
+  storeSigning = optionalToken ./surmount-2-nix-store-signing.nix;
+  deployRsTempPath = toToken (load ./deploy-rs-temp-path.nix);
+  parts = builtins.filter (p: p != "") [
+    pin
+    identity
+    identityA1
+    testdata
+    package
+    lzbt
+    busRelay
+    storeMigrate
+    cargo
+    auditable
+    mkpkgsbare
+    gccarch
+    scram
+    wraps
+    pythonZero
+    nixMount
+    nixHdd
+    ssdLayout
+    headlessZero
+    storeSigning
+    deployRsTempPath
+  ];
+in
+builtins.concatStringsSep " " parts

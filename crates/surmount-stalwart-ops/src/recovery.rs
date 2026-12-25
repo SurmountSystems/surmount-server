@@ -263,10 +263,11 @@ where
             &dest_root,
             &target,
             &domain_b,
-            &user,
-            &url,
-            &cli,
-            &ssh,
+            StalwartCli {
+                user: &user,
+                url: &url,
+                cli: &cli,
+            },
             dry_run,
         );
     }
@@ -547,17 +548,23 @@ fn run_strip(
     ))
 }
 
+/// Stalwart CLI login for the probe: admin user, server URL, CLI path.
+#[derive(Clone, Copy)]
+struct StalwartCli<'a> {
+    user: &'a str,
+    url: &'a str,
+    cli: &'a str,
+}
+
 fn run_probe_only(
     staging: &Path,
     dest_root: &str,
     target: &str,
     domain_b: &str,
-    user: &str,
-    url: &str,
-    cli: &str,
-    _ssh: &str,
+    stalwart: StalwartCli<'_>,
     dry_run: bool,
 ) -> Result<()> {
+    let StalwartCli { user, url, cli } = stalwart;
     let body = if !dest_root.is_empty() {
         let env_file = format!("{dest_root}{domain_b}");
         if !Path::new(&env_file).is_file() {

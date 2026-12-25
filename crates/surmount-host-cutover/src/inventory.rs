@@ -80,10 +80,10 @@ pub fn expected_path_for(kind: &str) -> Option<&'static str> {
 }
 
 pub fn path_matches_conventional(kind: &str, hpath: &str) -> bool {
-    if let Some(exp) = expected_path_for(kind) {
-        if hpath == exp {
-            return true;
-        }
+    if let Some(exp) = expected_path_for(kind)
+        && hpath == exp
+    {
+        return true;
     }
     match kind {
         "tls-cert" => hpath == "/run/surmount-secrets/tls/cert.pem",
@@ -210,14 +210,14 @@ pub fn scan_staging(
             );
             continue;
         }
-        if let Some(want) = host_id {
-            if host != want {
-                let _ = writeln!(
-                    notes,
-                    "host-material-inventory: note: skip item {item_name} kind={kind}: surmount.host mismatch (not present)"
-                );
-                continue;
-            }
+        if let Some(want) = host_id
+            && host != want
+        {
+            let _ = writeln!(
+                notes,
+                "host-material-inventory: note: skip item {item_name} kind={kind}: surmount.host mismatch (not present)"
+            );
+            continue;
         }
         let hpath = read_attr(&attr, "surmount.path").unwrap_or_default();
         if hpath.is_empty() {
@@ -503,10 +503,10 @@ where
         require_dns_hook: false,
         json: false,
     };
-    if let Ok(s) = std::env::var("SURMOUNT_SECRETS_STAGING") {
-        if !s.is_empty() {
-            opts.staging = PathBuf::from(s);
-        }
+    if let Ok(s) = std::env::var("SURMOUNT_SECRETS_STAGING")
+        && !s.is_empty()
+    {
+        opts.staging = PathBuf::from(s);
     }
     let mut i = 0usize;
     while i < rest.len() {

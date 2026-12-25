@@ -28,7 +28,7 @@ onto host runtime paths (domain B). Never commits secrets. Never logs values.
 
 Source (exactly one; not required with --ensure-acme-parents):
   --from-staging DIR     Read items from a staging directory (primary).
-  --from-secret-service  Resolve items via secret-tool search (optional).
+  --from-secret-service  Resolve items via Secret Service search (optional).
 
   --ensure-acme-parents  Create conventional ACME parent directories only.
   --tls-dir PATH         Override TLS parent dir (default
@@ -363,12 +363,14 @@ where
             install_local(
                 &src_bytes,
                 &final_path,
-                dest,
                 &it.kind,
                 &it.host_path,
-                a.dry_run,
-                &a.client_ip,
-                &repo_root,
+                LocalTarget {
+                    dest_root: dest,
+                    repo_root: &repo_root,
+                    dry_run: a.dry_run,
+                    client_ip: &a.client_ip,
+                },
             )?;
         } else {
             install_remote(
@@ -488,7 +490,42 @@ fn load_staging(
     Ok(items)
 }
 
+async fn open_keyring() -> Result<oo7::Keyring> {
+    match env::var("SURMOUNT_OO7_KEYRING") {
+        Ok(path) if !path.trim().is_empty() => {
+            let unlock = env::var("SURMOUNT_OO7_KEYRING_SECRET").map_err(|_| {
+                ToolError::fail(
+                    "SURMOUNT_OO7_KEYRING is set but SURMOUNT_OO7_KEYRING_SECRET is missing"
+                        .to_string(),
+                )
+            })?;
+            oo7::Keyring::sandboxed_with_path(&path, oo7::Secret::text(unlock))
+                .await
+                .map_err(|e| ToolError::fail(format!("open file keyring (oo7): {e}")))
+        }
+        _ => {
+            let kr = oo7::Keyring::new().await.map_err(|e| {
+                ToolError::fail(format!("Secret Service (oo7) is unavailable: {e}"))
+            })?;
+            if kr.is_locked().await.unwrap_or(true) {
+                kr.unlock().await.map_err(|e| {
+                    ToolError::fail(format!("unlock Secret Service collection: {e}"))
+                })?;
+            }
+            Ok(kr)
+        }
+    }
+}
+
 fn load_secret_service(a: &Args, repo_root: &Path) -> Result<Vec<Item>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| ToolError::fail(format!("tokio runtime for Secret Service (oo7): {e}")))?;
+    rt.block_on(load_secret_service_async(a, repo_root))
+}
+
+async fn load_secret_service_async(a: &Args, repo_root: &Path) -> Result<Vec<Item>> {
     let kinds = if a.ss_kinds.is_empty() {
         vec![
             "tls-cert".into(),
@@ -500,62 +537,54 @@ fn load_secret_service(a: &Args, repo_root: &Path) -> Result<Vec<Item>> {
     } else {
         a.ss_kinds.clone()
     };
+    let kr = open_keyring().await?;
     let mut items = Vec::new();
     for kind in kinds {
         validate_kind(&kind)?;
-        let search = Command::new("secret-tool")
-            .args([
-                "search",
-                "surmount.host",
-                &a.host_id,
-                "surmount.kind",
-                &kind,
+        let found = match kr
+            .search_items(&[
+                ("surmount.host", a.host_id.as_str()),
+                ("surmount.kind", kind.as_str()),
             ])
-            .output();
-        let Ok(out) = search else {
-            log_line(&format!(
-                "note: no secret-tool item for kind={kind} host={}",
-                a.host_id
-            ));
-            continue;
+            .await
+        {
+            Ok(v) => v,
+            Err(_) => {
+                log_line(&format!(
+                    "note: no Secret Service item for kind={kind} host={}",
+                    a.host_id
+                ));
+                continue;
+            }
         };
-        if !out.status.success() || out.stdout.is_empty() {
+        if found.is_empty() {
             log_line(&format!(
-                "note: no secret-tool item for kind={kind} host={}",
+                "note: no Secret Service item for kind={kind} host={}",
                 a.host_id
             ));
             continue;
         }
-        let text = String::from_utf8_lossy(&out.stdout);
-        let mut hpath = String::new();
-        for line in text.lines() {
-            if let Some(v) = line.strip_prefix("attribute.surmount.path = ") {
-                hpath = v.trim().to_string();
-                break;
-            }
-            if let Some(v) = line.strip_prefix("surmount.path = ") {
-                hpath = v.trim().to_string();
-                break;
-            }
-        }
+        let item = &found[0];
+        let _ = item.unlock().await;
+        let attrs = item
+            .attributes()
+            .await
+            .map_err(|e| ToolError::fail(format!("Secret Service attributes failed: {e}")))?;
+        let hpath = attrs.get("surmount.path").cloned().unwrap_or_default();
         if hpath.is_empty() {
             return Err(ToolError::fail(format!(
-                "secret-tool item kind={kind}: missing surmount.path attribute"
+                "Secret Service item kind={kind}: missing surmount.path attribute"
             )));
         }
-        let lookup = Command::new("secret-tool")
-            .args([
-                "lookup",
-                "surmount.host",
-                &a.host_id,
-                "surmount.kind",
-                &kind,
-            ])
-            .output()
-            .map_err(|e| ToolError::fail(format!("secret-tool lookup failed: {e}")))?;
-        if !lookup.status.success() || lookup.stdout.is_empty() {
+        let secret = item.secret().await.map_err(|e| {
+            ToolError::fail(format!(
+                "Secret Service lookup failed for kind={kind} host={}: {e}",
+                a.host_id
+            ))
+        })?;
+        if secret.is_empty() {
             return Err(ToolError::fail(format!(
-                "secret-tool lookup failed for kind={kind} host={}",
+                "Secret Service lookup failed for kind={kind} host={}",
                 a.host_id
             )));
         }
@@ -563,12 +592,12 @@ fn load_secret_service(a: &Args, repo_root: &Path) -> Result<Vec<Item>> {
         items.push(Item {
             kind,
             host_path: canon,
-            secret_bytes: lookup.stdout,
+            secret_bytes: secret.as_bytes().to_vec(),
         });
     }
     if items.is_empty() {
         return Err(ToolError::fail(format!(
-            "no installable items from secret-tool for host-id={}",
+            "no installable items from Secret Service for host-id={}",
             a.host_id
         )));
     }
@@ -597,16 +626,29 @@ fn require_regular_file(path: &Path, label: &str) -> Result<()> {
     Ok(())
 }
 
+/// Where and how install_local writes: the --dest-root, the public git
+/// work tree it must stay out of, --dry-run, and the Namecheap ClientIp.
+#[derive(Clone, Copy)]
+struct LocalTarget<'a> {
+    dest_root: &'a Path,
+    repo_root: &'a Path,
+    dry_run: bool,
+    client_ip: &'a str,
+}
+
 fn install_local(
     src: &[u8],
     final_path: &Path,
-    dest_root: &Path,
     kind: &str,
     host_path: &str,
-    dry_run: bool,
-    client_ip: &str,
-    repo_root: &Path,
+    target: LocalTarget<'_>,
 ) -> Result<()> {
+    let LocalTarget {
+        dest_root,
+        repo_root,
+        dry_run,
+        client_ip,
+    } = target;
     let final_canon = realpath_m(final_path);
     if is_public_product_path(final_path, repo_root)
         || is_public_product_path(&final_canon, repo_root)

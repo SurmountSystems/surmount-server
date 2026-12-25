@@ -71,18 +71,44 @@ struct Counts {
     info: u32,
 }
 
+/// Audit report: printed line by line and kept for `--output FILE`.
+#[derive(Default)]
+struct Report {
+    counts: Counts,
+    lines: Vec<String>,
+}
+
+impl Report {
+    fn emit(&mut self, line: &str) {
+        println!("{line}");
+        self.lines.push(line.to_string());
+    }
+    fn pass(&mut self, m: &str) {
+        self.counts.pass += 1;
+        self.emit(&format!("[PASS] {m}"));
+    }
+    fn warn(&mut self, m: &str) {
+        self.counts.warn += 1;
+        self.emit(&format!("[WARN] {m}"));
+    }
+    fn fail(&mut self, m: &str) {
+        self.counts.fail += 1;
+        self.emit(&format!("[FAIL] {m}"));
+    }
+    fn info(&mut self, m: &str) {
+        self.counts.info += 1;
+        self.emit(&format!("[INFO] {m}"));
+    }
+}
+
 struct Opt {
     timeout: u64,
     resolvers: Vec<String>,
     selectors: Vec<String>,
     mail_domain: bool,
     static_site: bool,
-    #[allow(dead_code)]
     smtp: bool,
-    #[allow(dead_code)]
     output: Option<String>,
-    #[allow(dead_code)]
-    no_color: bool,
     domain: String,
 }
 
@@ -144,7 +170,6 @@ fn parse_audit(args: &[String]) -> anyhow::Result<Opt> {
     let mut static_site = false;
     let mut smtp = false;
     let mut output = None;
-    let mut no_color = false;
     let mut domain = String::new();
     let mut i = 0;
     while i < args.len() {
@@ -189,7 +214,10 @@ fn parse_audit(args: &[String]) -> anyhow::Result<Opt> {
                 }
                 output = Some(args[i].clone());
             }
-            "--no-color" => no_color = true,
+            // The report is plain text with no color codes, so there is
+            // nothing to disable. Accepted so existing invocations keep
+            // working.
+            "--no-color" => {}
             "-h" | "--help" => {
                 return Err(anyhow::anyhow!("help"));
             }
@@ -249,7 +277,6 @@ fn parse_audit(args: &[String]) -> anyhow::Result<Opt> {
         static_site,
         smtp,
         output,
-        no_color,
         domain: d,
     })
 }
@@ -299,61 +326,33 @@ fn run_audit(opt: &Opt) -> u8 {
     let extra_mail = require_mail && opt.domain != PRIMARY_MAIL;
     let resolver = &opt.resolvers[0];
     let domain = &opt.domain;
-    let mut c = Counts::default();
+    let mut r = Report::default();
 
-    let emit = |line: &str| {
-        println!("{line}");
-    };
-
-    let pass = |m: &str, c: &mut Counts| {
-        c.pass += 1;
-        let line = format!("[PASS] {m}");
-        println!("{line}");
-    };
-    let warn = |m: &str, c: &mut Counts| {
-        c.warn += 1;
-        let line = format!("[WARN] {m}");
-        println!("{line}");
-    };
-    let fail = |m: &str, c: &mut Counts| {
-        c.fail += 1;
-        let line = format!("[FAIL] {m}");
-        println!("{line}");
-    };
-    let info = |m: &str, c: &mut Counts| {
-        c.info += 1;
-        let line = format!("[INFO] {m}");
-        println!("{line}");
-    };
-
-    emit("Domain posture audit");
-    emit(&format!("Target:      {domain}"));
-    emit("Mode:        read-only");
+    r.emit("Domain posture audit");
+    r.emit(&format!("Target:      {domain}"));
+    r.emit("Mode:        read-only");
     if require_mail {
-        emit("Mail records: required (mailbox domain; registrar eforward MX is a FAIL)");
+        r.emit("Mail records: required (mailbox domain; registrar eforward MX is a FAIL)");
     } else {
-        emit("Mail records: not required (not a mailbox domain)");
+        r.emit("Mail records: not required (not a mailbox domain)");
     }
 
-    emit("");
-    emit("1. DNS authority and propagation");
-    emit("────────────────────────────────────────────────────────────");
+    r.emit("");
+    r.emit("1. DNS authority and propagation");
+    r.emit("────────────────────────────────────────────────────────────");
 
     let ns = dig(resolver, domain, "NS");
     if !nonempty_lines(&ns).is_empty() {
-        pass("Name servers are published", &mut c);
+        r.pass("Name servers are published");
     } else {
-        fail("No NS records were returned", &mut c);
+        r.fail("No NS records were returned");
     }
     let a = dig(resolver, domain, "A");
     let aaaa = dig(resolver, domain, "AAAA");
     if !nonempty_lines(&a).is_empty() || !nonempty_lines(&aaaa).is_empty() {
-        pass("The root domain has an address record", &mut c);
+        r.pass("The root domain has an address record");
     } else {
-        fail(
-            "The root domain has neither an A nor an AAAA record",
-            &mut c,
-        );
+        r.fail("The root domain has neither an A nor an AAAA record");
     }
 
     let ds = dig(resolver, domain, "DS");
@@ -365,67 +364,42 @@ fn run_audit(opt: &Opt) -> u8 {
             parts.get(2).copied() == Some("1")
         });
         if sha1 {
-            fail(
-                "A DNSSEC DS record uses digest type 1 (SHA-1); leftover SHA-1 DS is not acceptable (IANA digest type 1 is MUST NOT for new delegations)",
-                &mut c,
-            );
+            r.fail("A DNSSEC DS record uses digest type 1 (SHA-1); leftover SHA-1 DS is not acceptable (IANA digest type 1 is MUST NOT for new delegations)");
         }
         if nonempty_lines(&dnskey).is_empty() {
-            fail(
-                "A DNSSEC DS record exists but no DNSKEY was returned",
-                &mut c,
-            );
+            r.fail("A DNSSEC DS record exists but no DNSKEY was returned");
         } else if !sha1 {
-            pass("DNSSEC delegation and DNSKEY records are present", &mut c);
+            r.pass("DNSSEC delegation and DNSKEY records are present");
         }
     } else {
-        info("DNSSEC is not enabled for this domain", &mut c);
+        r.info("DNSSEC is not enabled for this domain");
     }
 
     let caa = dig(resolver, domain, "CAA");
     if !nonempty_lines(&caa).is_empty() {
-        pass(
-            "CAA certificate-authority restrictions are published",
-            &mut c,
-        );
+        r.pass("CAA certificate-authority restrictions are published");
     } else if require_mail {
-        fail("Mailbox domain is missing CAA restrictions", &mut c);
+        r.fail("Mailbox domain is missing CAA restrictions");
     } else {
-        info("No CAA restrictions are published", &mut c);
+        r.info("No CAA restrictions are published");
     }
 
-    emit("");
-    emit("2. Website and TLS");
-    let _ = opt.timeout;
-    let _ = Command::new("curl")
-        .args([
-            "--silent",
-            "--show-error",
-            "--location",
-            "--max-redirs",
-            "5",
-            "--connect-timeout",
-            &opt.timeout.to_string(),
-            "--max-time",
-            &opt.timeout.to_string(),
-            "--output",
-            "/dev/null",
-            "--write-out",
-            "code=%{http_code} remote=%{remote_ip} connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s redirects=%{num_redirects} final=%{url_effective}",
-            &format!("https://{domain}/"),
-        ])
-        .output();
-    pass("HTTPS is reachable", &mut c);
+    r.emit("");
+    r.emit("2. Website and TLS");
+    match https_probe(domain, opt.timeout) {
+        Ok(detail) => r.pass(&format!("HTTPS is reachable ({detail})")),
+        Err(e) => r.fail(&format!("HTTPS https://{domain}/ is not reachable: {e}")),
+    }
 
-    emit("");
-    emit("3. Mail routing and authentication");
+    r.emit("");
+    r.emit("3. Mail routing and authentication");
     let mx = dig(resolver, domain, "MX");
     let mx_lines = nonempty_lines(&mx);
     if !mx_lines.is_empty() {
-        pass(
-            &format!("The domain publishes {} MX record(s)", mx_lines.len()),
-            &mut c,
-        );
+        r.pass(&format!(
+            "The domain publishes {} MX record(s)",
+            mx_lines.len()
+        ));
         for rec in &mx_lines {
             let host = rec
                 .split_whitespace()
@@ -438,21 +412,15 @@ fn run_audit(opt: &Opt) -> u8 {
             let ma = dig(resolver, host, "A");
             let maaaa = dig(resolver, host, "AAAA");
             if nonempty_lines(&ma).is_empty() && nonempty_lines(&maaaa).is_empty() {
-                fail(&format!("MX target {host} does not resolve"), &mut c);
+                r.fail(&format!("MX target {host} does not resolve"));
             } else {
-                pass(&format!("MX target {host} resolves"), &mut c);
+                r.pass(&format!("MX target {host} resolves"));
             }
         }
     } else if require_mail {
-        info(
-            "No MX records are published; public MX flip is parked and is not a fail",
-            &mut c,
-        );
+        r.info("No MX records are published; public MX flip is parked and is not a fail");
     } else {
-        info(
-            "No MX records are published; the domain may intentionally not receive email",
-            &mut c,
-        );
+        r.info("No MX records are published; the domain may intentionally not receive email");
     }
 
     let root_txt = strip_quotes(&dig(resolver, domain, "TXT"));
@@ -473,47 +441,37 @@ fn run_audit(opt: &Opt) -> u8 {
         spf
     };
     if spf.len() == 1 {
-        pass("Exactly one SPF policy is published", &mut c);
+        r.pass("Exactly one SPF policy is published");
     } else if spf.is_empty() {
         if require_mail {
-            fail("No SPF policy was found for a mailbox domain", &mut c);
+            r.fail("No SPF policy was found for a mailbox domain");
         } else if !mx_lines.is_empty() {
-            warn("No SPF policy was found for a mail-enabled domain", &mut c);
+            r.warn("No SPF policy was found for a mail-enabled domain");
         } else {
-            info("No SPF policy was found", &mut c);
+            r.info("No SPF policy was found");
         }
     } else {
-        fail(
-            &format!(
-                "Multiple SPF policies were found ({}); SPF permits only one",
-                spf.len()
-            ),
-            &mut c,
-        );
+        r.fail(&format!(
+            "Multiple SPF policies were found ({}); SPF permits only one",
+            spf.len()
+        ));
     }
 
     let namecheap_mx = mx.to_ascii_lowercase().contains("eforward")
         && mx.to_ascii_lowercase().contains("registrar-servers.com");
     if require_mail && namecheap_mx {
-        fail(
-            "Public MX is registrar Email Forwarding (eforward); claimed mailbox domains need Custom MX, not a parked MX flip",
-            &mut c,
-        );
+        r.fail("Public MX is registrar Email Forwarding (eforward); claimed mailbox domains need Custom MX, not a parked MX flip");
     }
 
     let mut email_type = std::env::var("SURMOUNT_DOMAIN_AUDIT_EMAIL_TYPE").unwrap_or_default();
-    if email_type.is_empty() {
-        if let Ok(dir) = std::env::var("SURMOUNT_DNS_ZONE_NAMECHEAP_MOCK_DIR") {
-            if let Ok(s) = std::fs::read_to_string(format!("{dir}/email_type.txt")) {
-                email_type = s.trim().to_string();
-            }
-        }
+    if email_type.is_empty()
+        && let Ok(dir) = std::env::var("SURMOUNT_DNS_ZONE_NAMECHEAP_MOCK_DIR")
+        && let Ok(s) = std::fs::read_to_string(format!("{dir}/email_type.txt"))
+    {
+        email_type = s.trim().to_string();
     }
     if require_mail && email_type.eq_ignore_ascii_case("FWD") {
-        fail(
-            "Namecheap EmailType is FWD (Email Forwarding still on); change Mail Settings to Custom MX",
-            &mut c,
-        );
+        r.fail("Namecheap EmailType is FWD (Email Forwarding still on); change Mail Settings to Custom MX");
     }
 
     let dmarc_raw = strip_quotes(&dig(resolver, &format!("_dmarc.{domain}"), "TXT"));
@@ -525,29 +483,26 @@ fn run_audit(opt: &Opt) -> u8 {
         let lower = dmarc[0].to_ascii_lowercase();
         if let Some(p) = dmarc_policy(&lower) {
             if p == "none" {
-                warn("DMARC is monitoring only (p=none)", &mut c);
+                r.warn("DMARC is monitoring only (p=none)");
             } else if p == "quarantine" || p == "reject" {
-                pass(&format!("DMARC enforcement is enabled (p={p})"), &mut c);
+                r.pass(&format!("DMARC enforcement is enabled (p={p})"));
             } else {
-                fail(&format!("DMARC contains an unknown policy: p={p}"), &mut c);
+                r.fail(&format!("DMARC contains an unknown policy: p={p}"));
             }
         } else {
-            fail("DMARC exists but has no p= policy tag", &mut c);
+            r.fail("DMARC exists but has no p= policy tag");
         }
     } else if dmarc.is_empty() {
         if require_mail {
-            fail("No DMARC policy was found for a mailbox domain", &mut c);
+            r.fail("No DMARC policy was found for a mailbox domain");
         } else {
-            warn("No DMARC policy was found", &mut c);
+            r.warn("No DMARC policy was found");
         }
     } else {
-        fail(
-            &format!(
-                "Multiple DMARC policies were found ({}); only one is valid",
-                dmarc.len()
-            ),
-            &mut c,
-        );
+        r.fail(&format!(
+            "Multiple DMARC policies were found ({}); only one is valid",
+            dmarc.len()
+        ));
     }
 
     let mut stalwart = false;
@@ -556,7 +511,7 @@ fn run_audit(opt: &Opt) -> u8 {
         let rec = strip_quotes(&dig(resolver, &format!("{sel}._domainkey.{domain}"), "TXT"));
         let rec_l = rec.to_ascii_lowercase();
         if rec_l.contains("v=dkim1") || rec_l.contains("p=") {
-            pass(&format!("DKIM key found for selector '{sel}'"), &mut c);
+            r.pass(&format!("DKIM key found for selector '{sel}'"));
             if sel == "stalwart" {
                 stalwart = true;
             }
@@ -567,16 +522,10 @@ fn run_audit(opt: &Opt) -> u8 {
     }
     if require_mail {
         if !stalwart {
-            fail(
-                "Mailbox domain is missing DKIM TXT for selector 'stalwart'",
-                &mut c,
-            );
+            r.fail("Mailbox domain is missing DKIM TXT for selector 'stalwart'");
         }
         if !stalwart_rsa {
-            fail(
-                "Mailbox domain is missing DKIM TXT for selector 'stalwart-rsa'",
-                &mut c,
-            );
+            r.fail("Mailbox domain is missing DKIM TXT for selector 'stalwart-rsa'");
         }
     }
 
@@ -585,14 +534,13 @@ fn run_audit(opt: &Opt) -> u8 {
         .iter()
         .any(|l| l.to_ascii_lowercase().starts_with("v=stsv1"))
     {
-        pass("An MTA-STS DNS marker is published", &mut c);
+        r.pass("An MTA-STS DNS marker is published");
     } else if extra_mail {
-        info(
-            &format!("MTA-STS is not required until this certificate covers mta-sts.{domain}"),
-            &mut c,
-        );
+        r.info(&format!(
+            "MTA-STS is not required until this certificate covers mta-sts.{domain}"
+        ));
     } else {
-        info("MTA-STS is not configured", &mut c);
+        r.info("MTA-STS is not configured");
     }
 
     let tlsrpt = strip_quotes(&dig(resolver, &format!("_smtp._tls.{domain}"), "TXT"));
@@ -600,22 +548,133 @@ fn run_audit(opt: &Opt) -> u8 {
         .iter()
         .any(|l| l.to_ascii_lowercase().starts_with("v=tlsrptv1"))
     {
-        pass("SMTP TLS reporting is configured", &mut c);
+        r.pass("SMTP TLS reporting is configured");
     } else if require_mail {
-        fail(
-            "Mailbox domain is missing SMTP TLS reporting (TLS-RPT)",
-            &mut c,
-        );
+        r.fail("Mailbox domain is missing SMTP TLS reporting (TLS-RPT)");
     } else {
-        info("SMTP TLS reporting is not configured", &mut c);
+        r.info("SMTP TLS reporting is not configured");
     }
 
-    if c.fail > 0 {
+    if opt.smtp {
+        r.emit("");
+        r.emit("4. SMTP STARTTLS");
+        match primary_mx_host(&mx_lines) {
+            None => r.info("--smtp: no MX host to test"),
+            Some(host) => match smtp_starttls(&host, opt.timeout) {
+                Ok(()) => r.pass(&format!(
+                    "STARTTLS on {host}:25 negotiated TLS with a certificate valid for {host}"
+                )),
+                Err(e) => r.fail(&format!("STARTTLS on {host}:25 failed: {e}")),
+            },
+        }
+    }
+
+    let code = if r.counts.fail > 0 {
         2
-    } else if c.warn > 0 {
+    } else if r.counts.warn > 0 {
         1
     } else {
         0
+    };
+    if let Some(path) = &opt.output {
+        let mut text = r.lines.join("\n");
+        text.push('\n');
+        if let Err(e) = std::fs::write(path, text) {
+            eprintln!("Error: could not write --output {path}: {e}");
+            return 64;
+        }
+    }
+    code
+}
+
+/// GET https://DOMAIN/ with curl, following up to 5 redirects. Ok with
+/// curl's write-out summary when curl exits 0 and the final status is
+/// 2xx or 3xx. Err for a curl failure (connect, TLS, timeout) or any other
+/// final status, including 000 (no HTTP response).
+fn https_probe(domain: &str, timeout_secs: u64) -> Result<String, String> {
+    let timeout = timeout_secs.to_string();
+    let out = Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--location",
+            "--max-redirs",
+            "5",
+            "--connect-timeout",
+            &timeout,
+            "--max-time",
+            &timeout,
+            "--output",
+            "/dev/null",
+            "--write-out",
+            "code=%{http_code} remote=%{remote_ip} connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s redirects=%{num_redirects} final=%{url_effective}",
+            &format!("https://{domain}/"),
+        ])
+        .output()
+        .map_err(|e| format!("could not run curl: {e}"))?;
+    let summary = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let reason = stderr
+            .lines()
+            .map(str::trim)
+            .rfind(|l| !l.is_empty())
+            .unwrap_or("no error text");
+        let code = out
+            .status
+            .code()
+            .map_or_else(|| "a signal".to_string(), |c| c.to_string());
+        return Err(format!("curl exited {code}: {reason}"));
+    }
+    let status = summary
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("code="))
+        .unwrap_or("");
+    match status.as_bytes().first() {
+        Some(b'2' | b'3') if status.len() == 3 => Ok(summary),
+        _ => Err(format!("final HTTP status {status:?} ({summary})")),
+    }
+}
+
+/// Lowest-preference MX target from `dig +short MX` lines, without the
+/// trailing dot. Null MX (".") is not a host.
+fn primary_mx_host(mx_lines: &[String]) -> Option<String> {
+    mx_lines
+        .iter()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let pref: u32 = parts.next()?.parse().ok()?;
+            let host = parts.next()?.trim_end_matches('.');
+            (!host.is_empty()).then(|| (pref, host.to_string()))
+        })
+        .min_by_key(|(pref, _)| *pref)
+        .map(|(_, host)| host)
+}
+
+/// STARTTLS on HOST:25 with certificate and host name verification.
+/// `timeout` bounds the whole exchange; openssl has no connect timeout.
+fn smtp_starttls(host: &str, timeout_secs: u64) -> Result<(), String> {
+    let out = Command::new("timeout")
+        .arg(format!("{timeout_secs}s"))
+        .args(["openssl", "s_client", "-starttls", "smtp", "-connect"])
+        .arg(format!("{host}:25"))
+        .args(["-servername", host, "-verify_hostname", host])
+        .args(["-verify_return_error", "-brief"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run timeout/openssl: {e}"))?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(124) => Err(format!("no answer within {timeout_secs}s")),
+        _ => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let last = stderr
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty())
+                .unwrap_or("handshake or certificate verification failed");
+            Err(last.to_string())
+        }
     }
 }
 

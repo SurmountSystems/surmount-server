@@ -1,36 +1,22 @@
-#!/usr/bin/env bash
-# Project pre-commit: private-data pattern scan on staged files.
-#
-# Invoked by the host global hook chain when core.hooksPath is ~/.git-hooks:
-#   $repo/script/git-hooks/pre-commit
-#
-# Patterns only. Never paste real IPs, keys, tokens, or screenshot contents
-# into the repo. See docs/hygiene.md. Binary: surmount-private-data.
-set -euo pipefail
-
-repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
-  echo "pre-commit: not inside a git work tree" >&2
+#!/bin/sh
+# Git hook shim. Scanner is surmount-private-data from the flake package on PATH.
+# Install: docs/hygiene.md (nix profile / nix run .#surmount-private-data / just check-private-data).
+# This file must not nix run or cargo-install.
+# Stamp check is crate GitHook only. Older PATH binaries never parsed --git-hook.
+set -eu
+command -v surmount-private-data >/dev/null 2>&1 || {
+  echo "surmount-private-data: missing from PATH. From the repo, run just setup-git-hook (docs/hygiene.md). Profile bin is not on PATH (fish does not read /etc/profile.d/nix-daemon.fish; source it from ~/.config/fish/conf.d/)." >&2
   exit 1
 }
-
-if command -v surmount-private-data >/dev/null 2>&1; then
+hook="${0##*/}"
+probe=$(surmount-private-data --git-hook </dev/null 2>&1) || true
+case "$probe" in
+*"unknown argument: --git-hook"*)
+  echo "surmount-private-data: older PATH scanner does not accept --git-hook." >&2
+  echo "From the repo, run just setup-git-hook (docs/hygiene.md)." >&2
+  [ "$hook" = pre-commit ] || exit 1
+  echo "surmount-private-data: older scanner is running without the new pattern classes." >&2
   exec surmount-private-data --staged
-fi
-for candidate in \
-  "${repo_root}/crates/target/release/surmount-private-data" \
-  "${repo_root}/crates/target/debug/surmount-private-data"
-do
-  if [[ -x "${candidate}" ]]; then
-    exec "${candidate}" --staged
-  fi
-done
-if command -v nix >/dev/null 2>&1; then
-  cd "${repo_root}"
-  if [[ -n "${BUILD_LOCAL:-}" ]]; then
-    export NIX_CONFIG=$'builders =\nmax-jobs = auto\n'
-  fi
-  exec nix run ".#surmount-private-data" -- --staged
-fi
-echo "pre-commit: surmount-private-data not on PATH, no crates/target build, and nix is missing." >&2
-echo "  Use nix run .#surmount-private-data -- --staged" >&2
-exit 1
+  ;;
+esac
+exec surmount-private-data --git-hook "$hook"

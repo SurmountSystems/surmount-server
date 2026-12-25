@@ -1,0 +1,7 @@
+/nix/store/abababababababababababababababab-lzbt-systemd-1.2.0
+
+1
+/nix/store/11111111111111111111111111111111-rustc-1.100.1
+/nix/store/11111111111111111111111111111111-rustc-1.100.1
+
+0

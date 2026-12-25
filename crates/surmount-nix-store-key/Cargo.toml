@@ -1,0 +1,18 @@
+[package]
+name = "surmount-nix-store-key"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ensure a dest Nix binary-cache signing key pair without rewriting an existing secret"
+publish = false
+
+[[bin]]
+name = "surmount-nix-store-key"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_nix_store_key"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

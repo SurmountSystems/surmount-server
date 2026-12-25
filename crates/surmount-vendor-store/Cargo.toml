@@ -1,0 +1,22 @@
+[package]
+name = "surmount-vendor-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Refuse NVMe /nix/store and vendor path flakes before starting a Nix client"
+publish = false
+
+[lib]
+name = "surmount_vendor_store"
+path = "src/lib.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

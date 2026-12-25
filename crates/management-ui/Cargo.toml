@@ -22,7 +22,6 @@ path = "src/bin/surmount-nft-ban-helper.rs"
 axum.workspace = true
 axum-server.workspace = true
 tokio.workspace = true
-tower-http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
@@ -59,6 +58,10 @@ bytes = "1"
 # is the production pin. https://crates.io/crates/axum-h3 (accessed: 2026-08-31).
 axum-h3 = "0.0.6"
 h3-util = { version = "0.0.6", default-features = false, features = ["quinn"] }
+# h3 0.0.9 / h3-quinn 0.0.12 (crates.io, 2026-12-10) are held back: axum-h3 0.0.6 and
+# h3-util 0.0.6 (latest, 2026-07-20) require h3 ^0.0.8 / h3-quinn ^0.0.10, so bumping would put
+# two h3 versions in the lock and test the HTTP/3 client against a different h3 than the
+# server. Bump together with the next axum-h3/h3-util release. Checked 2026-12-10.
 h3 = "0.0.8"
 h3-quinn = "0.0.10"
 quinn = { version = "0.11", default-features = false, features = ["rustls-aws-lc-rs", "runtime-tokio"] }

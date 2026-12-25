@@ -40,10 +40,10 @@ pub fn resolve_cred_path(
     if default_exists {
         return PathBuf::from(DEFAULT_CRED_PATH);
     }
-    if let Some(p) = staging_secret {
-        if p.is_file() {
-            return p.to_path_buf();
-        }
+    if let Some(p) = staging_secret
+        && p.is_file()
+    {
+        return p.to_path_buf();
     }
     PathBuf::from(DEFAULT_CRED_PATH)
 }

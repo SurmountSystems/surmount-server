@@ -132,12 +132,12 @@ pub fn negotiated_group(openssl_out: &str) -> Option<String> {
                 return Some(g.to_string());
             }
         }
-        if let Some(rest) = line.strip_prefix("Negotiated TLS") {
-            if let Some((_, g)) = rest.split_once("group:") {
-                let g = g.trim();
-                if !g.is_empty() {
-                    return Some(g.to_string());
-                }
+        if let Some(rest) = line.strip_prefix("Negotiated TLS")
+            && let Some((_, g)) = rest.split_once("group:")
+        {
+            let g = g.trim();
+            if !g.is_empty() {
+                return Some(g.to_string());
             }
         }
     }
