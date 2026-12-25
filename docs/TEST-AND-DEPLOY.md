@@ -9,7 +9,9 @@ Those failures belong on the agent. The operator runs the real switch
 in section 5 after the agent has already reported those gates green,
 and keeps Eternal Terminal open so activation cannot strand the box.
 
-**Last updated:** 2026-12-22 (dest daemon 80 jobs, dest client
+**Last updated:** 2026-12-24 (dest `/nix` auto-sync inside
+`surmount-deploy-host`; dry-run and deploy share `dest-nix-hdd-cutover
+sync-onto --mount /mnt/nix-provision`). Prior 2026-12-22 (dest daemon 80 jobs, dest client
 `--option builders '' --option max-jobs 0 --option cores 0`, dest
 scram floor 32 GiB, dest-eval is one dest command
 `.#checks.x86_64-linux.dest-eval-contracts`, dest Nix clients may
@@ -486,6 +488,25 @@ and checkFlags skip only issue520 and real1 because those two tests are
 upstream fixtures (issue520 looks for a Cargo v2 `run/` unit that is
 not there; real1 golden JSON races under parallel cargo test). LLVM
 already matches 23.1.5. Do not skip the whole suite.
+
+### 4.3 dest `/nix` auto-sync on surmount-2
+
+`just deploy-dry-run surmount-2` and `just deploy surmount-2` auto-run
+`dest-nix-hdd-cutover sync-onto` when live `/nix` SOURCE differs from
+the rooted toplevel `fileSystems."/nix".device`. The operator does not
+run `dest-nix-hdd-cutover` by hand. The call is inside
+`surmount-deploy-host` (`auto_sync_dest_nix`). Dry-run and deploy share
+it. There is no `DeployMode` branch.
+
+The driver realizes dest `packages.x86_64-linux.surmount-nix-hdd-cutover`
+from the already staged dest path flake
+`path:/root/surmount-2-path-flake`, mounts the target UUID at
+`/mnt/nix-provision` if that mount is not already mounted, and runs
+`dest-nix-hdd-cutover sync-onto --mount /mnt/nix-provision` with
+`--require-path` for the dest activatable and toplevel store paths.
+After that auto-sync, `nix_mount_preflight` must Pass. Bind alias of
+`/mnt/hdd/nix` still refuses and does not sync onto `/mnt/hdd/nix`.
+Horizon never copies dest closures.
 
 ---
 

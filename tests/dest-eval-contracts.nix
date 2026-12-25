@@ -6,6 +6,7 @@
 # tests/surmount-2-nix-hdd.nix is a required toToken load, not optionalToken.
 # tests/nix-mount-preflight.nix is a required toToken load, not optionalToken.
 # tests/runtime-headless-zero.nix is a required toToken load, not optionalToken.
+# tests/surmount-2-ssd-layout.nix is a required toToken load, not optionalToken.
 # tests/surmount-2-nix-store-signing.nix is optionalToken (pathExists).
 # When that file exists, load it. A throw is a red dest-eval (TDD until
 # dest signing product lands). Do not tryEval-swallow.
@@ -15,6 +16,11 @@
 # nix_mount_preflight_ok_public_config_skips_when_no_nix
 # nix_mount_preflight_ok_rejects_bind_alias_fixture
 # nix_mount_preflight_ok_passes_dedicated_uuid_fixture
+# Named dest dest-eval contracts in tests/surmount-2-ssd-layout.nix:
+# surmount_2_ssd_layout_ok_public_config_skips_home_var
+# surmount_2_ssd_layout_ok_fixture_bind_depends
+# surmount_2_ssd_layout_ok_throws_when_depends_omits_parent
+# surmount_2_ssd_layout_ok_throws_when_var_tmp_lacks_needed_for_boot
 # Named dest dest-eval contracts in tests/surmount-2-nix-hdd.nix:
 # surmount_2_nix_hdd_ok_tmpdir_is_nix_tmp
 # Named dest dest-eval contracts in tests/runtime-headless-zero.nix:
@@ -101,6 +107,7 @@ let
   pythonZero = optionalToken ./runtime-python-zero.nix;
   nixMount = toToken (load ./nix-mount-preflight.nix);
   nixHdd = toToken (load ./surmount-2-nix-hdd.nix);
+  ssdLayout = toToken (load ./surmount-2-ssd-layout.nix);
   headlessZero = toToken (load ./runtime-headless-zero.nix);
   storeSigning = optionalToken ./surmount-2-nix-store-signing.nix;
   parts = builtins.filter (p: p != "") [
@@ -121,6 +128,7 @@ let
     pythonZero
     nixMount
     nixHdd
+    ssdLayout
     headlessZero
     storeSigning
   ];

@@ -29,7 +29,9 @@ use crate::deploy_pipeline::{
     validate_local,
 };
 use crate::error::ToolError;
-use crate::nix_mount_preflight::{log_deploy_rs_rollback_state, nix_mount_preflight};
+use crate::nix_mount_preflight::{
+    auto_sync_dest_nix, log_deploy_rs_rollback_state, nix_mount_preflight,
+};
 use crate::runtime_closure_preflight::runtime_closure_preflight;
 use crate::surmount_2_rustc_floor::rustc_floor_script;
 use crate::surmount_2_system_features::REMOTE_SYSTEM_FEATURES;
@@ -443,12 +445,21 @@ pub fn run_surmount_2_pipeline(
         tl = sh_quote(REMOTE_TOPLEVEL_ROOT),
     );
     let out = checked(exec, &t.bash(&tl_script), "surmount-2 toplevel root")?;
-    last_store_path(&out, "surmount-2 toplevel")?;
+    let toplevel = last_store_path(&out, "surmount-2 toplevel")?;
     println!("{activatable}");
 
     // Bootloader installer inputs exist on surmount-2 (dry run and deploy).
     bootloader_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     // Same call for dry-run and deploy. No DeployMode branch.
+    auto_sync_dest_nix(
+        exec,
+        t,
+        REMOTE_TOPLEVEL_ROOT,
+        &activatable,
+        &toplevel,
+        REMOTE_STAGE,
+        REMOTE_SYSTEM_FEATURES,
+    )?;
     nix_mount_preflight(exec, t, REMOTE_TOPLEVEL_ROOT, &activatable)?;
     runtime_closure_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     unit_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;

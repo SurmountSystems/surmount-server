@@ -46,6 +46,7 @@ fn blank_distinct_layout() -> InspectLayout {
         sys_block_dir: sys_block,
         mounts: "/dev/sdb2 / ext4 rw 0 0\n/dev/sdc1 /mnt/hdd ext4 rw 0 0\n".into(),
         filesystem_type_override: Some(None),
+        partitions_override: None,
     }
 }
 
@@ -101,6 +102,7 @@ fn inspect_fails_closed_when_shared_parent_with_root() {
         sys_block_dir: sys_block,
         mounts: "/dev/sdb2 / ext4 rw 0 0\n/dev/sdc1 /mnt/hdd ext4 rw 0 0\n".into(),
         filesystem_type_override: Some(None),
+        partitions_override: None,
     };
     match inspect_disk(&layout, DEST_NIX_SSD_BY_ID) {
         Ok(()) => panic!("inspect must fail closed (shared parent with /)"),
@@ -129,6 +131,7 @@ fn inspect_fails_closed_when_shared_parent_with_mnt_hdd() {
         sys_block_dir: sys_block,
         mounts: "/dev/sdb2 / ext4 rw 0 0\n/dev/sdc1 /mnt/hdd ext4 rw 0 0\n".into(),
         filesystem_type_override: Some(None),
+        partitions_override: None,
     };
     match inspect_disk(&layout, DEST_NIX_SSD_BY_ID) {
         Ok(()) => panic!("inspect must fail closed (shared parent with /mnt/hdd)"),

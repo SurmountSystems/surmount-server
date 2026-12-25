@@ -7,6 +7,11 @@
 //! that partition, not `/mnt/hdd/nix`. Live `st_dev` / PKNAME of `/nix`,
 //! `/mnt/hdd`, and `/` are sampled dynamically. Dry-run and deploy share
 //! one call next to `bootloader_preflight`.
+//!
+//! When live `/nix` SOURCE is not the target dedicated device,
+//! [`auto_sync_dest_nix`] realizes `dest-nix-hdd-cutover` on dest and
+//! runs `sync-onto --mount /mnt/nix-provision`. It does not sync onto
+//! `/mnt/hdd/nix`. Horizon never copies dest closures.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,6 +21,10 @@ use crate::error::ToolError;
 
 /// Forbidden bind source for dest `fileSystems."/nix"`.
 pub const NIX_HDD_BACKING: &str = "/mnt/hdd/nix";
+
+/// Provision mount for dest `dest-nix-hdd-cutover sync-onto`. Not under
+/// [`NIX_HDD_BACKING`].
+pub const NIX_PROVISION_MOUNT: &str = "/mnt/nix-provision";
 
 const HOST_LOCAL_HARDWARE: &str = "/root/surmount-2-host-local/hardware-configuration.nix";
 
@@ -73,6 +82,121 @@ pub fn evaluate_nix_mount_preflight(
 ) -> Result<NixMountPreflightOutcome, ToolError> {
     let facts = facts_from_layout(layout)?;
     evaluate_nix_mount_facts(&facts)
+}
+
+/// True when live `/nix` SOURCE and target `fileSystems."/nix".device`
+/// are both non-empty and normalize to different block devices
+/// (`UUID=` vs `/dev/disk/by-uuid/` vs live SOURCE). False when they
+/// match. False when either side is empty (preflight Skip).
+pub fn nix_sync_needed(live_nix_source: &str, target_nix_device: &str) -> bool {
+    let live = live_nix_source.trim();
+    let target = target_nix_device.trim();
+    if live.is_empty() || target.is_empty() {
+        return false;
+    }
+    !same_block_device(live, target)
+}
+
+/// `dest-nix-hdd-cutover sync-onto --mount MOUNT` plus `--require-path`
+/// for each store path. Mount must not be [`NIX_HDD_BACKING`] or under it.
+pub fn nix_sync_onto_argv(mount: &str, require_paths: &[&str]) -> Result<Vec<String>, ToolError> {
+    if is_hdd_bind_path(mount) {
+        return Err(ToolError::fail(format!(
+            "nix-sync-onto: refuse --mount {mount} (bind alias of {NIX_HDD_BACKING})"
+        )));
+    }
+    let mut argv = vec![
+        "dest-nix-hdd-cutover".to_string(),
+        "sync-onto".to_string(),
+        "--mount".to_string(),
+        mount.to_string(),
+    ];
+    for p in require_paths {
+        argv.push("--require-path".to_string());
+        argv.push((*p).to_string());
+    }
+    Ok(argv)
+}
+
+/// Sample live `/nix` SOURCE and target device with the existing facts
+/// script. Bind alias of [`NIX_HDD_BACKING`] fails closed and does not
+/// emit `sync-onto`. When [`nix_sync_needed`], realize dest
+/// `packages.x86_64-linux.surmount-nix-hdd-cutover` from the staged path
+/// flake and run `sync-onto --mount /mnt/nix-provision`. Same call for
+/// dry-run and deploy. No `DeployMode` branch.
+pub fn auto_sync_dest_nix(
+    exec: &mut dyn Exec,
+    target: &Target,
+    toplevel_root: &str,
+    activatable: &str,
+    toplevel_store: &str,
+    staged_flake: &str,
+    system_features: &str,
+) -> Result<(), ToolError> {
+    let out = checked(
+        exec,
+        &target.bash(&nix_mount_facts_script(toplevel_root, activatable)),
+        "nix mount facts for dest /nix auto-sync",
+    )?;
+    let facts = parse_facts_text(&out);
+    let target_dev = facts.target_nix_device.as_deref().unwrap_or("");
+    if is_bind_alias_mnt_hdd(&facts, target_dev) {
+        return Err(ToolError::fail(format!(
+            "nix-mount-preflight: refuse bind alias of /nix from {NIX_HDD_BACKING} (fileSystems.\"/nix\".device={target_dev}); dedicated /nix partition required"
+        )));
+    }
+    if shares_mnt_hdd_block_device(&facts, target_dev) {
+        let hdd = facts.hdd_device.as_deref().unwrap_or("/mnt/hdd");
+        return Err(ToolError::fail(format!(
+            "nix-mount-preflight: /nix shares block device with /mnt/hdd (fileSystems.\"/nix\".device={target_dev}, /mnt/hdd={hdd}); dedicated /nix partition required"
+        )));
+    }
+    if !nix_sync_needed(&facts.live_nix_source, target_dev) {
+        return Ok(());
+    }
+    let argv = nix_sync_onto_argv(NIX_PROVISION_MOUNT, &[activatable, toplevel_store])?;
+    let script = dest_nix_sync_script(target_dev, staged_flake, system_features, &argv);
+    let out = checked(exec, &target.bash(&script), "dest /nix auto-sync")?;
+    if !out.is_empty() {
+        print!("{out}");
+    }
+    Ok(())
+}
+
+fn dest_nix_sync_script(
+    target_device: &str,
+    staged_flake: &str,
+    system_features: &str,
+    argv: &[String],
+) -> String {
+    let attr = format!("path:{staged_flake}#packages.x86_64-linux.surmount-nix-hdd-cutover");
+    let rest = argv
+        .iter()
+        .skip(1)
+        .map(|a| sh_quote(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        r#"what={what}
+mount={mount}
+mkdir -p -- "$mount"
+if ! findmnt -n "$mount" >/dev/null 2>&1; then
+  case "$what" in
+    UUID=*) mount -U "${{what#UUID=}}" "$mount" ;;
+    *) mount "$what" "$mount" ;;
+  esac
+fi
+wrap=$(nix --extra-experimental-features 'nix-command flakes' build --option system-features {features} --print-out-paths --no-link {attr} | tail -n 1)
+[ -n "$wrap" ] || {{ echo "dest /nix auto-sync: dest wrap realize printed no store path" >&2; exit 1; }}
+[ -x "$wrap/bin/dest-nix-hdd-cutover" ] || {{ echo "dest /nix auto-sync: missing $wrap/bin/dest-nix-hdd-cutover" >&2; exit 1; }}
+"$wrap/bin/dest-nix-hdd-cutover" {rest}
+"#,
+        what = sh_quote(target_device),
+        mount = sh_quote(NIX_PROVISION_MOUNT),
+        features = sh_quote(system_features),
+        attr = sh_quote(&attr),
+        rest = rest,
+    )
 }
 
 /// Same preflight for dry-run and deploy. No `DeployMode` branch.

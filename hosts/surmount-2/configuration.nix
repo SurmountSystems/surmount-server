@@ -163,32 +163,69 @@
 
     # Leftover: dest host-local still binds /nix from /mnt/hdd/nix until Hunter
     # lands a dedicated UUID. That UUID does not exist until Hunter formats.
-    assertions = lib.optionals (config.fileSystems ? "/nix") [
-      {
-        assertion = config.fileSystems."/nix".neededForBoot;
-        message = "surmount-2 fileSystems.\"/nix\".neededForBoot must be true when fileSystems.\"/nix\" is set.";
-      }
-      {
-        assertion = config.fileSystems."/nix".fsType == "ext4";
-        message = "surmount-2 fileSystems.\"/nix\".fsType must be ext4 when fileSystems.\"/nix\" is set.";
-      }
-      {
-        assertion = config.fileSystems."/nix".device != (config.fileSystems."/mnt/hdd".device or "");
-        message = "surmount-2 fileSystems.\"/nix\".device must not equal fileSystems.\"/mnt/hdd\".device when fileSystems.\"/nix\" is set.";
-      }
-      {
-        assertion = config.fileSystems."/nix".device != (config.fileSystems."/".device or "");
-        message = "surmount-2 fileSystems.\"/nix\".device must not equal fileSystems.\"/\".device when fileSystems.\"/nix\" is set.";
-      }
-      {
-        assertion = !(lib.elem "bind" (config.fileSystems."/nix".options or [ ]));
-        message = "surmount-2 fileSystems.\"/nix\".options must not include bind when fileSystems.\"/nix\" is set.";
-      }
-      {
-        assertion = !(lib.elem "/mnt/hdd" (config.fileSystems."/nix".depends or [ ]));
-        message = "surmount-2 fileSystems.\"/nix\".depends must not contain \"/mnt/hdd\" when fileSystems.\"/nix\" is set.";
-      }
-    ];
+    assertions =
+      lib.optionals (config.fileSystems ? "/nix") [
+        {
+          assertion = config.fileSystems."/nix".neededForBoot;
+          message = "surmount-2 fileSystems.\"/nix\".neededForBoot must be true when fileSystems.\"/nix\" is set.";
+        }
+        {
+          assertion = config.fileSystems."/nix".fsType == "ext4";
+          message = "surmount-2 fileSystems.\"/nix\".fsType must be ext4 when fileSystems.\"/nix\" is set.";
+        }
+        {
+          assertion = config.fileSystems."/nix".device != (config.fileSystems."/mnt/hdd".device or "");
+          message = "surmount-2 fileSystems.\"/nix\".device must not equal fileSystems.\"/mnt/hdd\".device when fileSystems.\"/nix\" is set.";
+        }
+        {
+          assertion = config.fileSystems."/nix".device != (config.fileSystems."/".device or "");
+          message = "surmount-2 fileSystems.\"/nix\".device must not equal fileSystems.\"/\".device when fileSystems.\"/nix\" is set.";
+        }
+        {
+          assertion = !(lib.elem "bind" (config.fileSystems."/nix".options or [ ]));
+          message = "surmount-2 fileSystems.\"/nix\".options must not include bind when fileSystems.\"/nix\" is set.";
+        }
+        {
+          assertion = !(lib.elem "/mnt/hdd" (config.fileSystems."/nix".depends or [ ]));
+          message = "surmount-2 fileSystems.\"/nix\".depends must not contain \"/mnt/hdd\" when fileSystems.\"/nix\" is set.";
+        }
+      ]
+      ++ lib.optionals (config.fileSystems ? "/home") [
+        {
+          assertion = lib.elem "/mnt/surmount-home" (config.fileSystems."/home".depends or [ ]);
+          message = "surmount-2 fileSystems.\"/home\".depends must contain \"/mnt/surmount-home\" when fileSystems.\"/home\" is set.";
+        }
+        {
+          assertion = !(config.fileSystems."/home".neededForBoot or false);
+          message = "surmount-2 fileSystems.\"/home\".neededForBoot must be false when fileSystems.\"/home\" is set.";
+        }
+        {
+          assertion = lib.elem "bind" (config.fileSystems."/home".options or [ ]);
+          message = "surmount-2 fileSystems.\"/home\".options must include bind when fileSystems.\"/home\" is set.";
+        }
+        {
+          assertion = config.fileSystems."/home".device == "/mnt/surmount-home/home";
+          message = "surmount-2 fileSystems.\"/home\".device must be /mnt/surmount-home/home when fileSystems.\"/home\" is set.";
+        }
+      ]
+      ++ lib.optionals (config.fileSystems ? "/var") [
+        {
+          assertion = lib.elem "/mnt/surmount-var" (config.fileSystems."/var".depends or [ ]);
+          message = "surmount-2 fileSystems.\"/var\".depends must contain \"/mnt/surmount-var\" when fileSystems.\"/var\" is set.";
+        }
+        {
+          assertion = config.fileSystems."/var".neededForBoot;
+          message = "surmount-2 fileSystems.\"/var\".neededForBoot must be true when fileSystems.\"/var\" is set.";
+        }
+        {
+          assertion = lib.elem "bind" (config.fileSystems."/var".options or [ ]);
+          message = "surmount-2 fileSystems.\"/var\".options must include bind when fileSystems.\"/var\" is set.";
+        }
+        {
+          assertion = config.fileSystems."/var".device == "/mnt/surmount-var/var";
+          message = "surmount-2 fileSystems.\"/var\".device must be /mnt/surmount-var/var when fileSystems.\"/var\" is set.";
+        }
+      ];
 
     systemd.services.nix-daemon.environment.TMPDIR = "/nix/tmp";
     systemd.tmpfiles.rules = [ "d /nix/tmp 1777 root root -" ];

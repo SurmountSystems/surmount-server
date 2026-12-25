@@ -11,8 +11,8 @@ use surmount_deploy_host::deploy_pipeline::{
     Cmd, CmdOutput, DeployMode, Exec, PipelineConfig, deploy_rs_args_for, run_pipeline,
 };
 use surmount_deploy_host::nix_mount_preflight::{
-    NIX_HDD_BACKING, NixMountPreflightLayout, NixMountPreflightOutcome,
-    evaluate_nix_mount_preflight,
+    NIX_HDD_BACKING, NIX_PROVISION_MOUNT, NixMountPreflightLayout, NixMountPreflightOutcome,
+    evaluate_nix_mount_preflight, nix_sync_needed, nix_sync_onto_argv,
 };
 
 const FAKE_KEY: &str =
@@ -440,6 +440,7 @@ impl Home {
 
 struct Responder {
     seen: Vec<Cmd>,
+    nix_mount_facts: String,
 }
 
 impl Exec for Responder {
@@ -460,6 +461,8 @@ impl Exec for Responder {
             "/nix/store/dddd-deploy-rs\n".to_string()
         } else if t.contains("PAIR") {
             "PAIR\tsw/bin/sshd\t/nix/store/s\t/nix/store/s\nDRYEC\t0\n".to_string()
+        } else if t.contains("echo nix-mount-preflight") {
+            self.nix_mount_facts.clone()
         } else {
             String::new()
         };
@@ -468,12 +471,59 @@ impl Exec for Responder {
 }
 
 fn surmount_2_run(mode: DeployMode) -> Vec<Cmd> {
+    surmount_2_run_with_facts(mode, "").unwrap()
+}
+
+fn surmount_2_try(mode: DeployMode, facts: &str) -> (Result<(), ToolError>, Vec<Cmd>) {
     let home = home_with_overlay();
     let cfg = home.resolve();
-    let mut r = Responder { seen: Vec::new() };
-    run_pipeline(&mut r, &cfg, mode).unwrap();
+    let mut r = Responder {
+        seen: Vec::new(),
+        nix_mount_facts: facts.to_string(),
+    };
+    let result = run_pipeline(&mut r, &cfg, mode);
     fs::remove_dir_all(&home.dir).unwrap();
-    r.seen
+    (result.map(|_| ()), r.seen)
+}
+
+fn surmount_2_run_with_facts(mode: DeployMode, facts: &str) -> Result<Vec<Cmd>, ToolError> {
+    let (result, seen) = surmount_2_try(mode, facts);
+    result.map(|()| seen)
+}
+
+fn dedicated_facts(live: &str, target: &str) -> String {
+    format!(
+        "LIVE_NIX_SOURCE={live}\n\
+LIVE_NIX_ST_DEV=1\n\
+LIVE_HDD_ST_DEV=2\n\
+LIVE_ROOT_ST_DEV=3\n\
+LIVE_NIX_PKNAME=\n\
+LIVE_HDD_PKNAME=\n\
+LIVE_ROOT_PKNAME=\n\
+TARGET_NIX_DEVICE={target}\n\
+TARGET_NIX_PKNAME=\n\
+---NIX_MOUNT_UNIT---\n\
+[Mount]\nWhat={target}\nWhere=/nix\nType=ext4\n\
+---FSTAB---\n\
+{target} /nix ext4 defaults 0 2\n\
+---FILESYSTEMS_NIX---\n\
+fileSystems.\"/nix\" = {{ device = \"{target}\"; fsType = \"ext4\"; }};\n\
+fileSystems.\"/mnt/hdd\" = {{ device = \"{hdd}\"; fsType = \"ext4\"; }};\n\
+---MISSING---\n\
+---END---\n",
+        hdd = disk_by_uuid(FAKE_HDD_UUID),
+    )
+}
+
+fn bind_alias_facts() -> String {
+    format!(
+        "LIVE_NIX_SOURCE={NIX_HDD_BACKING}\n\
+TARGET_NIX_DEVICE={NIX_HDD_BACKING}\n\
+---NIX_MOUNT_UNIT---\n{NIX_MOUNT_UNIT}\
+---FSTAB---\n{FSTAB}\
+---FILESYSTEMS_NIX---\n{FILESYSTEMS_NIX}\
+---MISSING---\n---END---\n"
+    )
 }
 
 fn all(cmds: &[Cmd]) -> Vec<String> {
@@ -595,7 +645,10 @@ impl Exec for DeployRsFail {
                  BOOTABLE_NIX=0\n",
             ));
         }
-        let mut inner = Responder { seen: Vec::new() };
+        let mut inner = Responder {
+            seen: Vec::new(),
+            nix_mount_facts: String::new(),
+        };
         let out = inner.run(cmd)?;
         Ok(out)
     }
@@ -661,4 +714,220 @@ fn deploy_rs_failure_logs_rollback_state_and_does_not_leave_silent_broken_bind()
         texts.iter().any(|c| c.contains("nix-mount-rollback")),
         "pipeline must inspect rollback state after deploy-rs failure: {texts:#?}"
     );
+}
+
+#[test]
+fn nix_sync_needed_true_when_live_source_uuid_differs_from_target() {
+    let live_a = disk_by_uuid(FAKE_HDD_UUID);
+    let target_b = format!("UUID={FAKE_NIX_UUID}");
+    assert!(
+        nix_sync_needed(&live_a, &target_b),
+        "live SOURCE UUID A and target UUID B must need dest-nix-hdd-cutover sync-onto"
+    );
+    assert!(
+        nix_sync_needed(&format!("UUID={FAKE_HDD_UUID}"), &target_b),
+        "UUID=A versus UUID=B must need sync-onto"
+    );
+}
+
+#[test]
+fn nix_sync_needed_false_when_live_source_already_target_uuid() {
+    let live_b = disk_by_uuid(FAKE_NIX_UUID);
+    let target_b = format!("UUID={FAKE_NIX_UUID}");
+    assert!(
+        !nix_sync_needed(&live_b, &target_b),
+        "live SOURCE /dev/disk/by-uuid/B and target UUID=B must skip sync-onto"
+    );
+    assert!(
+        !nix_sync_needed(&target_b, &live_b),
+        "UUID=B versus /dev/disk/by-uuid/B must skip sync-onto"
+    );
+    assert!(
+        !nix_sync_needed(&live_b, &live_b),
+        "matching by-uuid names must skip sync-onto"
+    );
+}
+
+#[test]
+fn nix_sync_needed_false_when_target_empty() {
+    assert!(
+        !nix_sync_needed(&disk_by_uuid(FAKE_NIX_UUID), ""),
+        "empty target is preflight Skip, not a dest /nix sync"
+    );
+    assert!(
+        !nix_sync_needed("", &format!("UUID={FAKE_NIX_UUID}")),
+        "empty live SOURCE must not invent a dest /nix sync"
+    );
+    assert!(!nix_sync_needed("", ""), "both empty must skip");
+}
+
+#[test]
+fn nix_sync_onto_argv_is_dest_cutover_sync_onto_provision_with_require_paths() {
+    let argv = nix_sync_onto_argv(
+        NIX_PROVISION_MOUNT,
+        &[PIPELINE_ACTIVATABLE, PIPELINE_TOPLEVEL],
+    )
+    .expect("provision mount is allowed");
+    assert_eq!(
+        argv,
+        [
+            "dest-nix-hdd-cutover",
+            "sync-onto",
+            "--mount",
+            NIX_PROVISION_MOUNT,
+            "--require-path",
+            PIPELINE_ACTIVATABLE,
+            "--require-path",
+            PIPELINE_TOPLEVEL,
+        ]
+    );
+}
+
+#[test]
+fn nix_sync_onto_argv_refuses_mnt_hdd_nix() {
+    let err = nix_sync_onto_argv(NIX_HDD_BACKING, &[PIPELINE_ACTIVATABLE, PIPELINE_TOPLEVEL])
+        .expect_err("must refuse --mount /mnt/hdd/nix");
+    let msg = err.to_string();
+    assert!(
+        msg.contains(NIX_HDD_BACKING) && msg.contains("refuse"),
+        "argv constructor must name {NIX_HDD_BACKING}: {msg}"
+    );
+    let under = format!("{NIX_HDD_BACKING}/store");
+    let err = nix_sync_onto_argv(&under, &[PIPELINE_ACTIVATABLE])
+        .expect_err("must refuse --mount under /mnt/hdd/nix");
+    let msg = err.to_string();
+    assert!(
+        msg.contains(NIX_HDD_BACKING),
+        "under-{NIX_HDD_BACKING} must reuse that refuse: {msg}"
+    );
+}
+
+fn assert_no_hdd_nix_sync_mount(texts: &[String]) {
+    for t in texts {
+        let has_sync = t.contains("dest-nix-hdd-cutover") && t.contains("sync-onto");
+        let mounts_hdd = t.contains(NIX_HDD_BACKING);
+        assert!(
+            !(has_sync && mounts_hdd),
+            "pipeline must not emit dest-nix-hdd-cutover sync-onto onto {NIX_HDD_BACKING}: {t}"
+        );
+    }
+}
+
+#[test]
+fn pipeline_emits_sync_onto_provision_when_live_nix_differs_from_target() {
+    let facts = dedicated_facts(
+        &disk_by_uuid(FAKE_HDD_UUID),
+        &format!("UUID={FAKE_NIX_UUID}"),
+    );
+    for mode in [DeployMode::DryRun, DeployMode::Deploy] {
+        let cmds = surmount_2_run_with_facts(mode, &facts).unwrap_or_else(|e| {
+            panic!("{mode:?}: dest /nix auto-sync must run in dry-run and deploy: {e}")
+        });
+        let texts = all(&cmds);
+        let sync = texts
+            .iter()
+            .find(|c| c.contains("dest-nix-hdd-cutover") && c.contains("sync-onto"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{mode:?}: pipeline must emit dest-nix-hdd-cutover sync-onto --mount {NIX_PROVISION_MOUNT}: {texts:#?}"
+                )
+            });
+        assert!(
+            sync.contains("root@surmount-2"),
+            "{mode:?}: dest /nix sync runs on surmount-2: {sync}"
+        );
+        assert!(
+            sync.contains("--mount") && sync.contains(NIX_PROVISION_MOUNT),
+            "{mode:?}: sync-onto must mount {NIX_PROVISION_MOUNT}: {sync}"
+        );
+        assert!(
+            sync.contains("packages.x86_64-linux.surmount-nix-hdd-cutover")
+                && sync.contains("path:/root/surmount-2-path-flake"),
+            "{mode:?}: realize dest wrap from the staged path flake: {sync}"
+        );
+        assert!(
+            sync.contains("--require-path")
+                && sync.contains(PIPELINE_ACTIVATABLE)
+                && sync.contains(PIPELINE_TOPLEVEL),
+            "{mode:?}: sync-onto must --require-path activatable and toplevel: {sync}"
+        );
+        assert_no_hdd_nix_sync_mount(&texts);
+        let boot = texts
+            .iter()
+            .position(|c| c.contains("bootloader-preflight"))
+            .expect("bootloader_preflight must stay");
+        let facts_idxs: Vec<usize> = texts
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.contains("echo nix-mount-preflight"))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(
+            facts_idxs.len() >= 2,
+            "{mode:?}: auto-sync samples facts, then nix_mount_preflight samples again: {facts_idxs:?} {texts:#?}"
+        );
+        let deploy_rs = cmds
+            .iter()
+            .position(|c| c.program.ends_with("/bin/deploy"))
+            .expect("deploy-rs");
+        let sync_i = texts
+            .iter()
+            .position(|c| c.contains("dest-nix-hdd-cutover") && c.contains("sync-onto"))
+            .expect("sync");
+        assert!(
+            boot < facts_idxs[0]
+                && facts_idxs[0] < sync_i
+                && sync_i < facts_idxs[1]
+                && facts_idxs[1] < deploy_rs,
+            "{mode:?}: dest /nix sync sits after GC roots and bootloader, before nix_mount_preflight: boot={boot} facts={facts_idxs:?} sync={sync_i} deploy={deploy_rs}"
+        );
+    }
+}
+
+#[test]
+fn pipeline_skips_sync_when_live_nix_already_target_uuid() {
+    let facts = dedicated_facts(
+        &disk_by_uuid(FAKE_NIX_UUID),
+        &format!("UUID={FAKE_NIX_UUID}"),
+    );
+    for mode in [DeployMode::DryRun, DeployMode::Deploy] {
+        let cmds = surmount_2_run_with_facts(mode, &facts).unwrap_or_else(|e| {
+            panic!("{mode:?}: already-on-target must skip dest /nix sync and still Pass: {e}")
+        });
+        let texts = all(&cmds);
+        assert!(
+            !texts
+                .iter()
+                .any(|c| c.contains("dest-nix-hdd-cutover") && c.contains("sync-onto")),
+            "{mode:?}: live /nix already the target UUID must skip dest-nix-hdd-cutover: {texts:#?}"
+        );
+        assert!(
+            texts.iter().any(|c| c.contains("nix-mount-preflight")),
+            "{mode:?}: nix_mount_preflight must still run: {texts:#?}"
+        );
+        assert_no_hdd_nix_sync_mount(&texts);
+    }
+}
+
+#[test]
+fn pipeline_refuses_bind_alias_and_does_not_sync_onto_mnt_hdd_nix() {
+    let facts = bind_alias_facts();
+    for mode in [DeployMode::DryRun, DeployMode::Deploy] {
+        let (result, seen) = surmount_2_try(mode, &facts);
+        let err =
+            result.expect_err("bind alias of /mnt/hdd/nix must fail closed in dry-run and deploy");
+        let msg = err.to_string();
+        assert!(
+            msg.contains(NIX_HDD_BACKING) && msg.contains("refuse"),
+            "{mode:?}: must name refuse bind alias of {NIX_HDD_BACKING}: {msg}"
+        );
+        let texts = all(&seen);
+        assert_no_hdd_nix_sync_mount(&texts);
+        assert!(
+            !texts
+                .iter()
+                .any(|c| c.contains("dest-nix-hdd-cutover") && c.contains("sync-onto")),
+            "{mode:?}: bind alias must not emit dest-nix-hdd-cutover sync-onto: {texts:#?}"
+        );
+    }
 }

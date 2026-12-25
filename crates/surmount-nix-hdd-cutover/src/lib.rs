@@ -1,16 +1,19 @@
-//! Dest dedicated Nix SSD: inspect, format-blank, sync-onto, cutover-direct,
-//! cleanup-hdd-nix.
+//! Dest dedicated Nix SSD and home/var pool CLI: inspect, format-blank,
+//! sync-onto, sync-trees, cutover-direct, cleanup-hdd-nix,
+//! cleanup-shadowed-root.
 //!
 //! This library plans argv and guards. Tests never format dest `/dev/sda`,
-//! never rsync dest live `/nix`, never bind-mount dest live `/nix`, and
-//! never run dest live cutover or dest live cleanup.
+//! `/dev/sdc`, or `/dev/sdd`, never rsync dest live `/nix` `/home` `/var`,
+//! never bind-mount dest live `/nix`, and never run dest live cutover or
+//! dest live cleanup.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use inspect::live_inspect_layout;
+use inspect::{default_label_for_by_id, live_inspect_layout};
+use sync_trees::{default_mount_for_pool, parse_pool_kind, run_sync_trees};
 
 pub const NIX_SRC: &str = "/nix/";
 pub const HDD_ROOT: &str = "/mnt/hdd";
@@ -23,35 +26,59 @@ pub const CUTOVER_DIRECT_LINE: &str =
     "Hunter writes UUID into host-local hardware, just deploy surmount-2, reboot";
 
 mod cleanup_hdd_nix;
+mod cleanup_shadowed_root;
 mod fail_closed;
 mod format_blank;
 mod inspect;
 mod sync_onto;
+mod sync_trees;
 pub use cleanup_hdd_nix::{cleanup_hdd_nix_guard, mountinfo_root_for, mounts_fields};
+pub use cleanup_shadowed_root::{
+    delete_shadowed_contents, shadowed_root_bind_argv, shadowed_root_st_dev_guard,
+};
 pub use fail_closed::{
     ACTIVATABLE_GCROOT, CUTOVER_PASS_LINE, TOPLEVEL_GCROOT, cutover_fail_closed,
 };
-pub use format_blank::{EXT4_LABEL, mkfs_ext4_argv, sfdisk_script};
-pub use inspect::{DEST_NIX_SSD_BY_ID, InspectLayout, inspect_disk};
+pub use format_blank::{
+    EXT4_LABEL, FormatPlan, format_blank_plan, mkfs_ext4_argv, sfdisk_script, sfdisk_script_for,
+};
+pub use inspect::{
+    DEST_HDD_SSD_BY_ID, DEST_HOME_SSD_BY_ID, DEST_NIX_SSD_BY_ID, DEST_ROOT_SSD_BY_ID,
+    DEST_SPARE_SSD_BY_ID, DEST_VAR_SSD_BY_ID, GPT_LINUX_FS_GUID, HOME_LABEL, InspectLayout,
+    InspectStatus, PartitionProbe, VAR_LABEL, inspect_disk, inspect_target,
+};
 pub use sync_onto::{PROVISION_MOUNT, rsync_onto_argv, sync_mount_allowed, sync_onto_fail_closed};
+pub use sync_trees::{
+    HOME_PROVISION_MOUNT, PoolKind, VAR_PROVISION_MOUNT, harden_secrets, set_tmp_mode,
+    sync_trees_mount_allowed, sync_trees_rsync_argv,
+};
 
 pub const USAGE: &str = "\
 Usage:
-  dest-nix-hdd-cutover inspect [--by-id BY-ID]
-  dest-nix-hdd-cutover format-blank [--by-id BY-ID]
+  dest-nix-hdd-cutover inspect [--by-id BY-ID] [--expect-label LABEL]
+  dest-nix-hdd-cutover format-blank [--by-id BY-ID] [--label LABEL]
   dest-nix-hdd-cutover sync-onto [--mount MOUNT] [--require-path STORE-PATH]...
+  dest-nix-hdd-cutover sync-trees --pool home|var [--mount MOUNT]
   dest-nix-hdd-cutover cutover-direct
   dest-nix-hdd-cutover cleanup-hdd-nix
+  dest-nix-hdd-cutover cleanup-shadowed-root
   dest-nix-hdd-cutover --help
 
-Inspect a dedicated dest /nix SSD by /dev/disk/by-id. format-blank GPT
-one partition and ext4 label surmount-nix after inspect. sync-onto rsyncs
-live /nix/ onto --mount (default /mnt/nix-provision, not under /mnt/hdd/nix).
-cutover-direct prints: Hunter writes UUID into host-local hardware, just
-deploy surmount-2, reboot. It does not bind-mount onto /mnt/hdd and does
-not rewrite host-local. cleanup-hdd-nix deletes /mnt/hdd/nix only after
-live /nix is a dedicated direct mount whose UUID is distinct from dest
-root and dest /mnt/hdd (no bind alias of /mnt/hdd or /mnt/hdd/nix).
+Inspect a dedicated dest SSD by /dev/disk/by-id. Default --by-id is dest
+/nix (sda). format-blank GPT one partition and ext4 --label (default from
+--by-id: surmount-nix, surmount-home, or surmount-var) after inspect.
+sync-onto rsyncs live /nix/ onto --mount (default /mnt/nix-provision, not
+under /mnt/hdd/nix). sync-trees --pool home rsyncs /home then /srv onto
+--mount (default /mnt/home-provision). sync-trees --pool var rsyncs /var
+excluding /run and /lock then /tmp onto --mount (default
+/mnt/var-provision). cutover-direct prints: Hunter writes UUID into
+host-local hardware, just deploy surmount-2, reboot. It does not
+bind-mount onto /mnt/hdd and does not rewrite host-local.
+cleanup-hdd-nix deletes /mnt/hdd/nix only after live /nix is a dedicated
+direct mount whose UUID is distinct from dest root and dest /mnt/hdd
+(no bind alias of /mnt/hdd or /mnt/hdd/nix). cleanup-shadowed-root
+deletes leftover /nix /home /srv /var /tmp on dest root sdf2 after live
+/nix and /var differ from root.
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,8 +87,10 @@ pub enum Phase {
     Inspect,
     FormatBlank,
     SyncOnto,
+    SyncTrees,
     CutoverDirect,
     CleanupHddNix,
+    CleanupShadowedRoot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +99,9 @@ pub struct Args {
     pub by_id: String,
     pub mount: PathBuf,
     pub require_paths: Vec<PathBuf>,
+    pub expect_label: Option<String>,
+    pub label: String,
+    pub pool: Option<PoolKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,13 +135,16 @@ where
     let rest: Vec<String> = iter.map(|s| s.as_ref().to_string()).collect();
     if rest.is_empty() {
         return Err(Error::msg(
-            "subcommand required: inspect | format-blank | sync-onto | cutover-direct | cleanup-hdd-nix",
+            "subcommand required: inspect | format-blank | sync-onto | sync-trees | cutover-direct | cleanup-hdd-nix | cleanup-shadowed-root",
         ));
     }
     let mut phase = None;
     let mut by_id = None;
     let mut mount = None;
     let mut require_paths = Vec::new();
+    let mut expect_label = None;
+    let mut label = None;
+    let mut pool = None;
     let mut i = 0;
     while i < rest.len() {
         let tok = rest[i].as_str();
@@ -119,6 +154,9 @@ where
                     || by_id.is_some()
                     || mount.is_some()
                     || !require_paths.is_empty()
+                    || expect_label.is_some()
+                    || label.is_some()
+                    || pool.is_some()
                 {
                     return Err(Error::msg(format!("unexpected arguments: {tok}")));
                 }
@@ -127,8 +165,10 @@ where
             "inspect" => set_phase(&mut phase, Phase::Inspect)?,
             "format-blank" => set_phase(&mut phase, Phase::FormatBlank)?,
             "sync-onto" => set_phase(&mut phase, Phase::SyncOnto)?,
+            "sync-trees" => set_phase(&mut phase, Phase::SyncTrees)?,
             "cutover-direct" => set_phase(&mut phase, Phase::CutoverDirect)?,
             "cleanup-hdd-nix" => set_phase(&mut phase, Phase::CleanupHddNix)?,
+            "cleanup-shadowed-root" => set_phase(&mut phase, Phase::CleanupShadowedRoot)?,
             "--by-id" => {
                 i += 1;
                 let Some(v) = rest.get(i) else {
@@ -156,6 +196,36 @@ where
                 };
                 require_paths.push(PathBuf::from(v));
             }
+            "--expect-label" => {
+                i += 1;
+                let Some(v) = rest.get(i) else {
+                    return Err(Error::msg("--expect-label requires a value"));
+                };
+                if expect_label.is_some() {
+                    return Err(Error::msg("duplicate --expect-label"));
+                }
+                expect_label = Some(v.clone());
+            }
+            "--label" => {
+                i += 1;
+                let Some(v) = rest.get(i) else {
+                    return Err(Error::msg("--label requires a value"));
+                };
+                if label.is_some() {
+                    return Err(Error::msg("duplicate --label"));
+                }
+                label = Some(v.clone());
+            }
+            "--pool" => {
+                i += 1;
+                let Some(v) = rest.get(i) else {
+                    return Err(Error::msg("--pool requires a value"));
+                };
+                if pool.is_some() {
+                    return Err(Error::msg("duplicate --pool"));
+                }
+                pool = Some(parse_pool_kind(v)?);
+            }
             other if let Some(v) = other.strip_prefix("--by-id=") => {
                 if by_id.is_some() {
                     return Err(Error::msg("duplicate --by-id"));
@@ -171,6 +241,24 @@ where
             other if let Some(v) = other.strip_prefix("--require-path=") => {
                 require_paths.push(PathBuf::from(v));
             }
+            other if let Some(v) = other.strip_prefix("--expect-label=") => {
+                if expect_label.is_some() {
+                    return Err(Error::msg("duplicate --expect-label"));
+                }
+                expect_label = Some(v.to_string());
+            }
+            other if let Some(v) = other.strip_prefix("--label=") => {
+                if label.is_some() {
+                    return Err(Error::msg("duplicate --label"));
+                }
+                label = Some(v.to_string());
+            }
+            other if let Some(v) = other.strip_prefix("--pool=") => {
+                if pool.is_some() {
+                    return Err(Error::msg("duplicate --pool"));
+                }
+                pool = Some(parse_pool_kind(v)?);
+            }
             other if other.starts_with('-') => {
                 return Err(Error::msg(format!("unknown flag: {other}")));
             }
@@ -182,7 +270,7 @@ where
     }
     let Some(phase) = phase else {
         return Err(Error::msg(
-            "subcommand required: inspect | format-blank | sync-onto | cutover-direct | cleanup-hdd-nix",
+            "subcommand required: inspect | format-blank | sync-onto | sync-trees | cutover-direct | cleanup-hdd-nix | cleanup-shadowed-root",
         ));
     };
     if by_id.is_some() && phase != Phase::Inspect && phase != Phase::FormatBlank {
@@ -190,22 +278,48 @@ where
             "--by-id is only valid with inspect | format-blank",
         ));
     }
-    if mount.is_some() && phase != Phase::SyncOnto {
-        return Err(Error::msg("--mount is only valid with sync-onto"));
+    if expect_label.is_some() && phase != Phase::Inspect {
+        return Err(Error::msg("--expect-label is only valid with inspect"));
+    }
+    if label.is_some() && phase != Phase::FormatBlank {
+        return Err(Error::msg("--label is only valid with format-blank"));
+    }
+    if pool.is_some() && phase != Phase::SyncTrees {
+        return Err(Error::msg("--pool is only valid with sync-trees"));
+    }
+    if mount.is_some() && phase != Phase::SyncOnto && phase != Phase::SyncTrees {
+        return Err(Error::msg(
+            "--mount is only valid with sync-onto | sync-trees",
+        ));
     }
     if !require_paths.is_empty() && phase != Phase::SyncOnto {
         return Err(Error::msg("--require-path is only valid with sync-onto"));
     }
+    if phase == Phase::SyncTrees && pool.is_none() {
+        return Err(Error::msg("sync-trees --pool is required"));
+    }
     let by_id = by_id.unwrap_or_else(|| DEST_NIX_SSD_BY_ID.to_string());
-    let mount = mount.unwrap_or_else(|| PathBuf::from(PROVISION_MOUNT));
+    let label = label.unwrap_or_else(|| default_label_for_by_id(&by_id).to_string());
+    let mount = match (phase, pool) {
+        (Phase::SyncTrees, Some(p)) => {
+            mount.unwrap_or_else(|| PathBuf::from(default_mount_for_pool(p)))
+        }
+        _ => mount.unwrap_or_else(|| PathBuf::from(PROVISION_MOUNT)),
+    };
     if phase == Phase::SyncOnto {
         sync_mount_allowed(&mount)?;
+    }
+    if phase == Phase::SyncTrees {
+        sync_trees_mount_allowed(&mount)?;
     }
     Ok(Args {
         phase,
         by_id,
         mount,
         require_paths,
+        expect_label,
+        label,
+        pool,
     })
 }
 
@@ -251,8 +365,12 @@ pub fn builder_comms(proc_root: &Path) -> Result<Vec<String>, std::io::Error> {
 
 pub fn preflight_builders(phase: Phase, comms: &[String]) -> Result<(), Error> {
     match phase {
-        Phase::Help | Phase::Inspect | Phase::SyncOnto | Phase::CutoverDirect => Ok(()),
-        Phase::FormatBlank | Phase::CleanupHddNix => {
+        Phase::Help
+        | Phase::Inspect
+        | Phase::SyncOnto
+        | Phase::SyncTrees
+        | Phase::CutoverDirect => Ok(()),
+        Phase::FormatBlank | Phase::CleanupHddNix | Phase::CleanupShadowedRoot => {
             if comms.is_empty() {
                 Ok(())
             } else {
@@ -419,16 +537,23 @@ pub fn run(args: Args) -> Result<(), Error> {
         }
         Phase::Inspect => {
             let layout = live_inspect_layout()?;
-            inspect_disk(&layout, &args.by_id)?;
-            println!("inspect ok {}", args.by_id);
-            Ok(())
+            match inspect_target(&layout, &args.by_id, args.expect_label.as_deref())? {
+                InspectStatus::Unused => {
+                    println!("inspect ok {}", args.by_id);
+                    Ok(())
+                }
+                InspectStatus::Idempotent { uuid } => {
+                    println!("{uuid}");
+                    Ok(())
+                }
+            }
         }
         Phase::FormatBlank => {
             let comms =
                 builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
             preflight_builders(Phase::FormatBlank, &comms)?;
             let layout = live_inspect_layout()?;
-            let uuid = format_blank::run_format_blank(&layout, &args.by_id)?;
+            let uuid = format_blank::run_format_blank(&layout, &args.by_id, &args.label)?;
             println!("{uuid}");
             Ok(())
         }
@@ -447,6 +572,15 @@ pub fn run(args: Args) -> Result<(), Error> {
             )?;
             Ok(())
         }
+        Phase::SyncTrees => {
+            let comms =
+                builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
+            preflight_builders(Phase::SyncTrees, &comms)?;
+            let pool = args
+                .pool
+                .ok_or_else(|| Error::msg("sync-trees --pool is required"))?;
+            run_sync_trees(pool, &args.mount)
+        }
         Phase::CutoverDirect => {
             println!("{CUTOVER_DIRECT_LINE}");
             Ok(())
@@ -456,6 +590,12 @@ pub fn run(args: Args) -> Result<(), Error> {
                 builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
             preflight_builders(Phase::CleanupHddNix, &comms)?;
             cleanup_hdd_nix::run_cleanup_hdd_nix()
+        }
+        Phase::CleanupShadowedRoot => {
+            let comms =
+                builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
+            preflight_builders(Phase::CleanupShadowedRoot, &comms)?;
+            cleanup_shadowed_root::run_cleanup_shadowed_root()
         }
     }
 }
