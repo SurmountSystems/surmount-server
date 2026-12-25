@@ -43,7 +43,7 @@ let
   # nixbuilder login profile only. Not nix-daemon Environment and not the
   # sandbox PATH (derivations keep their own stdenv). pkgs.gcc is wrapCC
   # (bin/cc, bin/c++). clang-unwrapped, not pkgs.clang, because the wrapped
-  # clang also ships cc. Lean is nix/packages/lean4.nix (v4.35.0),
+  # clang also ships cc. Lean is nix/packages/lean4.nix (v4.37.1),
   # not pkgs.lean4 from this nixpkgs (4.29.1) and not an elan pin.
   gccBin = pkgs.gcc;
   clangBin = pkgs.llvmPackages.clang-unwrapped;

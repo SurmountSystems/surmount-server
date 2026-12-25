@@ -45,7 +45,7 @@
     # 2.9.0 source build; cargoHash is set to
     # sha256-hlB0N4mU5xeIcYjAuScgXMlQ283sr7nLUvmgWBM8Ji0=).
     # Builder-login Lean is NOT pkgs.lean4 from this channel.
-    # See nix/packages/lean4.nix (official release v4.35.0).
+    # See nix/packages/lean4.nix (official release v4.37.1).
     # Inner deploy Nix stays 2.36.0.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable-small";
 
@@ -308,7 +308,7 @@
         surmount-secrets-install = self.packages.${system}.surmount-secrets-install;
         surmount-secrets-prompt = self.packages.${system}.surmount-secrets-prompt;
         surmount-rekey = self.packages.${system}.surmount-rekey;
-        # Official Lean 4.35.0 linux x86_64. Not channel pkgs.lean4.
+        # Official Lean 4.37.1 linux x86_64. Not channel pkgs.lean4.
         surmount-lean4 = self.packages.${system}.surmount-lean4;
         # Crane lzbt-systemd on rustc 1.100.1. Not lanzaboote rust-overlay 1.98.1.
         lzbt-systemd = self.packages.${system}.lzbt-systemd;
@@ -750,7 +750,7 @@
           # Mutinynet-only bitcoind. Does not replace pkgs.bitcoind.
           # testnet3 and testnet4 stay on the stock 32.1 package.
           bitcoind-mutinynet = pkgs.callPackage ./nix/packages/bitcoind-mutinynet.nix { };
-          # Official Lean v4.35.0 linux x86_64 release. Not pkgs.lean4.
+          # Official Lean v4.37.1 linux x86_64 release. Not pkgs.lean4.
           surmount-lean4 = pkgs.callPackage ./nix/packages/lean4.nix { };
           # Crane source-build of lanzaboote lzbt-systemd on rustc 1.100.1.
           # stub EFI stays the lanzaboote flake package. Do not use that
