@@ -522,6 +522,11 @@ pub fn run_surmount_2_pipeline(
         env: vec![("NIX_CONFIG".into(), "builders =".into())],
         ..Cmd::default()
     };
+    checked(
+        exec,
+        &t.bash("mkdir -p -- /run/deploy-rs"),
+        "mkdir /run/deploy-rs",
+    )?;
     let code = exec.stream(&run)?;
     drop(temps);
     if code != 0 {

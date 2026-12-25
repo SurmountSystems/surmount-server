@@ -155,6 +155,10 @@ let
       || countInfix "magicRollback = false" nodeText != 0
     then
       "nodes.mail-vps and profiles.system magicRollback must both be true"
+    else if countInfix ''tempPath = "/run/deploy-rs"'' mailNodeText != 1 then
+      "nodes.mail-vps must set tempPath = \"/run/deploy-rs\" once"
+    else if countInfix ''tempPath = "/run/deploy-rs"'' s2NodeText != 1 then
+      "nodes.surmount-2 must set tempPath = \"/run/deploy-rs\" once"
     else if !hasInfix "nodes.mail-vps" nodeText then
       "deploy.nodes.mail-vps is absent"
     else if !hasInfix ''hostname = "surmount-1"'' nodeText then
@@ -305,6 +309,10 @@ let
         if node ? magicRollback then node.magicRollback else throw "nodes.mail-vps.magicRollback is absent";
       nodeAuto =
         if node ? autoRollback then node.autoRollback else throw "nodes.mail-vps.autoRollback is absent";
+      # Node tempPath only. Do not force profiles.system.path.
+      nodeTemp = if node ? tempPath then node.tempPath else throw "nodes.mail-vps.tempPath is absent";
+      s2 = deploy.nodes.surmount-2 or (throw "deploy.nodes.surmount-2 is absent");
+      s2Temp = if s2 ? tempPath then s2.tempPath else throw "nodes.surmount-2.tempPath is absent";
     in
     if magicRollback != true then
       throw "profiles.system.magicRollback must be true"
@@ -314,6 +322,10 @@ let
       throw "nodes.mail-vps.magicRollback must be true"
     else if nodeAuto != true then
       throw "nodes.mail-vps.autoRollback must be true"
+    else if nodeTemp != "/run/deploy-rs" then
+      throw "nodes.mail-vps.tempPath must be /run/deploy-rs"
+    else if s2Temp != "/run/deploy-rs" then
+      throw "nodes.surmount-2.tempPath must be /run/deploy-rs"
     else if node.hostname or "" != "surmount-1" then
       throw "nodes.mail-vps.hostname must be surmount-1"
     else if node.sshUser or "" != "root" then

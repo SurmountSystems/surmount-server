@@ -731,7 +731,7 @@ pub fn preflight_script(activatable: &str) -> String {
 [ -e "$activatable/bin/switch-to-configuration" ] || {{ echo "deploy-preflight: candidate has no bin/switch-to-configuration" >&2; exit 1; }}
 current=/nix/var/nix/profiles/system
 [ -e "$current" ] || {{ echo "deploy-preflight: current system profile is missing" >&2; exit 1; }}
-if [ ! -e "$current/bin/deploy-rs-activate" ] && [ ! -e "$current/bin/switch-to-configuration" ]; then
+if [ ! -e "$current/deploy-rs-activate" ] && [ ! -e "$current/bin/switch-to-configuration" ]; then
   echo "deploy-preflight: current system profile cannot be reactivated (no deploy-rs-activate and no bin/switch-to-configuration)" >&2
   exit 1
 fi
@@ -872,6 +872,8 @@ pub fn deploy_rs_args(
         "--remote-build".to_string(),
         "--ssh-opts".to_string(),
         target.ssh_opts().join(" "),
+        "--temp-path".to_string(),
+        "/run/deploy-rs".to_string(),
         format!("path:{}#mail-vps", stage.display()),
     ];
     if mode == DeployMode::DryRun {
@@ -1478,6 +1480,11 @@ pub fn run_pipeline(
         ..Cmd::default()
     };
     run.env.push(("NIX_CONFIG".into(), "builders =".into()));
+    checked(
+        exec,
+        &t.bash("mkdir -p -- /run/deploy-rs"),
+        "mkdir /run/deploy-rs",
+    )?;
     let code = exec.stream(&run)?;
     drop(temps);
     if code != 0 {

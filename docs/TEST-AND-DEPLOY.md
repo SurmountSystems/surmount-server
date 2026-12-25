@@ -235,6 +235,11 @@ separately. Do not tell agents to run eight sequential
 `nix eval --raw --file`. Horizon named evals in the next section stay
 horizon.
 
+Dest dest-eval token `deploy-rs-temp-path-ok` asserts `tempPath` is
+`/run/deploy-rs`. Cargo pipeline argv includes `--temp-path /run/deploy-rs`,
+runs `mkdir -p -- /run/deploy-rs` before deploy-rs, and inspects
+profile-root `deploy-rs-activate`.
+
 ---
 
 ## 2. Named flake eval (agent; no rustc on this laptop)

@@ -16,6 +16,7 @@ const FLAKE: &str = include_str!("../../../flake.nix");
 const APPS: &str = include_str!("../../../nix/just-recipe-apps.nix");
 const PACKAGE: &str = include_str!("../../../nix/packages/surmount-deploy-host.nix");
 const PIPELINE: &str = include_str!("../src/deploy_pipeline.rs");
+const SURMOUNT2: &str = include_str!("../src/deploy_surmount_2.rs");
 const BATCH_02: &str = include_str!("../src/recipe_batch_02.rs");
 
 /// Unsigned vendor cargo pulled onto horizon by offloading the
@@ -198,6 +199,62 @@ fn deploy_and_dry_run_differ_only_in_dry_activate() {
 }
 
 #[test]
+fn deploy_rs_args_passes_temp_path_run_deploy_rs() {
+    let args = fn_body("deploy_rs_args");
+    assert!(
+        args.contains("\"--temp-path\""),
+        "deploy_rs_args must pass --temp-path: {args}"
+    );
+    assert!(
+        args.contains("\"/run/deploy-rs\""),
+        "deploy_rs_args must pass /run/deploy-rs: {args}"
+    );
+    assert!(
+        !args.contains("\"/tmp\""),
+        "deploy_rs_args must not default temp-path to /tmp: {args}"
+    );
+}
+
+#[test]
+fn run_pipeline_mkdirs_run_deploy_rs_before_deploy() {
+    let run = fn_body("run_pipeline");
+    let mkdir = run
+        .find("mkdir -p -- /run/deploy-rs")
+        .expect("run_pipeline must mkdir -p -- /run/deploy-rs");
+    let stream = run
+        .find("exec.stream(&run)?")
+        .expect("run_pipeline must stream deploy-rs");
+    assert!(
+        mkdir < stream,
+        "mkdir /run/deploy-rs must run before exec.stream of deploy-rs"
+    );
+    let s2 = code(SURMOUNT2.split("#[cfg(test)]").next().unwrap_or(SURMOUNT2));
+    let s2_mkdir = s2
+        .find("mkdir -p -- /run/deploy-rs")
+        .expect("run_surmount_2_pipeline must mkdir -p -- /run/deploy-rs");
+    let s2_stream = s2
+        .find("exec.stream(&run)?")
+        .expect("run_surmount_2_pipeline must stream deploy-rs");
+    assert!(
+        s2_mkdir < s2_stream,
+        "surmount-2 mkdir /run/deploy-rs must run before exec.stream of deploy-rs"
+    );
+}
+
+#[test]
+fn preflight_uses_profile_root_deploy_rs_activate() {
+    let p = pipeline();
+    assert!(
+        p.contains("$current/deploy-rs-activate"),
+        "preflight must look at profile-root deploy-rs-activate: {p}"
+    );
+    assert!(
+        !p.contains("$current/bin/deploy-rs-activate"),
+        "preflight must not look at bin/deploy-rs-activate: {p}"
+    );
+}
+
+#[test]
 fn run_pipeline_keeps_every_step_in_order() {
     let run = fn_body("run_pipeline");
     let order = [
@@ -219,6 +276,7 @@ fn run_pipeline_keeps_every_step_in_order() {
         "\"eval\", \"--builders\", \"\", \"--raw\"",
         "\"build\",\n        \"--builders\",\n        \"\",",
         "deploy_rs_args(mode, t, &stage, &cfg.extra)",
+        "mkdir -p -- /run/deploy-rs",
         "exec.stream(&run)?",
     ];
     let mut at = 0;

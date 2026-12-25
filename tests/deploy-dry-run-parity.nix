@@ -202,6 +202,10 @@ let
     ++
       need pipeline "format!(\"path:{stage_s}#packages.{nix_system}.deploy-rs\")"
         "deploy-rs is realized on horizon from the staged path flake"
+    ++ need rsArgs "\"--temp-path\"" "deploy_rs_args must pass --temp-path"
+    ++ need rsArgs "\"/run/deploy-rs\"" "deploy_rs_args must pass /run/deploy-rs"
+    ++ forbid rsArgs "\"/tmp\"" "deploy_rs_args must not default temp-path to /tmp"
+    ++ need pipeline "mkdir -p -- /run/deploy-rs" "pipeline must mkdir /run/deploy-rs before deploy-rs"
     ++
       need pipeline "(\"NIX_CONFIG\".into(), \"builders =\".into())"
         "deploy-rs runs with builders = (no offload)"

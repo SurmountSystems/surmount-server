@@ -44,6 +44,7 @@
   ../modules/perf-tools.nix
   ../modules/scram.nix
   ../modules/systemd-mount-namespace-off.nix
+  ../modules/deploy-rs-run-dir.nix
   ./mail-vps-disable-cinnamon.nix
   # dest is x86-64-v4 and still advertises gccarch-x86-64-v3 so it can build mail-vps.
   ../modules/mail-host-cpu.nix

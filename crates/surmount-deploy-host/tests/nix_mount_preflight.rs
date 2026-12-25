@@ -613,6 +613,30 @@ fn nix_mount_preflight_still_runs_in_both_dry_run_and_deploy() {
             "must keep auto-rollback flags; do not add --no-auto-rollback: {:?}",
             deploy_cmd.args
         );
+        let mkdir = cmds
+            .iter()
+            .position(|c| text(c).contains("mkdir -p -- /run/deploy-rs"))
+            .expect("mkdir -p -- /run/deploy-rs before deploy-rs");
+        assert!(
+            mkdir < deploy_rs,
+            "{mode:?}: mkdir /run/deploy-rs must run before deploy-rs"
+        );
+        let tp = deploy_cmd
+            .args
+            .iter()
+            .position(|a| a == "--temp-path")
+            .expect("--temp-path");
+        assert_eq!(
+            deploy_cmd.args.get(tp + 1).map(String::as_str),
+            Some("/run/deploy-rs"),
+            "{mode:?}: --temp-path must be /run/deploy-rs: {:?}",
+            deploy_cmd.args
+        );
+        assert!(
+            !deploy_cmd.args.iter().any(|a| a == "/tmp"),
+            "{mode:?}: deploy-rs argv must not pass /tmp: {:?}",
+            deploy_cmd.args
+        );
         assert!(
             !script.contains("runtime-closure-preflight"),
             "nix_mount_preflight must not steal runtime_closure_preflight: {script}"
@@ -642,7 +666,7 @@ impl Exec for DeployRsFail {
                  ROLLBACK_EXIT=1\n\
                  BACKING_NIX_EXISTS=0 /mnt/hdd/nix/store/nnnn0000000000000000000000000001-nix-2.36.0/bin/nix\n\
                  BACKING_PROFILE_EXISTS=1 /mnt/hdd/nix/store/pppp0000000000000000000000000001-nixos-system-surmount-2\n\
-                 BACKING_ACTIVATE_EXISTS=0 /mnt/hdd/nix/store/pppp0000000000000000000000000001-nixos-system-surmount-2/bin/deploy-rs-activate\n\
+                 BACKING_ACTIVATE_EXISTS=0 /mnt/hdd/nix/store/pppp0000000000000000000000000001-nixos-system-surmount-2/deploy-rs-activate\n\
                  LIVE_NIX_SOURCE=/mnt/hdd/nix\n\
                  BOOTABLE_NIX=0\n",
             ));
@@ -932,4 +956,47 @@ fn pipeline_refuses_bind_alias_and_does_not_sync_onto_mnt_hdd_nix() {
             "{mode:?}: bind alias must not emit dest-nix-hdd-cutover sync-onto: {texts:#?}"
         );
     }
+}
+
+const PREFLIGHT_SRC: &str = include_str!("../src/nix_mount_preflight.rs");
+const PIPELINE_SRC: &str = include_str!("../src/deploy_pipeline.rs");
+
+#[test]
+fn rollback_inspect_uses_profile_root_deploy_rs_activate() {
+    assert!(
+        PREFLIGHT_SRC.contains("prev.join(\"deploy-rs-activate\")"),
+        "missing_paths must look at profile-root deploy-rs-activate"
+    );
+    assert!(
+        !PREFLIGHT_SRC.contains("prev.join(\"bin/deploy-rs-activate\")"),
+        "missing_paths must not look at bin/deploy-rs-activate"
+    );
+    assert!(
+        PREFLIGHT_SRC.contains("$prev/deploy-rs-activate"),
+        "rollback inspect must grep $prev/deploy-rs-activate"
+    );
+    assert!(
+        !PREFLIGHT_SRC.contains("$prev/bin/deploy-rs-activate"),
+        "rollback inspect must not grep $prev/bin/deploy-rs-activate"
+    );
+    assert!(
+        PREFLIGHT_SRC.contains("$pb/deploy-rs-activate"),
+        "missing-path remote script must report $pb/deploy-rs-activate"
+    );
+    assert!(
+        !PREFLIGHT_SRC.contains("$pb/bin/deploy-rs-activate"),
+        "missing-path remote script must not report $pb/bin/deploy-rs-activate"
+    );
+    assert!(
+        PREFLIGHT_SRC.contains("bin/switch-to-configuration"),
+        "switch-to-configuration stays under bin/"
+    );
+    assert!(
+        PIPELINE_SRC.contains("$current/deploy-rs-activate"),
+        "preflight must look at $current/deploy-rs-activate"
+    );
+    assert!(
+        !PIPELINE_SRC.contains("$current/bin/deploy-rs-activate"),
+        "preflight must not look at $current/bin/deploy-rs-activate"
+    );
 }

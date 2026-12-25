@@ -16,6 +16,7 @@
     ];
     autoRollback = true;
     magicRollback = true;
+    tempPath = "/run/deploy-rs";
     profiles.system = {
       user = "root";
       autoRollback = true;
@@ -39,6 +40,7 @@
     ];
     autoRollback = true;
     magicRollback = true;
+    tempPath = "/run/deploy-rs";
     profiles.system = {
       user = "root";
       autoRollback = true;

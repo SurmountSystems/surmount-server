@@ -423,7 +423,7 @@ fn missing_under_backing(layout: &NixMountPreflightLayout) -> Vec<String> {
     );
     let prev = backing_path(&layout.backing, &layout.previous_profile_store);
     let switch = prev.join("bin/switch-to-configuration");
-    let activate = prev.join("bin/deploy-rs-activate");
+    let activate = prev.join("deploy-rs-activate");
     if !switch.exists() && !activate.exists() {
         missing_paths.push(switch.display().to_string());
         missing_paths.push(activate.display().to_string());
@@ -698,9 +698,9 @@ else
   prev=$(readlink -f /nix/var/nix/profiles/system 2>/dev/null || true)
   if [ -n "$prev" ]; then
     pb=$(under "$prev")
-    if [ ! -e "$pb/bin/switch-to-configuration" ] && [ ! -e "$pb/bin/deploy-rs-activate" ]; then
+    if [ ! -e "$pb/bin/switch-to-configuration" ] && [ ! -e "$pb/deploy-rs-activate" ]; then
       echo "$pb/bin/switch-to-configuration"
-      echo "$pb/bin/deploy-rs-activate"
+      echo "$pb/deploy-rs-activate"
     fi
   fi
 fi
@@ -719,8 +719,8 @@ live=$(findmnt -n -o SOURCE /nix 2>/dev/null || true)
 echo "LIVE_NIX_SOURCE=$live"
 prev=$(readlink -f /nix/var/nix/profiles/system 2>/dev/null || true)
 cmd="$prev/bin/switch-to-configuration switch"
-if [ -n "$prev" ] && [ -x "$prev/bin/deploy-rs-activate" ] && [ ! -x "$prev/bin/switch-to-configuration" ]; then
-  cmd="$prev/bin/deploy-rs-activate"
+if [ -n "$prev" ] && [ -x "$prev/deploy-rs-activate" ] && [ ! -x "$prev/bin/switch-to-configuration" ]; then
+  cmd="$prev/deploy-rs-activate"
 fi
 echo "ROLLBACK_COMMAND=$cmd"
 nixp=$(readlink -f /run/current-system/sw/bin/nix 2>/dev/null || true)
@@ -734,7 +734,7 @@ if [ -n "$prev" ] && [ -e "$prev" ]; then
 else
   echo "BACKING_PROFILE_EXISTS=0 ${prev:-}"
 fi
-act="$prev/bin/deploy-rs-activate"
+act="$prev/deploy-rs-activate"
 if [ -n "$prev" ] && [ -e "$act" ]; then
   echo "BACKING_ACTIVATE_EXISTS=1 $act"
 else
@@ -747,7 +747,7 @@ fi
 if [ -z "$nixp" ] || [ ! -e "$nixp" ]; then
   bootable=0
 fi
-if [ -z "$prev" ] || { [ ! -e "$prev/bin/switch-to-configuration" ] && [ ! -e "$prev/bin/deploy-rs-activate" ]; }; then
+if [ -z "$prev" ] || { [ ! -e "$prev/bin/switch-to-configuration" ] && [ ! -e "$prev/deploy-rs-activate" ]; }; then
   bootable=0
 fi
 echo "BOOTABLE_NIX=$bootable"

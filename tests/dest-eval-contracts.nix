@@ -10,8 +10,14 @@
 # tests/surmount-2-nix-store-signing.nix is optionalToken (pathExists).
 # When that file exists, load it. A throw is a red dest-eval (TDD until
 # dest signing product lands). Do not tryEval-swallow.
+# tests/deploy-rs-temp-path.nix is a required toToken load, not optionalToken.
 # Named dest dest-eval contract in tests/surmount-2-nix-store-signing.nix:
 # surmount_2_nix_store_signing_ok_dest_secret_key_files_host_path
+# Named dest dest-eval contracts in tests/deploy-rs-temp-path.nix:
+# deploy_rs_temp_path_ok_mail_vps_is_run_deploy_rs
+# deploy_rs_temp_path_ok_surmount_2_is_run_deploy_rs
+# deploy_rs_temp_path_ok_public_dest_fs_does_not_shadow
+# deploy_rs_temp_path_ok_tmp_var_fixture_does_not_shadow
 # Named dest dest-eval contracts in tests/nix-mount-preflight.nix:
 # nix_mount_preflight_ok_public_config_skips_when_no_nix
 # nix_mount_preflight_ok_rejects_bind_alias_fixture
@@ -110,6 +116,7 @@ let
   ssdLayout = toToken (load ./surmount-2-ssd-layout.nix);
   headlessZero = toToken (load ./runtime-headless-zero.nix);
   storeSigning = optionalToken ./surmount-2-nix-store-signing.nix;
+  deployRsTempPath = toToken (load ./deploy-rs-temp-path.nix);
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -131,6 +138,7 @@ let
     ssdLayout
     headlessZero
     storeSigning
+    deployRsTempPath
   ];
 in
 builtins.concatStringsSep " " parts

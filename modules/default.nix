@@ -54,5 +54,6 @@
     ./mail-host-cpu.nix
     ./mail-host-rust-cpu.nix
     ./systemd-mount-namespace-off.nix
+    ./deploy-rs-run-dir.nix
   ];
 }
