@@ -15,8 +15,9 @@
 # xz_url = https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-linux-gnu.tar.xz
 # xz_hash (sha256 hex) = e4b015cbd2cc8abd44ab79e97f813e9f6053069ef1cb3093829d2f25e1a6baed
 # Nix fetchurl SRI of that hex: sha256-5LAVy9LMir1Eq3npf4E+n2BTBp7xyzCTgp0vJeGmuu0=
-# Copy only librustc_driver and libLLVM. Do not copy rustlib/etc python
-# pretty printers. Do not wrap hydra cargo on cargo-clippy PATH.
+# Copy only librustc_driver and libLLVM. Symlink official rustc rustlib
+# for std. Do not copy rustlib/etc python pretty printers. Do not wrap
+# hydra cargo on cargo-clippy PATH. Do not wrap clippy-driver --sysroot.
 #
 # patchelf is the binary. A python ELF hook is refused.
 {
@@ -26,10 +27,12 @@
   fetchurl,
   patchelf,
   zlib,
+  callPackage,
   ...
 }:
 
 let
+  officialRustc = callPackage ./official-dist-rustc-1.101.0.nix { };
   rustcLibSrc =
     if stdenvNoCC.hostPlatform.system != "x86_64-linux" then
       throw "official dist clippy 1.101.0: x86_64-unknown-linux-gnu tarball only (got ${stdenvNoCC.hostPlatform.system})"
@@ -72,6 +75,15 @@ stdenvNoCC.mkDerivation {
     tar -xJf "$rustcLibSrc" -C "$rustcTmp"
     cp -a "$rustcTmp"/rustc-1.101.0-x86_64-unknown-linux-gnu/rustc/lib/librustc_driver-*.so $out/lib/
     cp -a "$rustcTmp"/rustc-1.101.0-x86_64-unknown-linux-gnu/rustc/lib/libLLVM.so* $out/lib/
+    if [ ! -d "${officialRustc}/lib/rustlib" ]; then
+      echo "official dist clippy 1.101.0: official rustc rustlib missing at ${officialRustc}/lib/rustlib" >&2
+      exit 1
+    fi
+    ln -sfn ${officialRustc}/lib/rustlib "$out/lib/rustlib"
+    if [ ! -d "$out/lib/rustlib" ]; then
+      echo "official dist clippy 1.101.0: $out/lib/rustlib is not a directory after symlink" >&2
+      exit 1
+    fi
     runHook postInstall
   '';
 

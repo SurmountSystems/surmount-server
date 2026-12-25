@@ -1730,6 +1730,62 @@
             else
               pkgs.writeText "official-dist-1.101.0-elf-interpreter-skip" "skip";
 
+          # Attr name cannot contain an unquoted 1.101.0 (Nix parses that as a float).
+          # Unfixed clippy has no lib/rustlib; clippy-driver must fail with E0463 std.
+          "official-dist-1.101.0-clippy-sysroot" =
+            if system == "x86_64-linux" then
+              pkgs.runCommand "official-dist-1.101.0-clippy-sysroot"
+                {
+                  nativeBuildInputs = [ officialDistClippy ];
+                }
+                ''
+                  set -eu
+                  log="$PWD/clippy-driver.log"
+                  : > "$log"
+                  if ! command -v clippy-driver >/dev/null; then
+                    echo "official-dist-1.101.0-clippy-sysroot: clippy-driver missing from PATH" >&2
+                    exit 1
+                  fi
+                  echo "clippy-driver=$(command -v clippy-driver)" >> "$log"
+                  sysroot=$(clippy-driver --print sysroot)
+                  echo "sysroot=$sysroot" >> "$log"
+                  printf '%s\n' \
+                    'pub fn size() -> usize {' \
+                    '    std::mem::size_of::<u8>()' \
+                    '}' \
+                    > lib.rs
+                  status=0
+                  clippy-driver --crate-type lib --emit metadata --edition 2021 lib.rs >> "$log" 2>&1 || status=$?
+                  cat "$log" >&2
+                  if [ "$status" -ne 0 ]; then
+                    echo "official-dist-1.101.0-clippy-sysroot: clippy-driver exited $status" >&2
+                    exit 1
+                  fi
+                  rustlib="$sysroot/lib/rustlib"
+                  if [ -L "$rustlib" ]; then
+                    rustlib=$(readlink -f "$rustlib")
+                  fi
+                  if [ ! -d "$rustlib" ]; then
+                    echo "official-dist-1.101.0-clippy-sysroot: lib/rustlib missing or not a directory under $sysroot" >&2
+                    exit 1
+                  fi
+                  found=0
+                  for f in "$rustlib"/x86_64-unknown-linux-gnu/lib/libstd-*.rlib; do
+                    if [ -f "$f" ]; then
+                      found=1
+                      break
+                    fi
+                  done
+                  if [ "$found" -eq 0 ]; then
+                    echo "official-dist-1.101.0-clippy-sysroot: no x86_64-unknown-linux-gnu/lib/libstd-*.rlib under $rustlib" >&2
+                    exit 1
+                  fi
+                  mkdir -p "$out"
+                  echo ok > "$out/ok"
+                ''
+            else
+              pkgs.writeText "official-dist-1.101.0-clippy-sysroot-skip" "skip";
+
           # Package build (also in ci).
           management-ui = self.packages.${system}.management-ui;
 
