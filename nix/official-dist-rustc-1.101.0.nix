@@ -132,6 +132,44 @@ stdenvNoCC.mkDerivation {
         esac
       fi
     done < "$list"
+    if [ ! -f "$out/bin/rustc" ]; then
+      echo "official dist rustc 1.101.0: $out/bin/rustc missing after ELF interpreter scan" >&2
+      exit 1
+    fi
+    mv "$out/bin/rustc" "$out/bin/rustc.bin"
+    if [ ! -f "$out/bin/rustc.bin" ]; then
+      echo "official dist rustc 1.101.0: $out/bin/rustc.bin missing after mv" >&2
+      exit 1
+    fi
+    {
+      echo '#!/bin/sh'
+      echo "rustc_bin='$out/bin/rustc.bin'"
+      echo 'triple=x86_64-unknown-linux-gnu'
+      echo 'saw_target='
+      echo 'for arg in "$@"; do'
+      echo '  case "$arg" in'
+      echo '    --target=*)'
+      echo '      triple=''${arg#--target=}'
+      echo '      saw_target='
+      echo '      ;;'
+      echo '    --target)'
+      echo '      saw_target=1'
+      echo '      ;;'
+      echo '    *)'
+      echo '      if [ "$saw_target" = 1 ]; then'
+      echo '        triple=$arg'
+      echo '        saw_target='
+      echo '      fi'
+      echo '      ;;'
+      echo '  esac'
+      echo 'done'
+      echo 'if [ "$triple" = x86_64-unknown-linux-gnu ]; then'
+      echo '  exec "$rustc_bin" "$@" -C linker-features=-lld'
+      echo 'else'
+      echo '  exec "$rustc_bin" "$@"'
+      echo 'fi'
+    } > "$out/bin/rustc"
+    chmod +x "$out/bin/rustc"
   '';
 
   passthru = {

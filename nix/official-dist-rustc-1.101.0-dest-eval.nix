@@ -30,6 +30,11 @@ let
     && hasInfix "rustlib" postFixupText
     && hasInfix "gcc-ld" postFixupText
     && hasInfix "rust-lld" postFixupText;
+  # Host-gnu wrap only: linker-features=-lld when --target is
+  # x86_64-unknown-linux-gnu. Do not require -C linker= or cargo LINKER env.
+  hasLinkerFeaturesLld = hasInfix "linker-features=-lld" rustcText;
+  hasHostGnuTargetGate =
+    hasInfix "--target" rustcText && hasInfix "x86_64-unknown-linux-gnu" rustcText;
 in
 if !(builtins.isFunction pkgs.wrapRustcWith) then
   throw "official-dist-rustc-1.101.0-dest-eval: wrapRustcWith is not a function"
@@ -57,6 +62,10 @@ else if rustStdHash != rustStdSri then
   )
 else if !postfixupWalksRustlibBins then
   throw "official_dist_1_101_0_elf_interpreter_ok_rustc_postfixup_walks_rustlib_bins: postFixup must walk $out/bin, $out/lib, $out/libexec ELF files and name rustlib gcc-ld / rust-lld"
+else if !hasLinkerFeaturesLld then
+  throw "official-dist-rustc-1.101.0-dest-eval: source must name linker-features=-lld"
+else if !hasHostGnuTargetGate then
+  throw "official-dist-rustc-1.101.0-dest-eval: source must gate host-gnu --target (x86_64-unknown-linux-gnu)"
 else
   "wrap.version="
   + wrap.version

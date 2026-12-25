@@ -1786,6 +1786,140 @@
             else
               pkgs.writeText "official-dist-1.101.0-clippy-sysroot-skip" "skip";
 
+          # Attr name cannot contain an unquoted 1.101.0 (Nix parses that as a float).
+          # wrapRustcWith rustc plus overlay cargo. Unfixed bundled lld omits
+          # liburcu from RUNPATH on host gnu.
+          "official-dist-1.101.0-rustc-runpath" =
+            if system == "x86_64-linux" then
+              pkgs.runCommand "official-dist-1.101.0-rustc-runpath"
+                {
+                  nativeBuildInputs = [
+                    pkgsRustFloor.rustc
+                    pkgsRustFloor.cargo
+                    pkgs.stdenv.cc
+                    pkgs.patchelf
+                    pkgs.binutils
+                  ];
+                  buildInputs = [ pkgs.liburcu ];
+                }
+                ''
+                  set -eu
+                  log="$PWD/runpath.log"
+                  : > "$log"
+                  liburcu="${pkgs.liburcu}"
+                  echo "liburcu=$liburcu" >> "$log"
+                  if ! command -v rustc >/dev/null; then
+                    echo "official-dist-1.101.0-rustc-runpath: rustc missing from PATH" >&2
+                    cat "$log" >&2
+                    exit 1
+                  fi
+                  if ! command -v cargo >/dev/null; then
+                    echo "official-dist-1.101.0-rustc-runpath: cargo missing from PATH" >&2
+                    cat "$log" >&2
+                    exit 1
+                  fi
+                  echo "rustc=$(command -v rustc)" >> "$log"
+                  echo "cargo=$(command -v cargo)" >> "$log"
+                  rustc -vV >> "$log" 2>&1
+                  cargo -V >> "$log" 2>&1
+                  for triple in x86_64-unknown-linux-musl wasm32-unknown-unknown aarch64-unknown-linux-gnu; do
+                    echo "+ rustc --print cfg --target $triple" >> "$log"
+                    if ! rustc --print cfg --target "$triple" >> "$log" 2>&1; then
+                      echo "official-dist-1.101.0-rustc-runpath: rustc --print cfg --target $triple failed" >&2
+                      cat "$log" >&2
+                      exit 1
+                    fi
+                  done
+                  printf '%s\n' \
+                    '#[link(name = "urcu")]' \
+                    'extern "C" {' \
+                    '    fn urcu_memb_register_thread();' \
+                    '}' \
+                    'fn main() {' \
+                    '    unsafe { urcu_memb_register_thread(); }' \
+                    '}' \
+                    > main.rs
+                  echo "+ rustc -v --edition 2021 -L $liburcu/lib -o rustc-urcu-runpath main.rs" >> "$log"
+                  if ! rustc -v --edition 2021 -L "$liburcu/lib" -o rustc-urcu-runpath main.rs >> "$log" 2>&1; then
+                    echo "official-dist-1.101.0-rustc-runpath: rustc compile failed" >&2
+                    cat "$log" >&2
+                    exit 1
+                  fi
+                  mkdir -p probe/src
+                  printf '%s\n' \
+                    '[package]' \
+                    'name = "urcu-runpath"' \
+                    'version = "0.0.0"' \
+                    'edition = "2021"' \
+                    > probe/Cargo.toml
+                  cp main.rs probe/src/main.rs
+                  export CARGO_HOME="$PWD/cargo-home"
+                  export CARGO_TARGET_DIR="$PWD/probe-target"
+                  export RUSTFLAGS="-L $liburcu/lib"
+                  mkdir -p "$CARGO_HOME"
+                  echo "+ cargo build -v --offline --manifest-path probe/Cargo.toml" >> "$log"
+                  if ! cargo build -v --offline --manifest-path probe/Cargo.toml >> "$log" 2>&1; then
+                    echo "official-dist-1.101.0-rustc-runpath: cargo compile failed" >&2
+                    cat "$log" >&2
+                    exit 1
+                  fi
+                  cargo_bin="$CARGO_TARGET_DIR/debug/urcu-runpath"
+                  inspect() {
+                    name="$1"
+                    bin="$2"
+                    echo "=== $name bin=$bin ===" >> "$log"
+                    echo "needed:" >> "$log"
+                    patchelf --print-needed "$bin" >> "$log" 2>&1 || true
+                    echo "rpath:" >> "$log"
+                    patchelf --print-rpath "$bin" >> "$log" 2>&1 || true
+                    echo "interpreter:" >> "$log"
+                    patchelf --print-interpreter "$bin" >> "$log" 2>&1 || true
+                    echo "readelf -d:" >> "$log"
+                    readelf -d "$bin" >> "$log" 2>&1 || true
+                    echo ".comment:" >> "$log"
+                    readelf -p .comment "$bin" >> "$log" 2>&1 || true
+                  }
+                  inspect rustc rustc-urcu-runpath
+                  inspect cargo "$cargo_bin"
+                  fail=0
+                  check_bin() {
+                    name="$1"
+                    bin="$2"
+                    needed=$(patchelf --print-needed "$bin" 2>/dev/null || true)
+                    rpath=$(patchelf --print-rpath "$bin" 2>/dev/null || true)
+                    interp=$(patchelf --print-interpreter "$bin" 2>/dev/null || true)
+                    case "$needed" in
+                      *liburcu*) ;;
+                      *)
+                        echo "official-dist-1.101.0-rustc-runpath: $name NEEDED lacks liburcu" >> "$log"
+                        fail=1
+                        ;;
+                    esac
+                    case "$rpath" in
+                      *"$liburcu"*) ;;
+                      *)
+                        echo "official-dist-1.101.0-rustc-runpath: $name RUNPATH missing liburcu store path ($liburcu); rpath=$rpath" >> "$log"
+                        fail=1
+                        ;;
+                    esac
+                    if [ "$interp" = "/lib64/ld-linux-x86-64.so.2" ]; then
+                      echo "official-dist-1.101.0-rustc-runpath: $name interpreter is /lib64/ld-linux-x86-64.so.2" >> "$log"
+                      fail=1
+                    fi
+                  }
+                  check_bin rustc rustc-urcu-runpath
+                  check_bin cargo "$cargo_bin"
+                  cat "$log" >&2
+                  if [ "$fail" -ne 0 ]; then
+                    echo "official-dist-1.101.0-rustc-runpath: RUNPATH/NEEDED/interpreter contract failed" >&2
+                    exit 1
+                  fi
+                  mkdir -p "$out"
+                  echo ok > "$out/ok"
+                ''
+            else
+              pkgs.writeText "official-dist-1.101.0-rustc-runpath-skip" "skip";
+
           # Package build (also in ci).
           management-ui = self.packages.${system}.management-ui;
 
