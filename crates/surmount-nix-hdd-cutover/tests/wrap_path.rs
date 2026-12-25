@@ -8,7 +8,8 @@ use std::path::Path;
 fn wrap_path_is_make_binary_wrapper_rsync_systemd_util_linux_e2fsprogs() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../nix/packages/surmount-nix-hdd-cutover.nix");
-    let text = fs::read_to_string(&path).unwrap();
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("wrap nix missing at {}: {e}", path.display()));
     assert!(
         text.contains("makeBinaryWrapper"),
         "wrap must use makeBinaryWrapper"

@@ -4,7 +4,7 @@
 //! `sync-trees` refuses `--mount` of `/` and anything under `/mnt/hdd/nix`.
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink_metadata};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use super::Error;
@@ -126,8 +126,8 @@ pub fn harden_secrets(mount: &Path) -> Result<(), Error> {
     for ent in rd {
         let ent = ent.map_err(|e| Error::msg(format!("read {}: {e}", secrets.display())))?;
         let p = ent.path();
-        let st =
-            symlink_metadata(&p).map_err(|e| Error::msg(format!("lstat {}: {e}", p.display())))?;
+        let st = fs::symlink_metadata(&p)
+            .map_err(|e| Error::msg(format!("lstat {}: {e}", p.display())))?;
         if !st.file_type().is_file() {
             continue;
         }

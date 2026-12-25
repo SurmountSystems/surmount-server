@@ -17,9 +17,13 @@ let
   rustToolchain = import ../rust-toolchain.nix { pkgs = pkgsRust; };
   craneLib' = craneLib.overrideToolchain rustToolchain;
 
+  # wrap_path.rs reads this Nix file. filterCargoSources drops it.
   src = lib.cleanSourceWith {
     src = craneLib'.path ../..;
-    filter = path: type: craneLib'.filterCargoSources path type;
+    filter =
+      path: type:
+      (craneLib'.filterCargoSources path type)
+      || lib.hasSuffix "/nix/packages/surmount-nix-hdd-cutover.nix" path;
   };
 
   commonArgs = {

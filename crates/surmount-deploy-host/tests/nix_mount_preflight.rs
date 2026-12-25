@@ -451,6 +451,10 @@ impl Exec for Responder {
             "HB-1\n".to_string()
         } else if t.contains("rev-parse HEAD") {
             format!("{HEAD}\n")
+        } else if t.contains("echo nix-mount-preflight") {
+            // Facts script also `readlink -f`s the dest toplevel GC root.
+            // Match the echo first so injected facts are not stolen.
+            self.nix_mount_facts.clone()
         } else if t.contains("readlink -f") && t.contains("surmount-2-toplevel") {
             format!("{PIPELINE_TOPLEVEL}\n")
         } else if t.contains("--print-out-paths") && t.contains("deploy.nodes.surmount-2") {
@@ -461,8 +465,6 @@ impl Exec for Responder {
             "/nix/store/dddd-deploy-rs\n".to_string()
         } else if t.contains("PAIR") {
             "PAIR\tsw/bin/sshd\t/nix/store/s\t/nix/store/s\nDRYEC\t0\n".to_string()
-        } else if t.contains("echo nix-mount-preflight") {
-            self.nix_mount_facts.clone()
         } else {
             String::new()
         };

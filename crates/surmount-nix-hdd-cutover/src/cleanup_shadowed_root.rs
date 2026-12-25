@@ -6,7 +6,6 @@
 //! or dest `/home`.
 
 use std::fs;
-use std::os::unix::fs::symlink_metadata;
 use std::path::Path;
 
 use super::{Error, HDD_ROOT, LIVE_NIX, mounts_fields, st_dev_of};
@@ -79,7 +78,7 @@ pub fn delete_shadowed_contents(bind: &Path) -> Result<(), Error> {
                 .map_err(|e| Error::msg(format!("mkdir {}: {e}", dir.display())))?;
             continue;
         }
-        let st = symlink_metadata(&dir)
+        let st = fs::symlink_metadata(&dir)
             .map_err(|e| Error::msg(format!("lstat {}: {e}", dir.display())))?;
         if !st.file_type().is_dir() {
             return Err(Error::msg(format!(
@@ -92,7 +91,7 @@ pub fn delete_shadowed_contents(bind: &Path) -> Result<(), Error> {
         for ent in rd {
             let ent = ent.map_err(|e| Error::msg(format!("read {}: {e}", dir.display())))?;
             let p = ent.path();
-            let child = symlink_metadata(&p)
+            let child = fs::symlink_metadata(&p)
                 .map_err(|e| Error::msg(format!("lstat {}: {e}", p.display())))?;
             if child.file_type().is_dir() {
                 fs::remove_dir_all(&p)
