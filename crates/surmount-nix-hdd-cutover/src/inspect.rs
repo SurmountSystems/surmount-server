@@ -294,12 +294,12 @@ fn kname_of_by_id(node: &Path) -> Result<String, Error> {
 
 fn kname_from_src(layout: &InspectLayout, src: &str) -> String {
     let p = Path::new(src);
-    if layout.sys_block_dir == Path::new("/sys/block") && p.exists() {
-        if let Ok(real) = fs::canonicalize(p)
-            && let Some(name) = real.file_name()
-        {
-            return name.to_string_lossy().into_owned();
-        }
+    if layout.sys_block_dir == Path::new("/sys/block")
+        && p.exists()
+        && let Ok(real) = fs::canonicalize(p)
+        && let Some(name) = real.file_name()
+    {
+        return name.to_string_lossy().into_owned();
     }
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())

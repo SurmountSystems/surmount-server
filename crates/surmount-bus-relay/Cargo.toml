@@ -2,6 +2,7 @@
 name = "surmount-bus-relay"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Grok OSS session bus: surmount-bus-ingest (ssh stdin) and surmount-bus-relay (durable queue, HMAC-signed elephant webhook delivery)"
 publish = false

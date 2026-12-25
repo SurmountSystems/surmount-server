@@ -1,9 +1,9 @@
-# Dest-contract: horizon wrap cargo is official-dist 1.100.1.
+# Dest-contract: horizon wrap cargo is official-dist 1.101.0.
 # Refuse host-channel 1.99.1 (A1 wrap PATH leak), unsigned nixpkgs-rust
 # cargo 4w7i8bjh (hydra 404), from-source dzcqnhga, and python3-*-env.drv.
-# Official-dist cargo is named cargo-1.100.1; that name is required.
-# mkPkgsBare must NOT apply nix/horizon-rust-1.100.1-overlay.nix.
-# Wrap PATH cargo stays official-dist 1.100.1 (crane-rust / rust-toolchain
+# Official-dist cargo is named cargo-1.101.0; that name is required.
+# mkPkgsBare must NOT apply nix/horizon-rust-1.101.0-overlay.nix.
+# Wrap PATH cargo stays official-dist 1.101.0 (crane-rust / rust-toolchain
 # / pkgsRust). Overlay file stays on disk. Mail-host overlay is separate.
 #
 #   nix --option builders '' --option max-jobs 0 eval --impure --raw --expr 'import ./tests/horizon-deploy-dry-run-app-cargo.nix {}'
@@ -52,12 +52,12 @@ let
   appsText = builtins.readFile ../nix/just-recipe-apps.nix;
   justText = builtins.readFile ../justfile;
   flakeText = builtins.readFile ../flake.nix;
-  overlayText = builtins.readFile ../nix/horizon-rust-1.100.1-overlay.nix;
+  overlayText = builtins.readFile ../nix/horizon-rust-1.101.0-overlay.nix;
   mkPkgsBareBody = beforeFirst "mkPatchedDeployRs" (afterFirst "mkPkgsBare =" flakeText);
   pkgsRust = import flake.inputs.nixpkgs-rust { inherit system; };
   overlayOnDisk = import flake.inputs.nixpkgs {
     inherit system;
-    overlays = [ (import ../nix/horizon-rust-1.100.1-overlay.nix) ];
+    overlays = [ (import ../nix/horizon-rust-1.101.0-overlay.nix) ];
   };
   overlayRustcVersion = overlayOnDisk.rustc.version;
   overlayCargoPname = overlayOnDisk.cargo.pname or "";
@@ -78,8 +78,8 @@ if !hasInfix "self.packages.\${system}.surmount-deploy-host" appsText then
   throw "just-recipe-apps.nix must wrap self.packages.\${system}.surmount-deploy-host"
 else if !hasInfix "nix run --builders '' .#deploy-dry-run -- \"$@\"" justText then
   throw "justfile deploy-dry-run line must stay nix run --builders '' .#deploy-dry-run -- \"$@\""
-else if hasInfix "horizon-rust-1.100.1-overlay.nix" mkPkgsBareBody then
-  throw "mkPkgsBare overlays must omit nix/horizon-rust-1.100.1-overlay.nix"
+else if hasInfix "horizon-rust-1.101.0-overlay.nix" mkPkgsBareBody then
+  throw "mkPkgsBare overlays must omit nix/horizon-rust-1.101.0-overlay.nix"
 else if !hasInfix "rustc-wrapper" overlayText then
   throw "horizon rust overlay must assign rustc-wrapper"
 else if !hasInfix "rustPackages" overlayText then
@@ -88,8 +88,8 @@ else if !hasInfix "buildPackages = prev.buildPackages //" overlayText then
   throw "horizon rust overlay must overlay buildPackages"
 else if hasInfix "cargo = pkgsRust.cargo" craneText then
   throw "crane-rust.nix must not overlay nixpkgs-rust cargo (4w7i8bjh hydra 404)"
-else if !hasInfix "horizon-substitutable-cargo.nix" craneText then
-  throw "crane-rust.nix must fail-closed through horizon-substitutable-cargo.nix"
+else if !hasInfix "official-dist-cargo-1.101.0.nix" craneText then
+  throw "crane-rust.nix must pin official-dist cargo 1.101.0"
 else if !hasInfix "pkgsRust.clippy" craneText then
   throw "crane-rust.nix must take clippy from pkgsRust"
 else if !hasInfix "pkgsRust.rustfmt" craneText then
@@ -98,8 +98,8 @@ else if !hasInfix "pkgsRust.cargo-auditable" craneText then
   throw "crane-rust.nix must take cargo-auditable from pkgsRust"
 else if !hasInfix "horizon-substitutable-cargo.nix" wrapText then
   throw "surmount-deploy-host.nix must fail-closed through horizon-substitutable-cargo.nix"
-else if !hasInfix "official-dist-cargo-1.100.1.nix" wrapText then
-  throw "surmount-deploy-host wrap PATH must pin official-dist cargo 1.100.1"
+else if !hasInfix "official-dist-cargo-1.101.0.nix" wrapText then
+  throw "surmount-deploy-host wrap PATH must pin official-dist cargo 1.101.0"
 else if !hasInfix "horizonCargo" wrapText then
   throw "surmount-deploy-host wrap PATH must use horizonCargo"
 else if hasInfix "rustToolchain.cargo" wrapText then
@@ -113,11 +113,11 @@ else if !hasInfix "1.99.1" helperText then
 else if hasInfix "4w7i8bjh" cargoOut then
   throw ("horizon wrap cargo outPath is unsigned 4w7i8bjh: " + cargoOut)
 else if hasInfix "dzcqnhga" cargoOut then
-  throw ("horizon wrap cargo is from-source cargo-1.100.1: " + cargoName + " " + cargoOut)
+  throw ("horizon wrap cargo is from-source cargo-1.101.0: " + cargoName + " " + cargoOut)
 else if hasInfix "1.99.1" cargoName || cargoVersion == "1.99.1" then
   throw ("horizon wrap cargo is host-channel 1.99.1: " + cargoName + " " + cargoOut)
-else if cargoVersion != "1.100.1" then
-  throw ("horizon wrap cargo.version is not 1.100.1: " + cargoName + " " + cargoVersion)
+else if cargoVersion != "1.101.0" then
+  throw ("horizon wrap cargo.version is not 1.101.0: " + cargoName + " " + cargoVersion)
 else if listsPythonEnv wrapDrv || listsFromSource wrapDrv || listsFloor199 wrapDrv then
   throw "surmount-deploy-host wrap drv still plans python3-*-env.drv, dzcqnhga, or 1.99.1 rustc/cargo/wrapper"
 else if
@@ -126,12 +126,12 @@ then
   throw "surmount-deploy-host unwrapped drv still plans python3-*-env.drv, dzcqnhga, or 1.99.1 rustc/cargo/wrapper"
 else if pkgsRustVersion != "1.100.1" then
   throw ("pkgsRust rustc.version is not 1.100.1: " + pkgsRustVersion)
-else if overlayRustcVersion != "1.100.1" then
-  throw ("overlay-on-disk rustc.version is not 1.100.1: " + overlayRustcVersion)
+else if overlayRustcVersion != "1.101.0" then
+  throw ("overlay-on-disk rustc.version is not 1.101.0: " + overlayRustcVersion)
 else if overlayCargoPname != "cargo" then
   throw ("overlay-on-disk cargo.pname is not cargo: " + overlayCargoPname)
-else if overlayCargoVersion != "1.100.1" then
-  throw ("overlay-on-disk cargo.version is not 1.100.1: " + overlayCargoVersion)
+else if overlayCargoVersion != "1.101.0" then
+  throw ("overlay-on-disk cargo.version is not 1.101.0: " + overlayCargoVersion)
 else if
   !(hasInfix "/bin/surmount-deploy-host" program || hasInfix "surmount-just-recipe-apps" program)
 then

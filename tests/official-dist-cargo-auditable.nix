@@ -1,7 +1,7 @@
-# Dest-contract: official-dist cargo 1.100.1 accepts cargo.override
+# Dest-contract: official-dist cargo 1.101.0 accepts cargo.override
 # { auditable = false } (cargo-auditable bootstrap) and wraps through
 # cargo-auditable-cargo-wrapper when auditable=true. Does not drop
-# cargo-auditable. Overlay file on disk stays unwrapped cargo-1.100.1.
+# cargo-auditable. Overlay file on disk stays unwrapped cargo-1.101.0.
 # Does not apply that overlay through mkPkgsBare.
 #
 #   nix --option builders '' --option max-jobs 0 eval --impure --raw --expr 'import ./tests/official-dist-cargo-auditable.nix {}'
@@ -15,7 +15,7 @@ let
   hasInfix = needle: hay: builtins.replaceStrings [ needle ] [ "" ] hay != hay;
   pkgs = import flake.inputs.nixpkgs {
     system = "x86_64-linux";
-    overlays = [ (import ../nix/horizon-rust-1.100.1-overlay.nix) ];
+    overlays = [ (import ../nix/horizon-rust-1.101.0-overlay.nix) ];
   };
   cargo = pkgs.cargo;
   off = cargo.override { auditable = false; };
@@ -30,17 +30,17 @@ let
   auditableDrvPath = builtins.unsafeDiscardStringContext auditableDrv.drvPath;
   onDrvPath = builtins.unsafeDiscardStringContext on.drvPath;
 in
-if defaultName != "cargo-1.100.1" then
-  throw ("overlay default cargo name is not cargo-1.100.1: " + defaultName)
+if defaultName != "cargo-1.101.0" then
+  throw ("overlay default cargo name is not cargo-1.101.0: " + defaultName)
 else if offPname != "cargo" then
   throw ("overlay cargo.override { auditable = false } pname is not cargo: " + offPname)
-else if offVersion != "1.100.1" then
-  throw ("overlay cargo.override { auditable = false } version is not 1.100.1: " + offVersion)
-else if offName != "cargo-1.100.1" then
-  throw ("overlay cargo.override { auditable = false } name is not cargo-1.100.1: " + offName)
-else if !hasInfix "auditable-cargo-1.100.1" onName then
+else if offVersion != "1.101.0" then
+  throw ("overlay cargo.override { auditable = false } version is not 1.101.0: " + offVersion)
+else if offName != "cargo-1.101.0" then
+  throw ("overlay cargo.override { auditable = false } name is not cargo-1.101.0: " + offName)
+else if !hasInfix "auditable-cargo-1.101.0" onName then
   throw (
-    "overlay cargo.override { auditable = true } must wrap as auditable-cargo-1.100.1: " + onName
+    "overlay cargo.override { auditable = true } must wrap as auditable-cargo-1.101.0: " + onName
   )
 else if !hasInfix "cargo-auditable" auditableName then
   throw ("overlay cargo-auditable name dropped cargo-auditable: " + auditableName)

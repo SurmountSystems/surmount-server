@@ -38,7 +38,7 @@ fn run_listing(name: &str) -> std::process::Output {
         .arg("--listing")
         .arg(testdata().join(name))
         .arg("--allowed")
-        .arg(testdata().join("allowed-1.100.1.txt"))
+        .arg(testdata().join("allowed-1.101.0.txt"))
         .output()
         .expect("run floor-check")
 }
@@ -56,7 +56,7 @@ fn help_exits_0() {
 fn cli_missing_allowed_exits_1() {
     let out = bin_cmd()
         .arg("--listing")
-        .arg(testdata().join("floor-1.100.1.txt"))
+        .arg(testdata().join("floor-1.101.0.txt"))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -116,13 +116,38 @@ fn cli_spoof_1_100_1_wrong_hash_exits_1() {
 }
 
 #[test]
-fn cli_floor_1_100_1_exits_0() {
-    let out = run_listing("floor-1.100.1.txt");
+fn cli_floor_1_101_0_exits_0() {
+    let out = run_listing("floor-1.101.0.txt");
     assert!(
         out.status.success(),
         "stderr={}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn cli_rejects_1_100_1_listing_when_floor_is_1_101_0() {
+    assert_eq!(
+        FLOOR_VERSION, "1.101.0",
+        "floor must be 1.101.0 so a 1.100.1 listing is below-floor"
+    );
+    let out = bin_cmd()
+        .arg("--listing")
+        .arg(testdata().join("floor-1.100.1.txt"))
+        .arg("--allowed")
+        .arg(testdata().join("allowed-1.101.0.txt"))
+        .output()
+        .expect("run floor-check");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "1.100.1 listing must fail when floor is 1.101.0; stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("rustc-1.100.1"), "{err}");
+    assert!(err.contains("rustc-wrapper-1.100.1"), "{err}");
+    assert!(err.contains("cargo-1.100.1"), "{err}");
 }
 
 #[test]
@@ -137,7 +162,7 @@ fn cli_unrelated_exits_0() {
 
 #[test]
 fn cli_prefix_pin_nested_bin_exits_0() {
-    let out = run_listing("prefix-pin-1.100.1.txt");
+    let out = run_listing("prefix-pin-1.101.0.txt");
     assert!(
         out.status.success(),
         "stderr={}",
@@ -176,7 +201,7 @@ fn cli_positional_listing_a1_exits_1() {
     let out = bin_cmd()
         .arg(testdata().join("a1-jyzy9hc-1.99.1.txt"))
         .arg("--allowed")
-        .arg(testdata().join("allowed-1.100.1.txt"))
+        .arg(testdata().join("allowed-1.101.0.txt"))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -186,10 +211,10 @@ fn cli_positional_listing_a1_exits_1() {
 
 #[test]
 fn cli_stdin_listing_floor_exits_0() {
-    let listing = std::fs::read(testdata().join("floor-1.100.1.txt")).unwrap();
+    let listing = std::fs::read(testdata().join("floor-1.101.0.txt")).unwrap();
     let mut child = bin_cmd()
         .arg("--allowed")
-        .arg(testdata().join("allowed-1.100.1.txt"))
+        .arg(testdata().join("allowed-1.101.0.txt"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -217,9 +242,9 @@ fn cli_nix_out_stamp_on_pass() {
     let _ = std::fs::remove_file(&tmp);
     let out = nix_builder_cmd()
         .arg("--listing")
-        .arg(testdata().join("floor-1.100.1.txt"))
+        .arg(testdata().join("floor-1.101.0.txt"))
         .arg("--allowed")
-        .arg(testdata().join("allowed-1.100.1.txt"))
+        .arg(testdata().join("allowed-1.101.0.txt"))
         .env("out", &tmp)
         .output()
         .unwrap();
@@ -244,7 +269,7 @@ fn cli_nix_out_not_written_on_fail() {
         .arg("--listing")
         .arg(testdata().join("a1-rustc-wrapper-1.99.1.txt"))
         .arg("--allowed")
-        .arg(testdata().join("allowed-1.100.1.txt"))
+        .arg(testdata().join("allowed-1.101.0.txt"))
         .env("out", &tmp)
         .output()
         .unwrap();
@@ -265,9 +290,9 @@ fn cli_pass_does_not_stamp_out_when_cargo_is_set() {
     let _ = std::fs::remove_dir_all(&tmp);
     let out = bin_cmd()
         .arg("--listing")
-        .arg(testdata().join("floor-1.100.1.txt"))
+        .arg(testdata().join("floor-1.101.0.txt"))
         .arg("--allowed")
-        .arg(testdata().join("allowed-1.100.1.txt"))
+        .arg(testdata().join("allowed-1.101.0.txt"))
         .env("out", &tmp)
         .env("CARGO", "cargo-test")
         .output()
@@ -288,7 +313,7 @@ fn run_graph(listing: &str) -> std::process::Output {
         .arg("--listing")
         .arg(testdata().join(listing))
         .arg("--allowed")
-        .arg(testdata().join("allowed-graph-1.100.1.txt"))
+        .arg(testdata().join("allowed-graph-1.101.0.txt"))
         .output()
         .expect("run floor-check")
 }
@@ -324,8 +349,8 @@ fn cli_new_tools_1_99_1_exits_1() {
 }
 
 #[test]
-fn cli_new_tools_1_100_1_pins_exit_0() {
-    let out = run_listing("tools-1.100.1.txt");
+fn cli_new_tools_1_101_0_pins_exit_0() {
+    let out = run_listing("tools-1.101.0.txt");
     assert!(
         out.status.success(),
         "stderr={}",
@@ -350,8 +375,8 @@ fn cli_build_graph_1_99_1_exits_1() {
 }
 
 #[test]
-fn cli_build_graph_1_100_1_exits_0() {
-    let out = run_graph("drv-graph-1.100.1.txt");
+fn cli_build_graph_1_101_0_exits_0() {
+    let out = run_graph("drv-graph-1.101.0.txt");
     assert!(
         out.status.success(),
         "stderr={}",
@@ -384,7 +409,7 @@ fn help_names_drv_graph_mode() {
 }
 
 /// `--help` must match floor_violations: toolchain `--allowed` is store-path
-/// identity; compiled apps (lzbt-systemd and siblings) pass by rustc 1.100.1
+/// identity; compiled apps (lzbt-systemd and siblings) pass by rustc 1.101.0
 /// provenance, not by putting every app path in `--allowed`.
 #[test]
 fn cli_help_describes_toolchain_allowed_and_compiled_app_provenance() {
@@ -397,7 +422,7 @@ fn cli_help_describes_toolchain_allowed_and_compiled_app_provenance() {
     );
     assert!(
         stdout.contains("-doc") && stdout.contains("-man"),
-        "1.100.1 multi-output suffix meets the floor: {stdout}"
+        "1.101.0 multi-output suffix meets the floor: {stdout}"
     );
     assert!(
         stdout.contains("compiled app") || stdout.contains("Compiled apps"),
@@ -408,8 +433,8 @@ fn cli_help_describes_toolchain_allowed_and_compiled_app_provenance() {
         "lzbt-systemd store-path version is the app version: {stdout}"
     );
     assert!(
-        stdout.contains("rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf"),
-        "pass is rustc 1.100.1 provenance identity: {stdout}"
+        stdout.contains("rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25"),
+        "pass is rustc 1.101.0 provenance identity: {stdout}"
     );
     assert!(
         stdout.contains("provenance"),
@@ -435,17 +460,39 @@ fn cli_help_describes_toolchain_allowed_and_compiled_app_provenance() {
 }
 
 #[test]
-fn cli_rustc_1_100_1_doc_exits_0() {
+fn cli_rustc_1_100_1_doc_exits_1() {
     let out = run_listing("rustc-1.100.1-doc.txt");
+    assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "rustc-1.100.1-doc must pass: {err}");
+    assert!(
+        err.contains("rustc-1.100.1-doc"),
+        "rustc-1.100.1-doc is below-floor 1.101.0: {err}"
+    );
 }
 
 #[test]
-fn cli_rustc_1_100_1_man_exits_0() {
+fn cli_rustc_1_100_1_man_exits_1() {
     let out = run_listing("rustc-1.100.1-man.txt");
+    assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "rustc-1.100.1-man must pass: {err}");
+    assert!(
+        err.contains("rustc-1.100.1-man"),
+        "rustc-1.100.1-man is below-floor 1.101.0: {err}"
+    );
+}
+
+#[test]
+fn cli_rustc_1_101_0_doc_exits_0() {
+    let out = run_listing("rustc-1.101.0-doc.txt");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "rustc-1.101.0-doc must pass: {err}");
+}
+
+#[test]
+fn cli_rustc_1_101_0_man_exits_0() {
+    let out = run_listing("rustc-1.101.0-man.txt");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "rustc-1.101.0-man must pass: {err}");
 }
 
 #[test]
@@ -457,12 +504,23 @@ fn cli_rustc_1_99_1_doc_exits_1() {
 }
 
 #[test]
-fn cli_lzbt_systemd_1_2_0_with_1_100_1_edge_exits_0() {
+fn cli_lzbt_systemd_1_2_0_with_1_100_1_edge_exits_1() {
     let out = run_listing("lzbt-systemd-1.2.0-graph-1.100.1.txt");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("lzbt-systemd-1.2.0") || err.contains("rustc-1.100.1"),
+        "lzbt-systemd-1.2.0 built with rustc 1.100.1 is below-floor 1.101.0: {err}"
+    );
+}
+
+#[test]
+fn cli_lzbt_systemd_1_2_0_with_1_101_0_edge_exits_0() {
+    let out = run_listing("lzbt-systemd-1.2.0-graph-1.101.0.txt");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
-        "lzbt-systemd-1.2.0 built with rustc 1.100.1 must pass: {err}"
+        "lzbt-systemd-1.2.0 built with rustc 1.101.0 must pass: {err}"
     );
 }
 

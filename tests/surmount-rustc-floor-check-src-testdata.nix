@@ -1,8 +1,9 @@
-# Dest-eval: crane package src keeps all 32 tracked testdata fixtures.
+# Dest-eval: crane package src keeps all 43 tracked testdata fixtures.
 # callPackage nix/packages/surmount-rustc-floor-check.nix with craneLib
 # from flake.lock plus pkgsRust. Then builtins.readDir of
 # ${pkg.src}/crates/surmount-rustc-floor-check/testdata. Throws until
-# that listing has all 32 names, including both identity .bin files.
+# that listing has all 43 names, including the three identity .bin files
+# (1.100.1 below-floor, 1.101.0 live pin, below-floor.bin).
 # Source identity: testdata keep present, not filterCargoSources alone,
 # import rust-toolchain, passthru.rustc, no 1.98.1, no
 # fromRustupToolchainFile. Does not instantiate
@@ -68,30 +69,41 @@ let
     "a1-rustc-1.99.1.txt"
     "a1-rustc-wrapper-1.99.1.txt"
     "allowed-1.100.1.txt"
+    "allowed-1.101.0.txt"
     "allowed-graph-1.100.1.txt"
+    "allowed-graph-1.101.0.txt"
     "allowed-lzbt-systemd-1.100.1.txt"
     "below-floor-absent.txt"
     "below-floor-four.txt"
     "drv-graph-1.100.1.txt"
+    "drv-graph-1.101.0.txt"
     "drv-graph-1.99.1.txt"
     "drv-graph-wrapper-1.99.1.txt"
     "drv-graph-wrapper-pinned.txt"
     "floor-1.100.1.txt"
+    "floor-1.101.0.txt"
     "librsvg-1.99.1-drv.txt"
     "lzbt-systemd-1.100.1.txt"
     "lzbt-systemd-1.2.0-below-floor.bin"
     "lzbt-systemd-1.2.0-graph-1.100.1.txt"
+    "lzbt-systemd-1.2.0-graph-1.101.0.txt"
     "lzbt-systemd-1.2.0-graph-1.99.1.txt"
     "lzbt-systemd-1.2.0-rustc-1.100.1.bin"
+    "lzbt-systemd-1.2.0-rustc-1.101.0.bin"
     "lzbt-systemd-1.2.0-sibling-1.100.1.txt"
+    "lzbt-systemd-1.2.0-sibling-1.101.0.txt"
     "mixed-wrapper-1.99.1.txt"
     "path-info-json-wrapper.txt"
     "prefix-pin-1.100.1.txt"
+    "prefix-pin-1.101.0.txt"
     "rustc-1.100.1-doc.txt"
     "rustc-1.100.1-man.txt"
+    "rustc-1.101.0-doc.txt"
+    "rustc-1.101.0-man.txt"
     "rustc-1.99.1-doc.txt"
     "spoof-1.100.1-wrong-hash.txt"
     "tools-1.100.1.txt"
+    "tools-1.101.0.txt"
     "tools-1.99.1.txt"
     "unrelated.txt"
     "why-depends-wrapper.txt"
@@ -99,6 +111,7 @@ let
 
   identityBins = [
     "lzbt-systemd-1.2.0-rustc-1.100.1.bin"
+    "lzbt-systemd-1.2.0-rustc-1.101.0.bin"
     "lzbt-systemd-1.2.0-below-floor.bin"
   ];
 
@@ -111,15 +124,15 @@ in
 if !pkgExists then
   throw "nix/packages/surmount-rustc-floor-check.nix is missing"
 else if !testdataExists then
-  throw "filtered src testdata directory is missing; want 32 names including lzbt-systemd-1.2.0-rustc-1.100.1.bin and lzbt-systemd-1.2.0-below-floor.bin"
+  throw "filtered src testdata directory is missing; want 43 names including lzbt-systemd-1.2.0-rustc-1.101.0.bin, lzbt-systemd-1.2.0-rustc-1.100.1.bin, and lzbt-systemd-1.2.0-below-floor.bin"
 else if missingBins != [ ] then
   throw "filtered src testdata is missing identity bins: ${lib.concatStringsSep " " missingBins}"
 else if missing != [ ] then
   throw "filtered src testdata is missing names: ${lib.concatStringsSep " " missing}"
 else if extra != [ ] then
   throw "filtered src testdata has extra names: ${lib.concatStringsSep " " extra}"
-else if builtins.length present != 32 then
-  throw "filtered src testdata has ${toString (builtins.length present)} names, want 32"
+else if builtins.length present != 43 then
+  throw "filtered src testdata has ${toString (builtins.length present)} names, want 43"
 else if !hasInfix "/crates/surmount-rustc-floor-check/testdata" pkgText then
   throw "surmount-rustc-floor-check.nix must keep /crates/surmount-rustc-floor-check/testdata"
 else if hasInfix oneLineFilter pkgText then

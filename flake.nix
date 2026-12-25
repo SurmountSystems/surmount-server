@@ -37,7 +37,9 @@
     # revision. Do not use master as the host channel. Default rust on
     # this rev is rust_1_99 (all-packages.nix rust = rust_1_99), so
     # pkgs.rustc.version is 1.99.1. Do not unify this input with
-    # nixpkgs-rust: that would drop mail-host rustc from 1.100.1 to 1.99.1.
+    # nixpkgs-rust: mail-host and dest compilers are official dist
+    # 1.101.0 wrapRustcWith, not channel rustc. Unifying would drop
+    # those compilers onto 1.99.1.
     # sqlite.version on this rev is 3.54.1. Stalwart engine is NOT taken
     # from this channel. See nix/packages/stalwart-mail.nix and
     # modules/stalwart-service.nix. Arti engine is NOT taken from this
@@ -55,7 +57,9 @@
     # 1.99.1 (rust = rust_1_99). Proven: nix eval --raw --option builders ''
     # github:NixOS/nixpkgs/90fcc98f209dfeaaa598e945beb07f767fb5a383#rustc.version
     # prints 1.100.1. 1_100.nix there sets rustcVersion = "1.100.1" and
-    # bootstrapVersion = "1.100.1". Live gen 85 is rustc 1.100.1. Do not
+    # bootstrapVersion = "1.100.1". nixpkgs-rust 90fcc98 is the
+    # non-compiler channel (arti, cargo-auditable). Mail-host and dest
+    # compilers are official dist 1.101.0 wrapRustcWith. Do not
     # float this input onto f56b7191. just update-flakes leaves this
     # commit pin (see crates/surmount-deploy-host leave_commit_pin).
     # Prior lock 981724d1e07192596b94a2dcd4bd3c30139cc508 was rustc 1.100.0.
@@ -177,9 +181,9 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems f;
 
       # Unoverlaid host-channel pkgs. Do not apply
-      # nix/horizon-rust-1.100.1-overlay.nix (that overlay poisons glib,
+      # nix/horizon-rust-1.101.0-overlay.nix (that overlay poisons glib,
       # maturin, and nix-2.36.0 off cache.nixos.org). Official-dist cargo
-      # 1.100.1 and rustc 1.100.1 stay on crane / pkgsRust.
+      # 1.101.0 and rustc 1.101.0 stay on crane / pkgsRust.
       mkPkgsBare =
         system:
         import nixpkgs {
@@ -223,11 +227,13 @@
         packages = forAllSystems (system: patchedBySystem.${system}.packages);
       };
 
-      # nixpkgs-rust: rustc/cargo for Arti MSRV + matching arti for cargoDeps.
+      # nixpkgs-rust: wrapRustcWith and non-compiler attrs (90fcc98f).
+      # Compilers are official dist 1.101.0 via wrapRustcWith.
       mkPkgsRust =
         system:
         import nixpkgs-rust {
           inherit system;
+          overlays = [ (import ./nix/horizon-rust-1.101.0-overlay.nix) ];
         };
 
       # nix/overlays.nix exports .pins and .tzdata. Not a second overlay
@@ -310,7 +316,8 @@
         surmount-rekey = self.packages.${system}.surmount-rekey;
         # Official Lean 4.37.1 linux x86_64. Not channel pkgs.lean4.
         surmount-lean4 = self.packages.${system}.surmount-lean4;
-        # Crane lzbt-systemd on rustc 1.100.1. Not lanzaboote rust-overlay 1.98.1.
+        # Crane lzbt-systemd on official dist rustc 1.101.0 wrapRustcWith.
+        # Not lanzaboote rust-overlay 1.98.1.
         lzbt-systemd = self.packages.${system}.lzbt-systemd;
         # Flake-input packages. Upstream crane src omits .cargo/config.toml
         # (laptop cargo still uses Menhera). Do not wrap src again here.
@@ -336,7 +343,7 @@
         };
 
       # Shared crane args for management-ui checks (test/clippy/fmt).
-      # Toolchain from nix/rust-toolchain.nix (nixpkgs-rust rustc 1.100.1).
+      # Toolchain from nix/rust-toolchain.nix (official dist rustc 1.101.0 wrapRustcWith).
       # crane-utils uses rustPlatform from mkLib pkgs, not overrideToolchain.
       mkManagementUiCrane =
         system:
@@ -525,18 +532,18 @@
               (
                 { lib, ... }:
                 {
-                  # Dest install must not ship hydra cargo-1.100.1
+                  # Dest install must not ship hydra cargo-1.101.0
                   # (python3-3.14.10 in buildInputs). Dest hydra rustfmt
-                  # wraps that cargo on PATH. Official-dist cargo 1.100.1
-                  # and official-dist rustfmt 1.100.1 are dest PATH.
+                  # wraps that cargo on PATH. Official-dist cargo 1.101.0
+                  # and official-dist rustfmt 1.101.0 are dest PATH.
                   # Do not apply horizon-rust overlay to dest pkgs.
                   # rust-bindgen-unwrapped calls rustfmt.override
                   # { asNightly = true; }; official-dist rustfmt keeps
                   # callPackage override and returns a working rustfmt.
                   nixpkgs.overlays = lib.mkAfter [
                     (_final: prev: {
-                      cargo = prev.callPackage ./nix/official-dist-cargo-1.100.1.nix { };
-                      rustfmt = prev.callPackage ./nix/official-dist-rustfmt-1.100.1.nix { };
+                      cargo = prev.callPackage ./nix/official-dist-cargo-1.101.0.nix { };
+                      rustfmt = prev.callPackage ./nix/official-dist-rustfmt-1.101.0.nix { };
                     })
                   ];
                 }
@@ -708,7 +715,7 @@
           # Trunk client from frontend/web. cargoHash is the fetchCargoVendor
           # vendor-staging hash in nix/packages/splora-web.nix. This Nix src
           # omits the laptop Menhera config. The build phase is offline.
-          # rustPlatform is nixpkgs-rust rustc 1.100.1 (mkArtiRustPlatform).
+          # rustPlatform is official dist rustc 1.101.0 wrapRustcWith (mkArtiRustPlatform).
           # Do not leave callPackage to inject mail-host rustPlatform
           # (nixos-26.05 rustc 1.95.0) into wasm-bindgen or the web vendor.
           # Separate nixpkgs (nix/splora-web-nixpkgs.nix), not every
@@ -724,7 +731,7 @@
               };
               # crane-utils, trunk and cargo-auditable come from the mkLib
               # pkgs, not overrideToolchain. crane-rust.nix keeps them on
-              # rust 1.100.1 (same as packages and mkManagementUiCrane).
+              # rust 1.101.0 (same as packages and mkManagementUiCrane).
               pkgsCraneSploraWeb = import ./nix/crane-rust.nix {
                 pkgs = pkgsSploraWeb;
                 inherit pkgsRust;
@@ -752,7 +759,7 @@
           bitcoind-mutinynet = pkgs.callPackage ./nix/packages/bitcoind-mutinynet.nix { };
           # Official Lean v4.37.1 linux x86_64 release. Not pkgs.lean4.
           surmount-lean4 = pkgs.callPackage ./nix/packages/lean4.nix { };
-          # Crane source-build of lanzaboote lzbt-systemd on rustc 1.100.1.
+          # Crane source-build of lanzaboote lzbt-systemd on rustc 1.101.0.
           # stub EFI stays the lanzaboote flake package. Do not use that
           # flake's rust-overlay lzbt installer.
           lzbt-systemd = pkgs.callPackage ./nix/packages/lzbt-systemd.nix {
@@ -1418,18 +1425,18 @@
             mailVpsRipgrepVersion = self.nixosConfigurations.mail-vps.pkgs.ripgrep.version;
           };
 
-          # Joined toolchain cargo --version starts with cargo 1.100.1 (.
+          # Joined toolchain cargo --version starts with cargo 1.101.0 (.
           # Executes after Hunter GPG-signs. Not tests/crane-cargo-cli-version.nix.
           crane-cargo-cli-execute = import ./tests/crane-cargo-cli-execute.nix {
             inherit pkgs rustToolchain;
           };
 
-          # rustc/cargo/rustc-wrapper must match pkgsRust rustc 1.100.1 and
-          # official-dist-cargo-1.100.1.nix cargo by store-path identity,
-          # not version strings. ci rustc-floor-mail-vps walks named crane
-          # package wraps via checkNamed. checkToplevel stays for explicit
-          # mail-vps-eval (not in ci). Horizon dest-eval of dest-tests does
-          # not instantiate that toplevel.
+          # rustc/cargo/rustc-wrapper must match official dist rustc 1.101.0
+          # wrapRustcWith and official-dist-cargo-1.101.0.nix cargo by
+          # store-path identity, not version strings. ci rustc-floor-mail-vps
+          # walks named crane package wraps via checkNamed. checkToplevel
+          # stays for explicit mail-vps-eval (not in ci). Horizon dest-eval
+          # of dest-tests does not instantiate that toplevel.
           rustcFloor = import ./nix/rustc-floor-check.nix {
             inherit
               lib
@@ -1446,9 +1453,10 @@
           };
 
           pkgsRustFloor = mkPkgsRust system;
-          officialDistCargo = import ./nix/horizon-substitutable-cargo.nix {
-            cargo = (mkPkgsBare system).callPackage ./nix/official-dist-cargo-1.100.1.nix { };
-          };
+          officialDistCargo = (mkPkgsBare system).callPackage ./nix/official-dist-cargo-1.101.0.nix { };
+          officialDistRustc = (mkPkgsBare system).callPackage ./nix/official-dist-rustc-1.101.0.nix { };
+          officialDistClippy = (mkPkgsBare system).callPackage ./nix/official-dist-clippy-1.101.0.nix { };
+          officialDistRustfmt = (mkPkgsBare system).callPackage ./nix/official-dist-rustfmt-1.101.0.nix { };
           rustcFloorPins = {
             pinnedRustc = pkgsRustFloor.rustc-unwrapped;
             pinnedCargo = officialDistCargo;
@@ -1470,12 +1478,12 @@
             pkgs.writeText "rustc-floor-identity" result;
 
           # Dest-evals only. Do not instantiate the surmount-2 toplevel.
-          # Attr name cannot contain 1.100.1 (Nix parses that as a float).
-          lzbt-systemd-rustc-1-100-1 =
+          # Attr name cannot contain 1.101.0 (Nix parses that as a float).
+          lzbt-systemd-rustc-1-101-0 =
             let
-              result = import ./tests/lzbt-systemd-rustc-1.100.1.nix;
+              result = import ./tests/lzbt-systemd-rustc-1.101.0.nix;
             in
-            pkgs.writeText "lzbt-systemd-rustc-1.100.1" result;
+            pkgs.writeText "lzbt-systemd-rustc-1.101.0" result;
 
           lean4-no-subfloor-bins =
             let
@@ -1522,25 +1530,19 @@
             else
               pkgs.writeText "rustc-floor-identity-a1" "throws";
 
-          # Build-time .drv graph pins (every one 1.100.1). Each rust
-          # toolchain .drv in the toplevel graph must sit in the .drv
-          # closure of these roots, bootstrap drvs included. An
+          # Build-time .drv graph pins (every one official dist 1.101.0).
+          # Each rust toolchain .drv in the toplevel graph must sit in the
+          # .drv closure of these roots, bootstrap drvs included. An
           # auditable-cargo wrapper passes when every toolchain .drv it
           # wraps is pinned. Host-local services (qemu-ga, splora) are in
           # the graph when the flake source has host-local: the deploy
           # pipeline builds this check from the staged path: flake.
-          mailVpsPkgs = self.nixosConfigurations.mail-vps.pkgs;
           rustcFloorBuildGraphPins = [
             pkgsRustFloor.rustc-unwrapped
             pkgsRustFloor.rustc
             officialDistCargo
             pkgsRustFloor.clippy
             pkgsRustFloor.rustfmt
-            rustToolchain.passthru.cargo
-            mailVpsPkgs.rustc
-            mailVpsPkgs.cargo
-            mailVpsPkgs.clippy
-            mailVpsPkgs.rustfmt
           ];
 
           rustc-floor-mail-vps-build-graph =
@@ -1660,7 +1662,7 @@
             rustc-floor-mail-vps
             rustc-floor-mail-vps-eval
             rustc-floor-mail-vps-build-graph
-            lzbt-systemd-rustc-1-100-1
+            lzbt-systemd-rustc-1-101-0
             lean4-no-subfloor-bins
             bus-relay-surmount-2
             bus-relay-surmount-2-host-local
@@ -1668,6 +1670,65 @@
             stalwart-mail-v1-pin
             surmount-rustc-floor-check-src-testdata
             ;
+
+          # Attr name cannot contain an unquoted 1.101.0 (Nix parses that as a float).
+          "official-dist-1.101.0-elf-interpreter" =
+            if system == "x86_64-linux" then
+              pkgs.runCommand "official-dist-1.101.0-elf-interpreter"
+                {
+                  nativeBuildInputs = [ pkgs.patchelf ];
+                  inherit
+                    officialDistRustc
+                    officialDistCargo
+                    officialDistClippy
+                    officialDistRustfmt
+                    ;
+                }
+                ''
+                  set -eu
+                  failfile="$PWD/unpatched"
+                  : > "$failfile"
+                  walk() {
+                    root="$1"
+                    for dir in bin lib libexec; do
+                      [ -d "$root/$dir" ] || continue
+                      find "$root/$dir" -type f -print | while IFS= read -r f; do
+                        hdr=$(od -An -tx1 -N4 "$f" | tr -d ' \n')
+                        [ "$hdr" = "7f454c46" ] || continue
+                        if ! interp=$(patchelf --print-interpreter "$f" 2>/dev/null); then
+                          continue
+                        fi
+                        rel="''${f#"$root"/}"
+                        pkg="''${root##*/}"
+                        if [ "$interp" = "/lib64/ld-linux-x86-64.so.2" ]; then
+                          echo "$pkg $rel still on /lib64/ld-linux-x86-64.so.2" >> "$failfile"
+                          echo "$pkg $rel still on /lib64/ld-linux-x86-64.so.2" >&2
+                          continue
+                        fi
+                        case "$interp" in
+                          /nix/store/*) ;;
+                          *)
+                            echo "$pkg $rel interpreter outside Nix store: $interp" >> "$failfile"
+                            echo "$pkg $rel interpreter outside Nix store: $interp" >&2
+                            ;;
+                        esac
+                      done
+                    done
+                  }
+                  walk "$officialDistRustc"
+                  walk "$officialDistCargo"
+                  walk "$officialDistClippy"
+                  walk "$officialDistRustfmt"
+                  if [ -s "$failfile" ]; then
+                    echo "official-dist-1.101.0-elf-interpreter: unpatched ELF interpreters" >&2
+                    cat "$failfile" >&2
+                    exit 1
+                  fi
+                  mkdir -p "$out"
+                  echo ok > "$out/ok"
+                ''
+            else
+              pkgs.writeText "official-dist-1.101.0-elf-interpreter-skip" "skip";
 
           # Package build (also in ci).
           management-ui = self.packages.${system}.management-ui;
@@ -1718,7 +1779,7 @@
         {
           default = pkgs.mkShell {
             packages = [
-              # Match crane toolchain (nix/rust-toolchain.nix, nixpkgs-rust 1.100.1).
+              # Match crane toolchain (official dist rustc 1.101.0 wrapRustcWith).
               (import ./nix/rust-toolchain.nix { pkgs = mkPkgsRust system; })
               pkgs.rust-analyzer
               pkgs.pkg-config

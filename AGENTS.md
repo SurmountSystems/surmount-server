@@ -942,7 +942,7 @@ See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 3. No deploy dry-run until every implementation in the update pass has finished. The dry-run still shows real deploy failures. It is not stubbed. It does not pass --no-write-lock-file. A failing build still exits non-zero. A green dry-run is not a deploy.
 
-4. The Nix binary this host builds with is 2.36. The host channel is nixos-unstable-small (locked f56b7191, default rustc 1.99.1). rustc for crates stays 1.100.1 from nixpkgs-rust 90fcc98f. Do not unify those inputs. Channel Nix 2.35.6 does not replace the 2.36.0 pin. The 1.100.0 ceiling does not stay. Do not apply nix/glibc-2.44-overlay.nix. Small glibc is 2.44-79.
+4. The Nix binary this host builds with is 2.36. The host channel is nixos-unstable-small (locked f56b7191, default rustc 1.99.1). Crate compilers are official dist rustc 1.101.0 wrapRustcWith. nixpkgs-rust 90fcc98f stays for non-compiler attrs (arti, cargo-auditable). Do not say nixpkgs-rust rustc is 1.101.0. Do not unify those inputs. Channel Nix 2.35.6 does not replace the 2.36.0 pin. The 1.100.0 ceiling does not stay. Do not apply nix/glibc-2.44-overlay.nix. Small glibc is 2.44-79.
 5. Overlay keep/drop quoted on f56b7191: drop glibc-2.44 overlay from the mail-host list; keep header-gen, nix-boehmgc-install, sqlite doCheck=true with walsetlk excluded, llvmPackages_21, muon plus the Rust meson-setup-hook, qemu.ga 11.1.2 wrap. Stock meson 1.12.1 is still python3.pkgs.buildPythonApplication. Stock qemu.ga nativeBuildInputs still include python3.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
@@ -989,7 +989,7 @@ The default `/nix/store` on surmount-1 is NVMe. Filling that live store during t
 
 The flake ref `path:/mnt/hdd/projects/server` is forbidden, because that copy lands `vendor/nix-store` onto NVMe. WIDTH_EVAL copies the vendor `vendor/nix-store` onto NVMe when that flake ref is used. Do not use `path:/mnt/hdd/projects/server`.
 
-As versions update, run the Nix pin check (inner 2.36.0, rustc 1.100.1 at nixpkgs-rust `90fcc98f209dfeaaa598e945beb07f767fb5a383`), then the cargo update plus `just audit-remote` pair, then vendor. Build or run the vendor-store helper before starting that Nix client.
+As versions update, run the Nix pin check (inner 2.36.0, official dist rustc 1.101.0 wrapRustcWith, and rustc 1.100.1 at nixpkgs-rust `90fcc98f209dfeaaa598e945beb07f767fb5a383` for non-compiler attrs), then the cargo update plus `just audit-remote` pair, then vendor. Build or run the vendor-store helper before starting that Nix client.
 
 Do not print guest disk capacity, SKU, RAM, or IPs. Use% of `/` versus `/mnt/hdd` is allowed as evidence.
 

@@ -2,6 +2,7 @@
 name = "surmount-secrets-prompt"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Interactive no-echo secret intake into Domain A staging (and optional Secret Service via oo7)"
 publish = false
@@ -19,7 +20,7 @@ anyhow.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 getrandom.workspace = true
 oo7.workspace = true
-rpassword = "7"
+rpassword.workspace = true
 tokio.workspace = true
 
 [lints]

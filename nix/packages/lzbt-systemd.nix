@@ -1,7 +1,8 @@
 # Crane source-build of lanzaboote rust/tool crate lzbt-systemd.
-# Caller craneLib is crane.mkLib of nix/crane-rust.nix (nixpkgs-rust
-# rustc 1.100.1) plus overrideToolchain from nix/rust-toolchain.nix.
-# Do not use the lanzaboote flake rust-overlay toolchain.
+# Caller craneLib is crane.mkLib of nix/crane-rust.nix (official dist
+# rustc 1.101.0 wrapRustcWith) plus overrideToolchain from
+# nix/rust-toolchain.nix. Do not use the lanzaboote flake rust-overlay
+# toolchain.
 #
 # The installer still reads systemd-bootx64.efi from the overlay systemd
 # package. Keep the existing EFI NAR pin there. Do not copy it here.
@@ -77,7 +78,7 @@ craneLib'.buildPackage (
       inherit rustToolchain;
     };
     meta = {
-      description = "Lanzaboote lzbt-systemd installer (crane, rustc 1.100.1)";
+      description = "Lanzaboote lzbt-systemd installer (crane, rustc 1.101.0)";
       mainProgram = "lzbt";
       license = lib.licenses.mit;
     };

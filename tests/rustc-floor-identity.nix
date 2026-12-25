@@ -25,14 +25,15 @@ let
   flakeSrc = builtins.readFile ../flake.nix;
   floorTests = builtins.readFile ../crates/surmount-rustc-floor-check/tests/floor.rs;
   cliTests = builtins.readFile ../crates/surmount-rustc-floor-check/tests/cli.rs;
-  allowedText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/allowed-1.100.1.txt;
-  greenText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/floor-1.100.1.txt;
+  allowedText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/allowed-1.101.0.txt;
+  greenText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/floor-1.101.0.txt;
+  belowFloorText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/floor-1.100.1.txt;
   a1Text = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/a1-jyzy9hc-1.99.1.txt;
   spoofText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/spoof-1.100.1-wrong-hash.txt;
   toolsText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/tools-1.99.1.txt;
-  toolsGreenText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/tools-1.100.1.txt;
+  toolsGreenText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/tools-1.101.0.txt;
   graphRedText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/drv-graph-1.99.1.txt;
-  graphAllowedText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/allowed-graph-1.100.1.txt;
+  graphAllowedText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/allowed-graph-1.101.0.txt;
   pipelineSrc = builtins.readFile ../crates/surmount-deploy-host/src/deploy_pipeline.rs;
   traceClippyDrv = "/nix/store/mky6c08wh0628g0gjj31r6q7xn73n5jv-clippy-1.99.1.drv";
   traceRustfmtDrv = "/nix/store/ll61rbr8xbk33aaiibybixp9gl7q4jxj-rustfmt-1.99.1.drv";
@@ -43,9 +44,10 @@ let
   a1Rustc = "/nix/store/hcmgmryrfi3v619wgr7kcydxc3nvlnr0-rustc-1.99.1";
   a1Cargo = "/nix/store/qcvz2m54clyc8ay5p072yaks19wyq9hw-cargo-1.99.1";
   a1Wrapper = "/nix/store/7ab7f0igrr7w2qj5j1kgfcql2xmzkrxg-rustc-wrapper-1.99.1";
-  pinRustc = "/nix/store/11111111111111111111111111111111-rustc-1.100.1";
+  pinRustc = "/nix/store/11111111111111111111111111111111-rustc-1.101.0";
   spoofRustc = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-rustc-1.100.1";
   greenHits = classifiedViolations greenText allowedText;
+  belowHits = classifiedViolations belowFloorText allowedText;
   a1Hits = classifiedViolations a1Text allowedText;
   spoofHits = classifiedViolations spoofText allowedText;
   allowedSet = storePathsIn allowedText;
@@ -109,8 +111,8 @@ else if hasInfix "overlayPkgs.cargo" flakeSrc then
   throw "flake.nix floor pins must not use overlayPkgs.cargo (mkPkgsBare is unoverlaid)"
 else if hasInfix "overlayPkgs.rustc-unwrapped" flakeSrc then
   throw "flake.nix floor pins must not use overlayPkgs.rustc-unwrapped"
-else if !hasInfix "official-dist-cargo-1.100.1.nix" flakeSrc then
-  throw "flake.nix floor pins must call official-dist-cargo-1.100.1.nix"
+else if !hasInfix "official-dist-cargo-1.101.0.nix" flakeSrc then
+  throw "flake.nix floor pins must call official-dist-cargo-1.101.0.nix"
 else if !hasInfix "pkgsRustFloor.rustc-unwrapped" flakeSrc then
   throw "flake.nix floor pins must use pkgsRust rustc-unwrapped"
 else if !hasInfix "mkPkgsRust" flakeSrc then
@@ -129,8 +131,10 @@ else if !hasInfix "spoof-1.100.1-wrong-hash.txt" cliTests then
   throw "CLI dest-tests must fail spoof 1.100.1 wrong hash"
 else if greenHits != [ ] then
   throw (
-    "fixture of only 1.100.1 identity paths must stay empty: " + builtins.concatStringsSep " " greenHits
+    "fixture of only 1.101.0 identity paths must stay empty: " + builtins.concatStringsSep " " greenHits
   )
+else if belowHits == [ ] then
+  throw "floor-1.100.1.txt must fail store-path identity as below-floor"
 else if a1Hits == [ ] then
   throw "closure containing 1.99.1 rustc/cargo paths must fail store-path identity"
 else if !(hasInfix a1Rustc (builtins.concatStringsSep " " a1Hits)) then
@@ -146,9 +150,9 @@ else if !(hasInfix spoofRustc (builtins.concatStringsSep " " spoofHits)) then
     "spoof identity fail must name the wrong-hash rustc: " + builtins.concatStringsSep " " spoofHits
   )
 else if hasInfix a1Rustc allowedText then
-  throw "allowed-1.100.1.txt must not contain A1 rustc-1.99.1 identity"
+  throw "allowed-1.101.0.txt must not contain A1 rustc-1.99.1 identity"
 else if !hasInfix pinRustc allowedText then
-  throw "allowed-1.100.1.txt must contain the fixture rustc-1.100.1 pin"
+  throw "allowed-1.101.0.txt must contain the fixture rustc-1.101.0 pin"
 else if !(isAllowed (pinRustc + "/bin/rustc") allowedSet) then
   throw "prefix-or-equal of a pinned rustc path must pass store-path identity"
 else if isAllowed (spoofRustc + "/bin/rustc") allowedSet then
@@ -162,7 +166,7 @@ else if builtins.length toolsHits != 3 then
   )
 else if toolsGreenHits != [ ] then
   throw (
-    "pinned clippy/rustfmt/auditable-cargo 1.100.1 must pass: "
+    "pinned clippy/rustfmt/auditable-cargo 1.101.0 must pass: "
     + builtins.concatStringsSep " " toolsGreenHits
   )
 else if

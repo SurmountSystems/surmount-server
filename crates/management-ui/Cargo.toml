@@ -2,6 +2,7 @@
 name = "surmount-management-ui"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Surmount mail/services management console (Axum + Leptos SSR)"
 publish = false
@@ -26,7 +27,6 @@ serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
-rustls-pki-types.workspace = true
 # Direct dep so the HTTPS accept path can parse ClientHello SNI on failure.
 # Feature-unified with axum-server's tokio-rustls 0.26 (lock).
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
@@ -58,12 +58,11 @@ bytes = "1"
 # is the production pin. https://crates.io/crates/axum-h3 (accessed: 2026-08-31).
 axum-h3 = "0.0.6"
 h3-util = { version = "0.0.6", default-features = false, features = ["quinn"] }
-# h3 0.0.9 / h3-quinn 0.0.12 (crates.io, 2026-12-10) are held back: axum-h3 0.0.6 and
-# h3-util 0.0.6 (latest, 2026-07-20) require h3 ^0.0.8 / h3-quinn ^0.0.10, so bumping would put
-# two h3 versions in the lock and test the HTTP/3 client against a different h3 than the
-# server. Bump together with the next axum-h3/h3-util release. Checked 2026-12-10.
-h3 = "0.0.8"
-h3-quinn = "0.0.10"
+# dest cargo-outdated 2026-12-25: h3 0.0.8 behind 0.0.9, h3-quinn 0.0.10
+# behind 0.0.12. axum-h3 0.0.6 and h3-util 0.0.6 quote h3 ^0.0.8 /
+# h3-quinn ^0.0.10. Dest tests prove the lock can take 0.0.9 / 0.0.12.
+h3 = "0.0.9"
+h3-quinn = "0.0.12"
 quinn = { version = "0.11", default-features = false, features = ["rustls-aws-lc-rs", "runtime-tokio"] }
 
 [dev-dependencies]

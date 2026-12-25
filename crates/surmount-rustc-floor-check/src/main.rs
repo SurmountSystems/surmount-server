@@ -1,4 +1,4 @@
-//! CLI / Nix ELF builder for the rustc 1.100.1 floor.
+//! CLI / Nix ELF builder for the rustc 1.101.0 floor.
 
 use std::env;
 use std::process::ExitCode;

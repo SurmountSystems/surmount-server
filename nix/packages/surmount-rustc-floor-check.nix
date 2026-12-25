@@ -1,8 +1,8 @@
 # Hermetic crane build of crates/surmount-rustc-floor-check.
 # Call as:
 #   pkgs.callPackage ./surmount-rustc-floor-check.nix { inherit craneLib pkgsRust; }
-# Overlay rustc 1.100.1 via nix/rust-toolchain.nix (pkgsRust.rustc).
-# Do not classify this binary as rustc, cargo, or lzbt.
+# Overlay rustc 1.101.0 wrapRustcWith via nix/rust-toolchain.nix
+# (pkgsRust.rustc). Do not classify this binary as rustc, cargo, or lzbt.
 
 {
   lib,
@@ -43,7 +43,7 @@ craneLib'.buildPackage (
       rustc = pkgsRust.rustc;
     };
     meta = {
-      description = "Fail closed when a store listing is below the rustc 1.100.1 floor";
+      description = "Fail closed when a store listing is below the rustc 1.101.0 floor";
       mainProgram = "surmount-rustc-floor-check";
       license = lib.licenses.unlicense;
     };

@@ -11,6 +11,15 @@
 # When that file exists, load it. A throw is a red dest-eval (TDD until
 # dest signing product lands). Do not tryEval-swallow.
 # tests/deploy-rs-temp-path.nix is a required toToken load, not optionalToken.
+# tests/yanked-crate-dest-gate.nix is a required toToken load, not optionalToken.
+# tests/rustc-floor-identity-1.101.0.nix is a required toToken load.
+# tests/horizon-rust-1.101.0-overlay-dest-eval.nix is a required toToken load.
+# tests/horizon-rust-1.101.0-overlay-tests-dest-eval.nix is a required toToken load.
+# tests/horizon-rust-1.101.0-overlay-test-shim-dest-eval.nix is a required toToken load.
+# tests/official-dist-rustc-1.101.0-dest-eval.nix is a required toToken load.
+# tests/official-dist-cargo-1.101.0-dest-eval.nix is a required toToken load.
+# tests/official-dist-clippy-1.101.0-dest-eval.nix is a required toToken load.
+# tests/official-dist-rustfmt-1.101.0-dest-eval.nix is a required toToken load.
 # Named dest dest-eval contract in tests/surmount-2-nix-store-signing.nix:
 # surmount_2_nix_store_signing_ok_dest_secret_key_files_host_path
 # Named dest dest-eval contracts in tests/deploy-rs-temp-path.nix:
@@ -34,6 +43,11 @@
 # runtime_headless_zero_throws_on_injected_python3
 # runtime_headless_zero_throws_on_injected_ghc
 # runtime_headless_zero_throws_on_injected_shared_mime_info
+# Named dest dest-eval contracts in tests/yanked-crate-dest-gate.nix:
+# yanked_crate_dest_gate_ok_deny_toml_yanked_deny
+# yanked_crate_dest_gate_ok_ignore_is_only_rustsec_2024_0436
+# yanked_crate_dest_gate_ok_dest_audit_does_not_disable_yanked
+# yanked_crate_dest_gate_ok_dest_eval_contracts_loads_this
 # A red sibling dest-eval throws. Do not tryEval-swallow.
 #
 #   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
@@ -90,7 +104,7 @@ let
   optionalToken = rel: if !(builtins.pathExists rel) then "" else toToken (load rel);
 
   pin = toToken (load ./nix-pin.nix);
-  identity = toToken (load ./rustc-floor-identity.nix);
+  identity = toToken (load ./rustc-floor-identity-1.101.0.nix);
   identityA1 =
     let
       r = builtins.tryEval (load ./rustc-floor-identity-1.99.1.nix);
@@ -101,11 +115,17 @@ let
       "rustc-floor-identity-a1-throws";
   testdata = toToken (load ./surmount-rustc-floor-check-src-testdata.nix);
   package = toToken (load ./surmount-2-rustc-floor-check-package.nix);
-  lzbt = toToken (load ./lzbt-systemd-rustc-1.100.1.nix);
+  lzbt = toToken (load ./lzbt-systemd-rustc-1.101.0.nix);
   busRelay = toToken (load ./bus-relay-surmount-2.nix);
   storeMigrate = toToken (load ./stalwart-store-migrate.nix);
-  cargo = toToken (load ./horizon-deploy-dry-run-app-cargo.nix);
-  auditable = toToken (load ./official-dist-cargo-auditable.nix);
+  overlayDest = toToken (load ./horizon-rust-1.101.0-overlay-dest-eval.nix);
+  overlayTests = toToken (load ./horizon-rust-1.101.0-overlay-tests-dest-eval.nix);
+  overlayShim = toToken (load ./horizon-rust-1.101.0-overlay-test-shim-dest-eval.nix);
+  officialRustc = toToken (load ./official-dist-rustc-1.101.0-dest-eval.nix);
+  officialCargo = toToken (load ./official-dist-cargo-1.101.0-dest-eval.nix);
+  officialClippy = toToken (load ./official-dist-clippy-1.101.0-dest-eval.nix);
+  officialRustfmt = toToken (load ./official-dist-rustfmt-1.101.0-dest-eval.nix);
+  yanked = toToken (load ./yanked-crate-dest-gate.nix);
   mkpkgsbare = toToken (load ./mkpkgsbare-no-rust-overlay.nix);
   gccarch = optionalToken ./gccarch-host-aware.nix;
   scram = optionalToken ./scram-avail-floor.nix;
@@ -126,8 +146,14 @@ let
     lzbt
     busRelay
     storeMigrate
-    cargo
-    auditable
+    overlayDest
+    overlayTests
+    overlayShim
+    officialRustc
+    officialCargo
+    officialClippy
+    officialRustfmt
+    yanked
     mkpkgsbare
     gccarch
     scram

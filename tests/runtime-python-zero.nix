@@ -4,9 +4,10 @@
 # Dest install must not name hydra cargo-1.100.1 (4w7i8bjh), including
 # dest rustfmt wrapping that cargo on PATH. Depth-1 python-name walk
 # is not enough: hydra cargo has no python runtime requisites.
-# Dest pkgs.cargo / pkgs.rustfmt and dest systemPackages must be real
-# official-dist cargo-1.100.1 / rustfmt-1.100.1, not emptyDirectory
-# overlay stubs. Checks drv attributes (name, pname, meta, installPhase)
+# Dest pkgs.cargo / pkgs.rustfmt / pkgs.rustc / pkgs.clippy and dest
+# systemPackages must be real official-dist cargo-1.101.0 / rustfmt-1.101.0
+# / rustc-wrapper-1.101.0 / clippy-1.101.0, not emptyDirectory overlay
+# stubs. Checks drv attributes (name, pname, meta, installPhase)
 # so dest-eval does not realize the dest NixOS toplevel.
 # Does not instantiate config.system.build.toplevel.
 #
@@ -290,6 +291,8 @@ let
 
   destCargo = destPkgs.cargo;
   destRustfmt = destPkgs.rustfmt;
+  destRustc = destPkgs.rustc;
+  destClippy = destPkgs.clippy;
   destRustfmtNightly =
     let
       r = builtins.tryEval (destRustfmt.override { asNightly = true; });
@@ -320,29 +323,45 @@ let
   destCargoOut = builtins.unsafeDiscardStringContext (destCargo.outPath or "");
   destCargoDesc = destCargo.meta.description or "";
   destRustfmtDesc = destRustfmt.meta.description or "";
+  destClippyDesc = destClippy.meta.description or "";
+  destRustcName = destRustc.name or "";
+  destRustcVersion = destRustc.version or "";
 
   destCargoReal =
     !isEmptyStub destCargo
     && (destCargo.pname or "") == "cargo"
-    && (destCargo.name or "") == "cargo-1.100.1"
+    && (destCargo.name or "") == "cargo-1.101.0"
     && !lib.hasInfix hydraCargoStoreHash destCargoOut
     && hasBinMarker destCargo "cargo"
-    && lib.hasInfix "Official dist cargo 1.100.1" destCargoDesc;
+    && lib.hasInfix "Official dist cargo 1.101.0" destCargoDesc;
 
   destRustfmtReal =
     !isEmptyStub destRustfmt
     && (destRustfmt.pname or "") == "rustfmt"
-    && (destRustfmt.name or "") == "rustfmt-1.100.1"
+    && (destRustfmt.name or "") == "rustfmt-1.101.0"
     && hasBinMarker destRustfmt "rustfmt"
-    && lib.hasInfix "Official dist rustfmt 1.100.1" destRustfmtDesc
+    && lib.hasInfix "Official dist rustfmt 1.101.0" destRustfmtDesc
     && !isEmptyStub destRustfmtNightly
     && hasBinMarker destRustfmtNightly "rustfmt";
+
+  destRustcReal =
+    !isEmptyStub destRustc
+    && destRustcVersion == "1.101.0"
+    && (destRustcName == "rustc-wrapper-1.101.0" || destRustcName == "rustc-1.101.0")
+    && hasBinMarker destRustc "rustc";
+
+  destClippyReal =
+    !isEmptyStub destClippy
+    && (destClippy.pname or "") == "clippy"
+    && (destClippy.name or "") == "clippy-1.101.0"
+    && hasBinMarker destClippy "cargo-clippy"
+    && lib.hasInfix "Official dist clippy 1.101.0" destClippyDesc;
 
   destSystemCargoReal = builtins.any (
     drv:
     !isEmptyStub drv
     && (drv.pname or "") == "cargo"
-    && (drv.name or "") == "cargo-1.100.1"
+    && (drv.name or "") == "cargo-1.101.0"
     && hasBinMarker drv "cargo"
   ) destSystemPackages;
 
@@ -350,8 +369,19 @@ let
     drv:
     !isEmptyStub drv
     && (drv.pname or "") == "rustfmt"
-    && (drv.name or "") == "rustfmt-1.100.1"
+    && (drv.name or "") == "rustfmt-1.101.0"
     && hasBinMarker drv "rustfmt"
+  ) destSystemPackages;
+
+  destSystemRustcReal = builtins.any (
+    drv:
+    !isEmptyStub drv
+    && (drv.version or "") == "1.101.0"
+    && ((drv.name or "") == "rustc-wrapper-1.101.0" || (drv.name or "") == "rustc-1.101.0")
+  ) destSystemPackages;
+
+  destSystemClippyReal = builtins.any (
+    drv: !isEmptyStub drv && (drv.pname or "") == "clippy" && (drv.name or "") == "clippy-1.101.0"
   ) destSystemPackages;
 
   destToolchainMiss =
@@ -359,27 +389,52 @@ let
     + (if !hasBinMarker destCargo "cargo" then " missing bin/cargo" else "")
     + (if !hasBinMarker destRustfmt "rustfmt" then " missing bin/rustfmt" else "")
     + (
-      if !lib.hasInfix "Official dist cargo 1.100.1" destCargoDesc then
-        " cargo is not official-dist cargo 1.100.1"
+      if !lib.hasInfix "Official dist cargo 1.101.0" destCargoDesc then
+        " cargo is not official-dist cargo 1.101.0"
       else
         ""
     )
     + (
-      if !lib.hasInfix "Official dist rustfmt 1.100.1" destRustfmtDesc then
-        " rustfmt is not official-dist rustfmt 1.100.1"
+      if !lib.hasInfix "Official dist rustfmt 1.101.0" destRustfmtDesc then
+        " rustfmt is not official-dist rustfmt 1.101.0"
+      else
+        ""
+    )
+    + (
+      if destRustcName != "rustc-wrapper-1.101.0" && destRustcName != "rustc-1.101.0" then
+        " rustc is not official-dist rustc 1.101.0 wrapRustcWith"
+      else
+        ""
+    )
+    + (
+      if !lib.hasInfix "Official dist clippy 1.101.0" destClippyDesc then
+        " clippy is not official-dist clippy 1.101.0"
       else
         ""
     );
 
   destToolchainOk =
-    if destCargoReal && destRustfmtReal && destSystemCargoReal && destSystemRustfmtReal then
+    if
+      destCargoReal
+      && destRustfmtReal
+      && destRustcReal
+      && destClippyReal
+      && destSystemCargoReal
+      && destSystemRustfmtReal
+      && destSystemRustcReal
+      && destSystemClippyReal
+    then
       "surmount-2-real-cargo-rustfmt"
     else
       throw (
-        "runtime-python-zero surmount-2 dest cargo/rustfmt is not real official-dist cargo-1.100.1 / rustfmt-1.100.1: pkgs.cargo="
+        "runtime-python-zero surmount-2 dest cargo/rustfmt is not real official-dist cargo-1.101.0 / rustfmt-1.101.0: pkgs.cargo="
         + (destCargo.name or "missing")
         + " pkgs.rustfmt="
         + (destRustfmt.name or "missing")
+        + " pkgs.rustc="
+        + destRustcName
+        + " pkgs.clippy="
+        + (destClippy.name or "missing")
         + destToolchainMiss
       );
 in

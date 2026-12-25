@@ -2,6 +2,7 @@
 name = "surmount-host-probe"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Host probes: inxi (no TTY), btop (TTY), hybrid TLS (env-gated)"
 publish = false

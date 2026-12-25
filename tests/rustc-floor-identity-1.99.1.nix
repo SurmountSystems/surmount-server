@@ -1,5 +1,6 @@
 # Red dest-eval: a fixture closure that includes 1.99.1 rustc/cargo
 # store paths must throw. Store-path identity, not version strings.
+# 1.101.0 is the live floor. This file stays the 1.99.1 identity throw.
 #
 #   nix --option builders '' --option max-jobs 0 eval --raw --file tests/rustc-floor-identity-1.99.1.nix
 #

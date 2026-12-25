@@ -398,8 +398,9 @@ let
     final: prev:
     let
       # One std-only Rust file. final.rustc is this package set's rustc.
-      # On the mail host the later overlay pins that to rustc 1.100.1,
-      # not nixos-unstable-small rustc 1.99.1. The dry-run builds this derivation.
+      # On the mail host the later overlay pins that to rustc 1.101.0
+      # wrapRustcWith, not nixos-unstable-small rustc 1.99.1. The dry-run
+      # builds this derivation.
       filesystemSetsGen = prev.stdenv.mkDerivation {
         name = "filesystem-sets-gen";
         nativeBuildInputs = [ final.rustc ];
@@ -1700,7 +1701,7 @@ let
     // (import ./eternal-terminal-check-overlay.nix final prev)
     // (import ./sqlite-walsetlk-check-overlay.nix final prev)
     # cargo-llvm-cov keeps doCheck true and skips only issue520 and
-    # real1 (fixture-only on rustc 1.100.1 / Cargo v2).
+    # real1 (fixture-only on rustc 1.101.0 / Cargo v2).
     // (import ./cargo-llvm-cov-check-overlay.nix final prev)
     # btop 1.4.8: wait_idle so a paused terminal cout flush does not
     # count toward the 30s runner stall (aristocratos/btop commit 66f4335e).
@@ -1814,16 +1815,36 @@ let
     final: prev:
     let
       lib = prev.lib;
-      # Same nixpkgs-rust pin as flake.nix (rev 90fcc98f,
-      # rustcVersion = "1.100.1"). Not a second compiler. The mail-host
-      # channel stays nixos-unstable-small. The mail host must not compile
-      # that channel's rustc 1.99.1. Do not import
+      # Same nixpkgs-rust pin as flake.nix (rev 90fcc98f) for
+      # wrapRustcWith and non-compiler attrs. Unoverlaid rustc.version
+      # is 1.100.1. Compilers are official dist 1.101.0 wrapRustcWith.
+      # Do not put rustc back on hydra 1.100.1. The mail host must not
+      # compile channel rustc 1.99.1. Do not import
       # nix/horizon-substitutable-cargo.nix or nix/crane-rust.nix here.
       mailHostRust = import ./mail-host-rust.nix {
         system = prev.stdenv.hostPlatform.system;
       };
+      rustc-unwrapped = mailHostRust.callPackage ./official-dist-rustc-1.101.0.nix { };
+      rustc = mailHostRust.wrapRustcWith { inherit rustc-unwrapped; };
+      cargo = prev.callPackage ./official-dist-cargo-1.101.0.nix { };
+      clippy = prev.callPackage ./official-dist-clippy-1.101.0.nix { };
+      rustfmt = prev.callPackage ./official-dist-rustfmt-1.101.0.nix { };
+      rustc-wrapper = rustc;
+      # Horizon-rust overlay inherit (prev) cargo-auditable: on that overlay
+      # prev is nixpkgs-rust 90fcc98f. This overlay's prev is the host
+      # channel. Inherit cargo-auditable from mailHostRust so the package
+      # stays nixpkgs-rust 90fcc98f and wrapRustcWith 1.101.0 does not
+      # rebuild it through fetch-cargo-vendor python3 (the throw).
+      # Compilers stay official dist 1.101.0 wrapRustcWith.
+      inherit (mailHostRust) cargo-auditable;
+      cargo-auditable-cargo-wrapper = mailHostRust.rustPackages.cargo-auditable-cargo-wrapper.override {
+        inherit cargo cargo-auditable;
+      };
+      # nixpkgs rust packages (just, fish, nixos-init) keep nixpkgs-rust
+      # rustPlatform. Overlay rustc/cargo on PATH stay official dist 1.101.0.
+      rustPlatform = mailHostRust.rustPlatform;
       # rust-lang/mdBook 7a8d704 (Fix new cargo/clippy lints): workspace
-      # member inherit of [lints]. cargo 1.100.1 missing_lints_inheritance
+      # member inherit of [lints]. cargo 1.101.0 missing_lints_inheritance
       # otherwise pollutes failing_preprocessor and nop_preprocessor stderr.
       mdbook =
         (prev.mdbook.override {
@@ -2007,36 +2028,48 @@ let
     {
       # Top-level names. callPackage looks these up on final, so
       # overriding rustc alone would leave rustPlatform on 1.99.1.
-      # rustc is wrapRustcWith (derivation name rustc-wrapper-1.100.1).
+      # rustc is wrapRustcWith (derivation name rustc-wrapper-1.101.0).
       # nixpkgs has no rustc-wrapper attr; assign it so lookups get
-      # 1.100.1. Do not overwrite wrapRustcWith (the wrapper function).
-      rustc = mailHostRust.rustc;
-      cargo = mailHostRust.cargo;
-      rustc-unwrapped = mailHostRust.rustc-unwrapped;
-      rustc-wrapper = mailHostRust.rustc;
-      rustPlatform = mailHostRust.rustPlatform;
+      # 1.101.0. Do not overwrite wrapRustcWith (the wrapper function).
+      inherit
+        rustc
+        cargo
+        rustc-unwrapped
+        rustc-wrapper
+        rustPlatform
+        rustfmt
+        clippy
+        cargo-auditable
+        cargo-auditable-cargo-wrapper
+        ;
       rustPackages = prev.rustPackages // {
-        rustc = mailHostRust.rustc;
-        cargo = mailHostRust.cargo;
-        rustc-unwrapped = mailHostRust.rustc-unwrapped;
-        rustc-wrapper = mailHostRust.rustc;
-        rustPlatform = mailHostRust.rustPlatform;
-        rustfmt = mailHostRust.rustfmt;
-        clippy = mailHostRust.clippy;
+        inherit
+          rustc
+          cargo
+          rustc-unwrapped
+          rustc-wrapper
+          rustPlatform
+          rustfmt
+          clippy
+          cargo-auditable
+          cargo-auditable-cargo-wrapper
+          ;
       };
-      rustfmt = mailHostRust.rustfmt;
-      clippy = mailHostRust.clippy;
       # NativeBuildInputs look up rustc on buildPackages. Shallow merge
-      # rust 1.100.1 only. Do not replace the rest of buildPackages.
+      # rust 1.101.0 only. Do not replace the rest of buildPackages.
       buildPackages = prev.buildPackages // {
-        rustc = mailHostRust.rustc;
-        cargo = mailHostRust.cargo;
-        rustc-unwrapped = mailHostRust.rustc-unwrapped;
-        rustc-wrapper = mailHostRust.rustc;
-        rustPlatform = mailHostRust.rustPlatform;
-        inherit mdbook;
+        inherit
+          rustc
+          cargo
+          rustc-unwrapped
+          rustc-wrapper
+          rustPlatform
+          cargo-auditable
+          cargo-auditable-cargo-wrapper
+          mdbook
+          ;
       };
-      # mdbook builds with overlay rustc 1.100.1. Do not set doCheck=false.
+      # mdbook builds with overlay rustc 1.101.0. Do not set doCheck=false.
       inherit mdbook;
 
       libpsl = prev.libpsl.overrideAttrs (
@@ -2467,7 +2500,8 @@ let
         };
       };
       # pkgs.xonsh is null, so nixpkgs xonsh is not selected
-      # and python3.pkgs.xonsh is not looked up. Fish is not replaced.
+      # and python3.pkgs.xonsh is not looked up. Fish is not replaced
+      # at this attr; the fish override below keeps usePython false.
       # Asking for python3 still throws. writePython3 and
       # writePython3Bin are not rebound to emptyDirectory.
 

@@ -80,8 +80,11 @@ runs `nix flake lock --update-input`. A commit pin is a `github:` URL
 whose last path segment is a 40-hex commit. The command leaves that
 URL and does not run `--update-input` for it, so nixpkgs-rust stays
 on rustc 1.100.1 at
-`90fcc98f209dfeaaa598e945beb07f767fb5a383` instead of floating onto
-a default-branch rev whose rustc.version is 1.99.1. Commit pins here
+`90fcc98f209dfeaaa598e945beb07f767fb5a383` for non-compiler attrs
+(arti, cargo-auditable) instead of floating onto
+a default-branch rev whose rustc.version is 1.99.1. Living crate
+compilers are official dist rustc 1.101.0 wrapRustcWith. Do not say
+nixpkgs-rust rustc is 1.101.0. Commit pins here
 include `nixpkgs-rust`, `crane`, `sops-nix`, `nixfmt-rs`, `splora`,
 `deploy-rs`, and `determinate-nix`. This flake does not take grok-oss
 or tau inputs.
@@ -329,7 +332,7 @@ The aggregate `checks.<system>.ci` constituents are:
 - `e2e-pure-test`
 - `rustcFloor.destTests` (A1 1.99.1 listings fail store-path identity)
 - `rustc-floor-identity` and `rustc-floor-identity-a1` (horizon dest-eval of store-path identity; a1 must throw)
-- `rustc-floor-mail-vps` (the mail-vps nixosConfiguration toplevel, deployed to host surmount-1, via `pkgs.closureInfo` store-paths against pinned rustc/cargo/rustc-wrapper 1.100.1; the ELF is the builder)
+- `rustc-floor-mail-vps` (the mail-vps nixosConfiguration toplevel, deployed to host surmount-1, via `pkgs.closureInfo` store-paths against pinned official dist rustc/cargo/rustc-wrapper 1.101.0 wrapRustcWith; the ELF is the builder)
 - `module-eval-contract`
 - `mail-host-ripgrep`
 - `crane-cargo-cli-execute`
@@ -488,7 +491,7 @@ The relay can enable with `surmount.enable = false`.
 
 ### 4.2 cargo-llvm-cov check overlay on surmount-2
 
-cargo-llvm-cov stays on surmount-2 with rustc 1.100.1, `doCheck = true`,
+cargo-llvm-cov stays on surmount-2 with official dist rustc 1.101.0 wrapRustcWith, `doCheck = true`,
 and checkFlags skip only issue520 and real1 because those two tests are
 upstream fixtures (issue520 looks for a Cargo v2 `run/` unit that is
 not there; real1 golden JSON races under parallel cargo test). LLVM

@@ -1,5 +1,5 @@
-//! Dest-tests: A1 1.99.1 paths fail identity; fixture 1.100.1 pins pass.
-//! A rustc-1.100.1 name with a different store hash than the pin also fails.
+//! Dest-tests: A1 1.99.1 paths fail identity; fixture 1.101.0 pins pass.
+//! rustc-1.100.1 is below-floor. A 1.101.0 name with a different hash also fails.
 
 use std::path::PathBuf;
 
@@ -7,14 +7,17 @@ use surmount_rustc_floor_check::{
     A1_CARGO_1_99_1, A1_RUSTC_1_99_1, A1_RUSTC_WRAPPER_1_99_1, DrvNode,
     FAKE_AUDITABLE_CARGO_1_99_1, FAKE_CARGO_1_99_1_DRV, FAKE_CLIPPY_1_99_1, FAKE_CON_RON_1_94_0,
     FAKE_LEANTAR_1_96_0, FAKE_LZBT_SYSTEMD_1_98_1, FAKE_NANODA_BIN_1_94_0, FAKE_RUSTC_1_99_1_DOC,
-    FAKE_RUSTFMT_1_99_1, FIXTURE_AUDITABLE_CARGO_1_100_1, FIXTURE_AUDITABLE_CARGO_1_100_1_DRV,
-    FIXTURE_CARGO_1_100_1, FIXTURE_CARGO_1_100_1_DRV, FIXTURE_CARGO_BOOTSTRAP_1_100_1_DRV,
-    FIXTURE_CLIPPY_1_100_1, FIXTURE_CLIPPY_1_100_1_DRV, FIXTURE_LZBT_SYSTEMD_1_2_0,
+    FAKE_RUSTFMT_1_99_1, FIXTURE_AUDITABLE_CARGO_1_101_0, FIXTURE_AUDITABLE_CARGO_1_101_0_DRV,
+    FIXTURE_CARGO_1_101_0, FIXTURE_CARGO_1_101_0_DRV, FIXTURE_CARGO_BOOTSTRAP_1_101_0_DRV,
+    FIXTURE_CLIPPY_1_101_0, FIXTURE_CLIPPY_1_101_0_DRV, FIXTURE_LZBT_SYSTEMD_1_2_0,
     FIXTURE_LZBT_SYSTEMD_1_100_1, FIXTURE_RUSTC_1_100_1, FIXTURE_RUSTC_1_100_1_DOC,
-    FIXTURE_RUSTC_1_100_1_DRV, FIXTURE_RUSTC_1_100_1_MAN, FIXTURE_RUSTC_WRAPPER_1_100_1,
-    FIXTURE_RUSTC_WRAPPER_1_100_1_DOC, FIXTURE_RUSTC_WRAPPER_1_100_1_MAN, FIXTURE_RUSTFMT_1_100_1,
-    FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV, RUSTC_1_100_1_IDENTITY, RUSTC_BELOW_FLOOR_IDENTITY,
-    SPOOF_CARGO_1_100_1, SPOOF_CLIPPY_1_100_1_DRV, SPOOF_LZBT_SYSTEMD_1_100_1, SPOOF_RUSTC_1_100_1,
+    FIXTURE_RUSTC_1_100_1_MAN, FIXTURE_RUSTC_1_101_0, FIXTURE_RUSTC_1_101_0_DOC,
+    FIXTURE_RUSTC_1_101_0_DRV, FIXTURE_RUSTC_1_101_0_MAN, FIXTURE_RUSTC_WRAPPER_1_100_1_DOC,
+    FIXTURE_RUSTC_WRAPPER_1_100_1_MAN, FIXTURE_RUSTC_WRAPPER_1_101_0,
+    FIXTURE_RUSTC_WRAPPER_1_101_0_DOC, FIXTURE_RUSTC_WRAPPER_1_101_0_MAN, FIXTURE_RUSTFMT_1_101_0,
+    FIXTURE_WRAPPER_OF_PINNED_CARGO_1_101_0_DRV, FLOOR_VERSION, RUSTC_1_100_1_IDENTITY,
+    RUSTC_1_101_0_IDENTITY, RUSTC_BELOW_FLOOR_IDENTITY, SPOOF_CARGO_1_100_1,
+    SPOOF_CLIPPY_1_100_1_DRV, SPOOF_LZBT_SYSTEMD_1_100_1, SPOOF_RUSTC_1_100_1,
     SPOOF_RUSTC_WRAPPER_1_100_1, SPOOF_WRAPPER_OF_1_99_1_CARGO_DRV,
     TRACE_AUDITABLE_CARGO_1_99_1_DRV, TRACE_AUDITABLE_CARGO_BOOTSTRAP_1_99_1_DRV,
     TRACE_CARGO_1_99_1_DRV, TRACE_CARGO_BOOTSTRAP_1_99_1_DRV, TRACE_CLIPPY_1_99_1_DRV,
@@ -112,16 +115,62 @@ fn a1_cargo_1_99_1_alone_fails_floor() {
 }
 
 #[test]
-fn floor_1_100_1_rustc_cargo_and_wrapper_pass() {
+fn floor_1_100_1_rustc_cargo_and_wrapper_fail_below_floor() {
     let text = load("floor-1.100.1.txt");
     let pin = allowed();
     assert!(text.contains("rustc-1.100.1"));
     assert!(text.contains("rustc-wrapper-1.100.1"));
     assert!(text.contains("cargo-1.100.1"));
     assert!(
-        listing_meets_floor(&text, &pin).is_ok(),
-        "fixture 1.100.1 pins must pass: {:?}",
+        listing_meets_floor(&text, &pin).is_err(),
+        "fixture 1.100.1 pins are below-floor 1.101.0: {:?}",
         floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn floor_1_101_0_rustc_cargo_and_wrapper_pass() {
+    let text = load("floor-1.101.0.txt");
+    let pin = allowed();
+    assert!(text.contains("rustc-1.101.0"));
+    assert!(text.contains("rustc-wrapper-1.101.0"));
+    assert!(text.contains("cargo-1.101.0"));
+    assert!(
+        listing_meets_floor(&text, &pin).is_ok(),
+        "fixture 1.101.0 pins must pass: {:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn floor_rejects_rustc_1_100_1_when_floor_is_1_101_0() {
+    assert_eq!(
+        FLOOR_VERSION, "1.101.0",
+        "floor must be 1.101.0 so rustc-1.100.1 is below-floor"
+    );
+    let text = load("floor-1.100.1.txt");
+    assert!(
+        text.contains("rustc-1.100.1"),
+        "fixture must contain rustc-1.100.1"
+    );
+    let pin = allowed_file("allowed-1.101.0.txt");
+    let hits = floor_violations(&text, &pin);
+    assert!(
+        listing_meets_floor(&text, &pin).is_err(),
+        "1.100.1 listing must fail when floor is 1.101.0: {hits:?}"
+    );
+    let tools: Vec<_> = hits.iter().map(|h| h.tool).collect();
+    assert!(
+        tools.contains(&Tool::Rustc),
+        "must reject rustc-1.100.1: {hits:?}"
+    );
+    assert!(
+        tools.contains(&Tool::RustcWrapper),
+        "must reject rustc-wrapper-1.100.1: {hits:?}"
+    );
+    assert!(
+        tools.contains(&Tool::Cargo),
+        "must reject cargo-1.100.1: {hits:?}"
     );
 }
 
@@ -193,7 +242,8 @@ fn spoof_1_100_1_wrong_hash_fails_identity() {
 #[test]
 fn store_path_identity_rejects_1_99_1_and_spoof_hash() {
     let pin = allowed();
-    assert!(store_path_is_allowed(FIXTURE_RUSTC_1_100_1, &pin));
+    assert!(store_path_is_allowed(FIXTURE_RUSTC_1_101_0, &pin));
+    assert!(!store_path_is_allowed(FIXTURE_RUSTC_1_100_1, &pin));
     assert!(!store_path_is_allowed(A1_RUSTC_1_99_1, &pin));
     assert!(!store_path_is_allowed(A1_CARGO_1_99_1, &pin));
     assert!(!store_path_is_allowed(A1_RUSTC_WRAPPER_1_99_1, &pin));
@@ -202,10 +252,10 @@ fn store_path_identity_rejects_1_99_1_and_spoof_hash() {
 
 #[test]
 fn prefix_pin_nested_bin_listing_passes_floor() {
-    let text = load("prefix-pin-1.100.1.txt");
-    assert!(text.contains(&format!("{FIXTURE_RUSTC_1_100_1}/bin/rustc")));
-    assert!(text.contains(&format!("{FIXTURE_RUSTC_WRAPPER_1_100_1}/bin/rustc")));
-    assert!(text.contains(&format!("{FIXTURE_CARGO_1_100_1}/bin/cargo")));
+    let text = load("prefix-pin-1.101.0.txt");
+    assert!(text.contains(&format!("{FIXTURE_RUSTC_1_101_0}/bin/rustc")));
+    assert!(text.contains(&format!("{FIXTURE_RUSTC_WRAPPER_1_101_0}/bin/rustc")));
+    assert!(text.contains(&format!("{FIXTURE_CARGO_1_101_0}/bin/cargo")));
     let pin = allowed();
     assert!(
         listing_meets_floor(&text, &pin).is_ok(),
@@ -287,7 +337,7 @@ fn cargo_auditable_tool_and_unrelated_names_are_ignored() {
 #[test]
 fn new_tools_1_99_1_listing_fails_floor() {
     let text = load("tools-1.99.1.txt");
-    let hits = floor_violations(&text, &allowed_file("allowed-1.100.1.txt"));
+    let hits = floor_violations(&text, &allowed_file("allowed-1.101.0.txt"));
     let tools: Vec<_> = hits.iter().map(|h| h.tool).collect();
     assert_eq!(hits.len(), 3, "{hits:?}");
     assert!(tools.contains(&Tool::Clippy), "{hits:?}");
@@ -300,12 +350,12 @@ fn new_tools_1_99_1_listing_fails_floor() {
 }
 
 #[test]
-fn pinned_clippy_rustfmt_auditable_cargo_1_100_1_pass_identity() {
-    let text = load("tools-1.100.1.txt");
-    let pin = allowed_file("allowed-1.100.1.txt");
-    assert!(pin.contains(FIXTURE_CLIPPY_1_100_1));
-    assert!(pin.contains(FIXTURE_RUSTFMT_1_100_1));
-    assert!(pin.contains(FIXTURE_AUDITABLE_CARGO_1_100_1));
+fn pinned_clippy_rustfmt_auditable_cargo_1_101_0_pass_identity() {
+    let text = load("tools-1.101.0.txt");
+    let pin = allowed_file("allowed-1.101.0.txt");
+    assert!(pin.contains(FIXTURE_CLIPPY_1_101_0));
+    assert!(pin.contains(FIXTURE_RUSTFMT_1_101_0));
+    assert!(pin.contains(FIXTURE_AUDITABLE_CARGO_1_101_0));
     assert!(
         listing_meets_floor(&text, &pin).is_ok(),
         "{:?}",
@@ -452,7 +502,7 @@ fn spoof_lzbt_systemd_1_100_1_wrong_hash_fails_identity() {
 fn build_graph_with_1_99_1_drvs_fails_floor() {
     let text = load("drv-graph-1.99.1.txt");
     assert!(text.contains(TRACE_TOPLEVEL_DRV));
-    let hits = floor_violations(&text, &allowed_file("allowed-graph-1.100.1.txt"));
+    let hits = floor_violations(&text, &allowed_file("allowed-graph-1.101.0.txt"));
     let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
     for want in [
         TRACE_RUSTC_1_99_1_DRV,
@@ -480,12 +530,12 @@ fn build_graph_with_1_99_1_drvs_fails_floor() {
 
 #[test]
 fn build_graph_of_pinned_drvs_passes_floor() {
-    let text = load("drv-graph-1.100.1.txt");
-    let pin = allowed_file("allowed-graph-1.100.1.txt");
-    assert!(pin.contains(FIXTURE_RUSTC_1_100_1_DRV));
-    assert!(pin.contains(FIXTURE_CLIPPY_1_100_1_DRV));
-    assert!(pin.contains(FIXTURE_AUDITABLE_CARGO_1_100_1_DRV));
-    assert!(pin.contains(FIXTURE_CARGO_BOOTSTRAP_1_100_1_DRV));
+    let text = load("drv-graph-1.101.0.txt");
+    let pin = allowed_file("allowed-graph-1.101.0.txt");
+    assert!(pin.contains(FIXTURE_RUSTC_1_101_0_DRV));
+    assert!(pin.contains(FIXTURE_CLIPPY_1_101_0_DRV));
+    assert!(pin.contains(FIXTURE_AUDITABLE_CARGO_1_101_0_DRV));
+    assert!(pin.contains(FIXTURE_CARGO_BOOTSTRAP_1_101_0_DRV));
     assert!(
         listing_meets_floor(&text, &pin).is_ok(),
         "{:?}",
@@ -495,7 +545,7 @@ fn build_graph_of_pinned_drvs_passes_floor() {
 
 #[test]
 fn build_graph_1_100_1_drv_with_unpinned_hash_fails_identity() {
-    let pin = allowed_file("allowed-graph-1.100.1.txt");
+    let pin = allowed_file("allowed-graph-1.101.0.txt");
     let text = format!("{SPOOF_CLIPPY_1_100_1_DRV}\n\n0\n");
     let hits = floor_violations(&text, &pin);
     assert_eq!(hits.len(), 1, "{hits:?}");
@@ -509,9 +559,9 @@ fn references_graph_parses_export_references_graph_format() {
     let g = parse_references_graph(&text).expect("exportReferencesGraph format");
     assert_eq!(g.len(), 4, "{g:?}");
     let refs = g
-        .get(FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV)
+        .get(FIXTURE_WRAPPER_OF_PINNED_CARGO_1_101_0_DRV)
         .expect("wrapper entry");
-    assert!(refs.contains(&FIXTURE_CARGO_1_100_1_DRV), "{refs:?}");
+    assert!(refs.contains(&FIXTURE_CARGO_1_101_0_DRV), "{refs:?}");
 }
 
 #[test]
@@ -523,9 +573,9 @@ fn references_graph_rejects_a_plain_listing() {
 #[test]
 fn auditable_cargo_wrapper_of_pinned_cargo_passes_build_graph() {
     let text = load("drv-graph-wrapper-pinned.txt");
-    let pin = allowed_file("allowed-graph-1.100.1.txt");
-    assert!(!pin.contains(FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV));
-    assert!(pin.contains(FIXTURE_CARGO_1_100_1_DRV));
+    let pin = allowed_file("allowed-graph-1.101.0.txt");
+    assert!(!pin.contains(FIXTURE_WRAPPER_OF_PINNED_CARGO_1_101_0_DRV));
+    assert!(pin.contains(FIXTURE_CARGO_1_101_0_DRV));
     assert!(
         listing_meets_floor(&text, &pin).is_ok(),
         "a wrapper whose every toolchain input is pinned passes: {:?}",
@@ -536,7 +586,7 @@ fn auditable_cargo_wrapper_of_pinned_cargo_passes_build_graph() {
 #[test]
 fn auditable_cargo_wrapper_of_1_99_1_cargo_fails_build_graph() {
     let text = load("drv-graph-wrapper-1.99.1.txt");
-    let hits = floor_violations(&text, &allowed_file("allowed-graph-1.100.1.txt"));
+    let hits = floor_violations(&text, &allowed_file("allowed-graph-1.101.0.txt"));
     let paths: Vec<_> = hits.iter().map(|h| h.path.as_str()).collect();
     assert!(
         paths.contains(&SPOOF_WRAPPER_OF_1_99_1_CARGO_DRV),
@@ -548,11 +598,12 @@ fn auditable_cargo_wrapper_of_1_99_1_cargo_fails_build_graph() {
 
 #[test]
 fn auditable_cargo_wrapper_is_not_exempt_in_a_plain_listing() {
-    let pin = allowed_file("allowed-graph-1.100.1.txt");
-    let text = format!("{FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV}\n{FIXTURE_CARGO_1_100_1_DRV}\n");
+    let pin = allowed_file("allowed-graph-1.101.0.txt");
+    let text =
+        format!("{FIXTURE_WRAPPER_OF_PINNED_CARGO_1_101_0_DRV}\n{FIXTURE_CARGO_1_101_0_DRV}\n");
     let hits = floor_violations(&text, &pin);
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert_eq!(hits[0].path, FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV);
+    assert_eq!(hits[0].path, FIXTURE_WRAPPER_OF_PINNED_CARGO_1_101_0_DRV);
 }
 
 // Build-time .drv graph walked from the .drv files themselves (the ELF
@@ -696,7 +747,7 @@ fn rendered_drv_graph_round_trips_through_the_parser() {
     assert_eq!(g.get(PIN_RUSTC_DRV), Some(&vec![]));
 }
 
-// Toolchain multi-output 1.100.1 vs compiled-app provenance.
+// Toolchain multi-output 1.101.0 vs compiled-app provenance.
 
 #[test]
 fn classify_rustc_1_100_1_doc_and_man_as_rustc() {
@@ -719,7 +770,7 @@ fn classify_lzbt_systemd_1_2_0_as_compiled_app_version() {
 }
 
 #[test]
-fn rustc_1_100_1_doc_passes_floor() {
+fn rustc_1_100_1_doc_fails_floor() {
     let text = load("rustc-1.100.1-doc.txt");
     assert!(
         text.contains(FIXTURE_RUSTC_1_100_1_DOC),
@@ -727,14 +778,14 @@ fn rustc_1_100_1_doc_passes_floor() {
     );
     let pin = allowed();
     assert!(
-        listing_meets_floor(&text, &pin).is_ok(),
-        "rustc-1.100.1-doc must pass: {:?}",
+        listing_meets_floor(&text, &pin).is_err(),
+        "rustc-1.100.1-doc is below-floor 1.101.0: {:?}",
         floor_violations(&text, &pin)
     );
 }
 
 #[test]
-fn rustc_1_100_1_man_passes_floor() {
+fn rustc_1_100_1_man_fails_floor() {
     let text = load("rustc-1.100.1-man.txt");
     assert!(
         text.contains(FIXTURE_RUSTC_1_100_1_MAN),
@@ -742,20 +793,62 @@ fn rustc_1_100_1_man_passes_floor() {
     );
     let pin = allowed();
     assert!(
-        listing_meets_floor(&text, &pin).is_ok(),
-        "rustc-1.100.1-man must pass: {:?}",
+        listing_meets_floor(&text, &pin).is_err(),
+        "rustc-1.100.1-man is below-floor 1.101.0: {:?}",
         floor_violations(&text, &pin)
     );
 }
 
 #[test]
-fn rustc_wrapper_1_100_1_doc_and_man_pass_floor() {
+fn rustc_1_101_0_doc_passes_floor() {
+    let text = load("rustc-1.101.0-doc.txt");
+    assert!(
+        text.contains(FIXTURE_RUSTC_1_101_0_DOC),
+        "fixture must contain rustc-1.101.0-doc"
+    );
+    let pin = allowed();
+    assert!(
+        listing_meets_floor(&text, &pin).is_ok(),
+        "rustc-1.101.0-doc must pass: {:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn rustc_1_101_0_man_passes_floor() {
+    let text = load("rustc-1.101.0-man.txt");
+    assert!(
+        text.contains(FIXTURE_RUSTC_1_101_0_MAN),
+        "fixture must contain rustc-1.101.0-man"
+    );
+    let pin = allowed();
+    assert!(
+        listing_meets_floor(&text, &pin).is_ok(),
+        "rustc-1.101.0-man must pass: {:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn rustc_wrapper_1_100_1_doc_and_man_fail_floor() {
     let pin = allowed();
     let text =
         format!("{FIXTURE_RUSTC_WRAPPER_1_100_1_DOC}\n{FIXTURE_RUSTC_WRAPPER_1_100_1_MAN}\n");
     assert!(
+        listing_meets_floor(&text, &pin).is_err(),
+        "rustc-wrapper-1.100.1-doc and -man are below-floor 1.101.0: {:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn rustc_wrapper_1_101_0_doc_and_man_pass_floor() {
+    let pin = allowed();
+    let text =
+        format!("{FIXTURE_RUSTC_WRAPPER_1_101_0_DOC}\n{FIXTURE_RUSTC_WRAPPER_1_101_0_MAN}\n");
+    assert!(
         listing_meets_floor(&text, &pin).is_ok(),
-        "rustc-wrapper-1.100.1-doc and -man must pass: {:?}",
+        "rustc-wrapper-1.101.0-doc and -man must pass: {:?}",
         floor_violations(&text, &pin)
     );
 }
@@ -777,7 +870,7 @@ fn rustc_1_99_1_doc_fails_floor() {
 }
 
 #[test]
-fn lzbt_systemd_1_2_0_built_with_1_100_1_passes_floor() {
+fn lzbt_systemd_1_2_0_built_with_1_100_1_fails_floor() {
     let text = load("lzbt-systemd-1.2.0-graph-1.100.1.txt");
     assert!(
         text.contains(FIXTURE_LZBT_SYSTEMD_1_2_0),
@@ -785,20 +878,39 @@ fn lzbt_systemd_1_2_0_built_with_1_100_1_passes_floor() {
     );
     assert!(
         text.contains(FIXTURE_RUSTC_1_100_1),
-        "graph must name the pinned rustc-1.100.1 as an edge of that app"
+        "graph must name rustc-1.100.1 as an edge of that app"
+    );
+    let pin = allowed();
+    assert!(
+        listing_meets_floor(&text, &pin).is_err(),
+        "lzbt-systemd-1.2.0 with rustc 1.100.1 provenance is below-floor 1.101.0: {:?}",
+        floor_violations(&text, &pin)
+    );
+}
+
+#[test]
+fn lzbt_systemd_1_2_0_built_with_1_101_0_passes_floor() {
+    let text = load("lzbt-systemd-1.2.0-graph-1.101.0.txt");
+    assert!(
+        text.contains(FIXTURE_LZBT_SYSTEMD_1_2_0),
+        "fixture must contain lzbt-systemd-1.2.0"
+    );
+    assert!(
+        text.contains(FIXTURE_RUSTC_1_101_0),
+        "graph must name the pinned rustc-1.101.0 as an edge of that app"
     );
     let g = parse_references_graph(&text).expect("app provenance graph");
     let refs = g
         .get(FIXTURE_LZBT_SYSTEMD_1_2_0)
         .expect("lzbt-systemd-1.2.0 node");
     assert!(
-        refs.contains(&FIXTURE_RUSTC_1_100_1),
+        refs.contains(&FIXTURE_RUSTC_1_101_0),
         "provenance is the app's rustc edge, not a sibling: {refs:?}"
     );
     let pin = allowed();
     assert!(
         listing_meets_floor(&text, &pin).is_ok(),
-        "lzbt-systemd-1.2.0 with rustc 1.100.1 provenance must pass: {:?}",
+        "lzbt-systemd-1.2.0 with rustc 1.101.0 provenance must pass: {:?}",
         floor_violations(&text, &pin)
     );
 }
@@ -867,4 +979,13 @@ fn rustc_identities_in_bytes_finds_below_floor_commit() {
     let ids = rustc_identities_in_bytes(&bytes);
     assert_eq!(ids, vec![RUSTC_BELOW_FLOOR_IDENTITY.to_string()]);
     assert_ne!(ids[0], RUSTC_1_100_1_IDENTITY);
+    assert_ne!(ids[0], RUSTC_1_101_0_IDENTITY);
+}
+
+#[test]
+fn rustc_identities_in_bytes_finds_1_101_0_commit() {
+    let bytes = std::fs::read(testdata().join("lzbt-systemd-1.2.0-rustc-1.101.0.bin"))
+        .expect("1.101.0 identity fixture");
+    let ids = rustc_identities_in_bytes(&bytes);
+    assert_eq!(ids, vec![RUSTC_1_101_0_IDENTITY.to_string()]);
 }

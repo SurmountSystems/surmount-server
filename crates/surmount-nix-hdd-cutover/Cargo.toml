@@ -2,6 +2,7 @@
 name = "surmount-nix-hdd-cutover"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Dest dedicated Nix SSD inspect, format-blank, sync-onto, cutover-direct, cleanup-hdd-nix"
 publish = false

@@ -2,6 +2,7 @@
 name = "surmount-rekey"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "SHC zero-knowledge backup re-key paste (X25519 age identity + gpg)"
 publish = false

@@ -1,4 +1,4 @@
-# Dest-eval: mkPkgsBare overlays omit horizon-rust-1.100.1-overlay.nix.
+# Dest-eval: mkPkgsBare overlays omit horizon-rust-1.101.0-overlay.nix.
 # mkPkgsBare glib.drvPath equals unoverlaid nixpkgs glib.drvPath.
 # deploy-host-nix nix_2_36.drvPath equals unoverlaid nixVersions.nix_2_36.drvPath.
 # --file against the dest working tree. Not git+file of HEAD. Not a
@@ -32,8 +32,8 @@ let
 
   nixpkgsSrc = fetchLocked "nixpkgs";
   system = "x86_64-linux";
-  overlayApplied = hasInfix "horizon-rust-1.100.1-overlay.nix" mkPkgsBareBody;
-  overlays = if overlayApplied then [ (import ../nix/horizon-rust-1.100.1-overlay.nix) ] else [ ];
+  overlayApplied = hasInfix "horizon-rust-1.101.0-overlay.nix" mkPkgsBareBody;
+  overlays = if overlayApplied then [ (import ../nix/horizon-rust-1.101.0-overlay.nix) ] else [ ];
   pkgsBare = import nixpkgsSrc {
     inherit system;
     inherit overlays;
@@ -47,8 +47,8 @@ let
   nixStock = builtins.unsafeDiscardStringContext unoverlaidNix.drvPath;
 in
 if overlayApplied then
-  throw "mkPkgsBare overlays must omit nix/horizon-rust-1.100.1-overlay.nix"
-else if hasInfix "plus nix/horizon-rust-1.100.1-overlay.nix" deployHostNixText then
+  throw "mkPkgsBare overlays must omit nix/horizon-rust-1.101.0-overlay.nix"
+else if hasInfix "plus nix/horizon-rust-1.101.0-overlay.nix" deployHostNixText then
   throw "deploy-host-nix.nix must not say mkPkgsBare applies the rust overlay"
 else if glibBare != glibStock then
   throw ("mkPkgsBare glib.drvPath is not unoverlaid nixpkgs glib: " + glibBare + " vs " + glibStock)

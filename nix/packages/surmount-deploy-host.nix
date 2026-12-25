@@ -1,7 +1,8 @@
 # Hermetic crane build of crates/surmount-deploy-host.
 # Operator deploy driver + post-switch smoke. Not a writeShellApplication
-# wrapping bash. Crate rustc is nixpkgs-rust 1.100.1. Horizon wrap cargo
-# is official-dist 1.100.1 (nix/horizon-substitutable-cargo.nix).
+# wrapping bash. Crate rustc is official dist 1.101.0 wrapRustcWith.
+# Horizon wrap cargo is official-dist 1.101.0
+# (nix/horizon-substitutable-cargo.nix).
 #
 # Call as: pkgs.callPackage ./surmount-deploy-host.nix {
 #   inherit craneLib;
@@ -22,16 +23,15 @@
   deployHostNix,
 }:
 let
-  # Horizon wrap cargo is official-dist 1.100.1. Host-channel 1.99.1
+  # Horizon wrap cargo is official-dist 1.101.0. Host-channel 1.99.1
   # leaked rustc-wrapper-1.99.1 into the mail-host runtime closure.
   # nixpkgs-rust cargo 4w7i8bjh is unsigned (hydra 404). From-source
-  # cargo-1.100.1 rebuilds with python3. Crate rustc stays
-  # nixpkgs-rust 1.100.1 (wrapper narinfo 200). clippy/rustfmt in the
-  # join are pkgs.clippy/pkgs.rustfmt; pkgs is mkPkgsBare, whose horizon
-  # overlay sets them to nixpkgs-rust 1.100.1 (host channel is 1.99.1).
+  # cargo-1.101.0 rebuilds with python3. Crate rustc is official dist
+  # 1.101.0 wrapRustcWith. clippy/rustfmt in the join are pkgs.clippy
+  # / pkgs.rustfmt from mkPkgsRust (horizon-rust-1.101.0 overlay).
   # Mail-host overlay is separate.
   horizonCargo = import ../horizon-substitutable-cargo.nix {
-    cargo = pkgs.callPackage ../official-dist-cargo-1.100.1.nix { };
+    cargo = pkgs.callPackage ../official-dist-cargo-1.101.0.nix { };
   };
   rustToolchain = import ../rust-toolchain.nix {
     pkgs = pkgsRust // {

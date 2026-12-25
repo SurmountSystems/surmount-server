@@ -32,7 +32,9 @@ mod format_blank;
 mod inspect;
 mod sync_onto;
 mod sync_trees;
-pub use cleanup_hdd_nix::{cleanup_hdd_nix_guard, mountinfo_root_for, mounts_fields};
+pub use cleanup_hdd_nix::{
+    CleanupHddNixGuard, cleanup_hdd_nix_guard, mountinfo_root_for, mounts_fields,
+};
 pub use cleanup_shadowed_root::{
     delete_shadowed_contents, shadowed_root_bind_argv, shadowed_root_st_dev_guard,
 };

@@ -1,4 +1,4 @@
-//! Script-string contract for the surmount-2 rustc 1.100.1 floor walk.
+//! Script-string contract for the surmount-2 rustc 1.101.0 floor walk.
 //!
 //! These tests inspect the generated bash. They SSH nowhere and they do
 //! not walk a live toplevel GC root.
@@ -118,15 +118,15 @@ fn rustc_floor_script_classifies_the_four_below_floor_names_and_the_toolchain() 
 }
 
 #[test]
-fn rustc_floor_script_fails_closed_below_1_100_1() {
+fn rustc_floor_script_fails_closed_below_1_101_0() {
     let s = script();
     assert!(
         s.contains(RUSTC_FLOOR_VERSION),
         "script must name floor {RUSTC_FLOOR_VERSION}: {s}"
     );
     assert!(
-        s.contains("below 1.100.1"),
-        "script must fail closed below 1.100.1: {s}"
+        s.contains("below 1.101.0"),
+        "script must fail closed below 1.101.0: {s}"
     );
     assert!(
         s.contains("if [ -n \"$classified\" ]; then"),
@@ -135,15 +135,19 @@ fn rustc_floor_script_fails_closed_below_1_100_1() {
 }
 
 #[test]
-fn rustc_floor_script_allows_1_100_1_multi_output_suffixes() {
+fn rustc_floor_script_allows_1_101_0_multi_output_suffixes() {
     let s = script();
     assert!(
         s.contains("-(doc|man|dev|bin|lib|out)"),
-        "script must allow Nix multi-output suffixes on 1.100.1: {s}"
+        "script must allow Nix multi-output suffixes on 1.101.0: {s}"
     );
     assert!(
-        !s.contains("grep -vE -- '-1\\.100\\.1(\\.drv)?$'"),
-        "bare -1.100.1(.drv) grep treats rustc-1.100.1-doc as below-floor: {s}"
+        s.contains("-1\\.101\\.0(-(doc|man|dev|bin|lib|out))"),
+        "script must allow Nix multi-output suffixes on 1.101.0: {s}"
+    );
+    assert!(
+        !s.contains("grep -vE -- '-1\\.101\\.0(\\.drv)?$'"),
+        "bare -1.101.0(.drv) grep treats rustc-1.101.0-doc as below-floor: {s}"
     );
 }
 

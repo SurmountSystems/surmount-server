@@ -2,6 +2,7 @@
 name = "surmount-deploy-host"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Operator-driven NixOS deploy driver (public tree sync, host-local checks, post-switch smoke)"
 publish = false

@@ -7,11 +7,11 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use surmount_nix_hdd_cutover::{
-    CUTOVER_DIRECT_LINE, DEST_NIX_SSD_BY_ID, Phase, argv_has_rbind, builder_comms,
-    cleanup_bind_argv, cleanup_hdd_nix_guard, cleanup_tmp_under_hdd, current_system_copied,
-    db_sqlite_path, device_for_mount, is_refused_builder_comm, mountinfo_root_for, mounts_fields,
-    parse_args, preflight_builders, rsync_onto_argv, st_dev_guard, st_dev_of, sync_mount_allowed,
-    uuid_for_device,
+    CUTOVER_DIRECT_LINE, CleanupHddNixGuard, DEST_NIX_SSD_BY_ID, Phase, argv_has_rbind,
+    builder_comms, cleanup_bind_argv, cleanup_hdd_nix_guard, cleanup_tmp_under_hdd,
+    current_system_copied, db_sqlite_path, device_for_mount, is_refused_builder_comm,
+    mountinfo_root_for, mounts_fields, parse_args, preflight_builders, rsync_onto_argv,
+    st_dev_guard, st_dev_of, sync_mount_allowed, uuid_for_device,
 };
 
 /// Fixture UUID for by-uuid tests. Not dest live `/mnt/hdd`.
@@ -214,77 +214,77 @@ fn st_dev_guard_same_as_tmp_root_differs_from_live_nix() {
 
 #[test]
 fn cleanup_hdd_nix_guard_refuses_hdd_or_root_source() {
-    cleanup_hdd_nix_guard(
-        "ssd-uuid",
-        "root-uuid",
-        "hdd-uuid",
-        1,
-        1,
-        2,
-        "/dev/sda1",
-        "ext4",
-        "rw,relatime",
-        "/",
-    )
+    cleanup_hdd_nix_guard(CleanupHddNixGuard {
+        live_nix_uuid: "ssd-uuid",
+        root_uuid: "root-uuid",
+        hdd_uuid: "hdd-uuid",
+        hdd_nix_dev: 1,
+        hdd_dev: 1,
+        live_nix_dev: 2,
+        live_nix_source: "/dev/sda1",
+        live_nix_fstype: "ext4",
+        live_nix_options: "rw,relatime",
+        mountinfo_root: "/",
+    })
     .unwrap();
     assert!(
-        cleanup_hdd_nix_guard(
-            "hdd-uuid",
-            "root-uuid",
-            "hdd-uuid",
-            1,
-            1,
-            2,
-            "/dev/sda1",
-            "ext4",
-            "rw",
-            "/"
-        )
+        cleanup_hdd_nix_guard(CleanupHddNixGuard {
+            live_nix_uuid: "hdd-uuid",
+            root_uuid: "root-uuid",
+            hdd_uuid: "hdd-uuid",
+            hdd_nix_dev: 1,
+            hdd_dev: 1,
+            live_nix_dev: 2,
+            live_nix_source: "/dev/sda1",
+            live_nix_fstype: "ext4",
+            live_nix_options: "rw",
+            mountinfo_root: "/",
+        })
         .is_err()
     );
     assert!(
-        cleanup_hdd_nix_guard(
-            "root-uuid",
-            "root-uuid",
-            "hdd-uuid",
-            1,
-            1,
-            2,
-            "/dev/sda1",
-            "ext4",
-            "rw",
-            "/"
-        )
+        cleanup_hdd_nix_guard(CleanupHddNixGuard {
+            live_nix_uuid: "root-uuid",
+            root_uuid: "root-uuid",
+            hdd_uuid: "hdd-uuid",
+            hdd_nix_dev: 1,
+            hdd_dev: 1,
+            live_nix_dev: 2,
+            live_nix_source: "/dev/sda1",
+            live_nix_fstype: "ext4",
+            live_nix_options: "rw",
+            mountinfo_root: "/",
+        })
         .is_err()
     );
     assert!(
-        cleanup_hdd_nix_guard(
-            "ssd-uuid",
-            "root-uuid",
-            "hdd-uuid",
-            1,
-            2,
-            3,
-            "/dev/sda1",
-            "ext4",
-            "rw",
-            "/"
-        )
+        cleanup_hdd_nix_guard(CleanupHddNixGuard {
+            live_nix_uuid: "ssd-uuid",
+            root_uuid: "root-uuid",
+            hdd_uuid: "hdd-uuid",
+            hdd_nix_dev: 1,
+            hdd_dev: 2,
+            live_nix_dev: 3,
+            live_nix_source: "/dev/sda1",
+            live_nix_fstype: "ext4",
+            live_nix_options: "rw",
+            mountinfo_root: "/",
+        })
         .is_err()
     );
     assert!(
-        cleanup_hdd_nix_guard(
-            "ssd-uuid",
-            "root-uuid",
-            "hdd-uuid",
-            1,
-            1,
-            1,
-            "/dev/sda1",
-            "ext4",
-            "rw",
-            "/"
-        )
+        cleanup_hdd_nix_guard(CleanupHddNixGuard {
+            live_nix_uuid: "ssd-uuid",
+            root_uuid: "root-uuid",
+            hdd_uuid: "hdd-uuid",
+            hdd_nix_dev: 1,
+            hdd_dev: 1,
+            live_nix_dev: 1,
+            live_nix_source: "/dev/sda1",
+            live_nix_fstype: "ext4",
+            live_nix_options: "rw",
+            mountinfo_root: "/",
+        })
         .is_err()
     );
 }
@@ -299,18 +299,18 @@ fn cleanup_hdd_nix_guard_refuses_bind_alias() {
     let info = "50 24 8:17 /nix /nix rw,relatime - ext4 /dev/sde1 rw\n";
     assert_eq!(mountinfo_root_for(info, "/nix").as_deref(), Some("/nix"));
 
-    let err = cleanup_hdd_nix_guard(
-        "ssd-uuid",
-        "root-uuid",
-        "hdd-uuid",
-        1,
-        1,
-        2,
-        "/mnt/hdd/nix",
-        "none",
-        "bind",
-        "/",
-    )
+    let err = cleanup_hdd_nix_guard(CleanupHddNixGuard {
+        live_nix_uuid: "ssd-uuid",
+        root_uuid: "root-uuid",
+        hdd_uuid: "hdd-uuid",
+        hdd_nix_dev: 1,
+        hdd_dev: 1,
+        live_nix_dev: 2,
+        live_nix_source: "/mnt/hdd/nix",
+        live_nix_fstype: "none",
+        live_nix_options: "bind",
+        mountinfo_root: "/",
+    })
     .unwrap_err();
     let msg = err.to_string();
     assert!(
@@ -318,34 +318,34 @@ fn cleanup_hdd_nix_guard_refuses_bind_alias() {
         "{msg}"
     );
 
-    let err = cleanup_hdd_nix_guard(
-        "ssd-uuid",
-        "root-uuid",
-        "hdd-uuid",
-        1,
-        1,
-        2,
-        "/dev/sde1",
-        "ext4",
-        "rw,bind",
-        "/",
-    )
+    let err = cleanup_hdd_nix_guard(CleanupHddNixGuard {
+        live_nix_uuid: "ssd-uuid",
+        root_uuid: "root-uuid",
+        hdd_uuid: "hdd-uuid",
+        hdd_nix_dev: 1,
+        hdd_dev: 1,
+        live_nix_dev: 2,
+        live_nix_source: "/dev/sde1",
+        live_nix_fstype: "ext4",
+        live_nix_options: "rw,bind",
+        mountinfo_root: "/",
+    })
     .unwrap_err();
     let msg = err.to_string();
     assert!(msg.contains("bind alias"), "{msg}");
 
-    let err = cleanup_hdd_nix_guard(
-        "ssd-uuid",
-        "root-uuid",
-        "hdd-uuid",
-        1,
-        1,
-        2,
-        "/dev/sde1",
-        "ext4",
-        "rw",
-        "/nix",
-    )
+    let err = cleanup_hdd_nix_guard(CleanupHddNixGuard {
+        live_nix_uuid: "ssd-uuid",
+        root_uuid: "root-uuid",
+        hdd_uuid: "hdd-uuid",
+        hdd_nix_dev: 1,
+        hdd_dev: 1,
+        live_nix_dev: 2,
+        live_nix_source: "/dev/sde1",
+        live_nix_fstype: "ext4",
+        live_nix_options: "rw",
+        mountinfo_root: "/nix",
+    })
     .unwrap_err();
     let msg = err.to_string();
     assert!(

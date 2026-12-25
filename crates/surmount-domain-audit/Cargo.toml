@@ -2,6 +2,7 @@
 name = "surmount-domain-audit"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Read-only DNS, TLS, and mailbox posture audit. Hermetic PATH fixtures."
 publish = false

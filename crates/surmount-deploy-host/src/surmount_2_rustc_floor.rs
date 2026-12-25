@@ -1,4 +1,4 @@
-//! Rustc 1.100.1 floor walk for `just deploy surmount-2`.
+//! Rustc 1.101.0 floor walk for `just deploy surmount-2`.
 //!
 //! After the toplevel GC root exists, this script SSHes to
 //! `root@surmount-2` and walks that rooted toplevel's closure listing
@@ -6,7 +6,7 @@
 //! rustc, cargo, rustc-wrapper, auditable-cargo, clippy, rustfmt,
 //! lzbt-systemd, nanoda_bin, con-ron, and leantar (not rust-analyzer,
 //! rustc-demangler, or rustfilt). Toolchain paths fail closed below
-//! 1.100.1, including Nix multi-outputs (`-doc`/`-man`/`-dev`/`-bin`/
+//! 1.101.0, including Nix multi-outputs (`-doc`/`-man`/`-dev`/`-bin`/
 //! `-lib`/`-out`) and optional `.drv`. Compiled-app store versions
 //! (lzbt-systemd-1.2.0) are not rustc versions. The listing and the
 //! closure stay on surmount-2; they are never copied to horizon.
@@ -18,7 +18,7 @@
 pub const RUSTC_FLOOR_SSH_TARGET: &str = "root@surmount-2";
 
 /// Floor crate identity version. Classified paths below this fail closed.
-pub const RUSTC_FLOOR_VERSION: &str = "1.100.1";
+pub const RUSTC_FLOOR_VERSION: &str = "1.101.0";
 
 /// Quote one word for bash (single quotes).
 fn sh_quote(s: &str) -> String {

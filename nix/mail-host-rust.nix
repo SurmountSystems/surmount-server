@@ -1,15 +1,18 @@
-# Compilers for the mail-host overlay. Same github rev as flake input
-# nixpkgs-rust. 1_100.nix there sets rustcVersion = "1.100.1" and
-# bootstrapVersion = "1.100.1". Do not pass the mail-host channel.
-# Small default rust is 1.99.1. Small rust_1_100 is 1.100.0. Neither
-# meets live rustc 1.100.1. Do not unify onto f56b7191.
+# wrapRustcWith and non-compiler attrs from nixpkgs-rust 90fcc98f.
+# Same github rev as flake input nixpkgs-rust. Do not pass the mail-host
+# channel. Compilers are official dist 1.101.0 via wrapRustcWith in
+# nix/horizon-rust-1.101.0-overlay.nix. This file stays unoverlaid so
+# that overlay can import it without recursion.
+# 1_100.nix on this rev sets rustcVersion = "1.100.1" and
+# bootstrapVersion = "1.100.1". Unoverlaid pkgs.rustc.version is 1.100.1.
+# Small default rust is 1.99.1. Small rust_1_100 is 1.100.0. Neither is
+# the live compiler. Do not unify onto f56b7191.
 #
 # Hydra cache.nixos.org narinfo (quoted Stream C, 2026-12-14):
 # rustc-unwrapped mpcsl3zr 200; rustc wrapper ywxxzd1 200;
-# cargo 4w7i8bjh 404. Mail-host still overlays that cargo so the
-# version does not drop to 1.99.1. Horizon wrap cargo is a different
-# object (official-dist 1.100.1). This file is not
-# horizon-substitutable-cargo.nix and is not crane-rust.nix.
+# cargo 4w7i8bjh 404. Official-dist cargo 1.101.0 is the live cargo.
+# This file is not horizon-substitutable-cargo.nix and is not
+# crane-rust.nix.
 #
 # Call as: import ./mail-host-rust.nix { system = prev.stdenv.hostPlatform.system; }
 { system }:

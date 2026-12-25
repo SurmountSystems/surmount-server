@@ -8,11 +8,11 @@
 # overlay libcap. mail-vps.pkgs.libcap still uses
 # nix/libcap-without-go-overlay.nix.
 #
-# Rust is the horizon 1.100.1 overlay (same as mkPkgsBare). A plain import
-# built trunk, cargo-auditable and crane-utils with host-channel rust
-# 1.99.1.
+# Rust is the horizon 1.101.0 overlay (official dist wrapRustcWith).
+# A plain import built trunk, cargo-auditable and crane-utils with
+# host-channel rust 1.99.1. mkPkgsBare does not apply this overlay.
 { nixpkgs, system }:
 import nixpkgs {
   inherit system;
-  overlays = [ (import ./horizon-rust-1.100.1-overlay.nix) ];
+  overlays = [ (import ./horizon-rust-1.101.0-overlay.nix) ];
 }

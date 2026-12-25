@@ -2,10 +2,10 @@
 //! rustfmt, lzbt-systemd, nanoda_bin, con-ron, and leantar store paths.
 //!
 //! Every classified toolchain path must equal a pinned toolchain output by
-//! store-path identity, except Nix multi-outputs of 1.100.1 (`-doc`,
+//! store-path identity, except Nix multi-outputs of 1.101.0 (`-doc`,
 //! `-man`, `-dev`, `-bin`, `-lib`, `-out`). rustc-wrapper is its own tool.
 //! Matching `rustc-` plus a digit does not see `rustc-wrapper-1.99.1`.
-//! Unrelated store names are ignored. A `rustc-1.100.1` name with a
+//! Unrelated store names are ignored. A `rustc-1.101.0` name with a
 //! different hash than the pin fails. Compiled apps (lzbt-systemd,
 //! nanoda_bin, con-ron, leantar) pass by rustc provenance: the app
 //! path, ELF `rustc/<40 hex>`, or a .drv edge, not a sibling rustc on
@@ -29,7 +29,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-pub const FLOOR_VERSION: &str = "1.100.1";
+pub const FLOOR_VERSION: &str = "1.101.0";
 
 pub const A1_RUSTC_1_99_1: &str = "/nix/store/hcmgmryrfi3v619wgr7kcydxc3nvlnr0-rustc-1.99.1";
 pub const A1_RUSTC_WRAPPER_1_99_1: &str =
@@ -40,6 +40,10 @@ pub const FIXTURE_RUSTC_1_100_1: &str = "/nix/store/1111111111111111111111111111
 pub const FIXTURE_RUSTC_WRAPPER_1_100_1: &str =
     "/nix/store/22222222222222222222222222222222-rustc-wrapper-1.100.1";
 pub const FIXTURE_CARGO_1_100_1: &str = "/nix/store/33333333333333333333333333333333-cargo-1.100.1";
+pub const FIXTURE_RUSTC_1_101_0: &str = "/nix/store/11111111111111111111111111111111-rustc-1.101.0";
+pub const FIXTURE_RUSTC_WRAPPER_1_101_0: &str =
+    "/nix/store/22222222222222222222222222222222-rustc-wrapper-1.101.0";
+pub const FIXTURE_CARGO_1_101_0: &str = "/nix/store/33333333333333333333333333333333-cargo-1.101.0";
 
 pub const SPOOF_RUSTC_1_100_1: &str = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-rustc-1.100.1";
 pub const SPOOF_RUSTC_WRAPPER_1_100_1: &str =
@@ -52,6 +56,12 @@ pub const FIXTURE_RUSTFMT_1_100_1: &str =
     "/nix/store/55555555555555555555555555555555-rustfmt-1.100.1";
 pub const FIXTURE_AUDITABLE_CARGO_1_100_1: &str =
     "/nix/store/66666666666666666666666666666666-auditable-cargo-1.100.1";
+pub const FIXTURE_CLIPPY_1_101_0: &str =
+    "/nix/store/44444444444444444444444444444444-clippy-1.101.0";
+pub const FIXTURE_RUSTFMT_1_101_0: &str =
+    "/nix/store/55555555555555555555555555555555-rustfmt-1.101.0";
+pub const FIXTURE_AUDITABLE_CARGO_1_101_0: &str =
+    "/nix/store/66666666666666666666666666666666-auditable-cargo-1.101.0";
 
 pub const FAKE_CLIPPY_1_99_1: &str = "/nix/store/hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh-clippy-1.99.1";
 pub const FAKE_RUSTFMT_1_99_1: &str = "/nix/store/iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii-rustfmt-1.99.1";
@@ -65,10 +75,13 @@ pub const SPOOF_LZBT_SYSTEMD_1_100_1: &str =
 pub const FAKE_LZBT_SYSTEMD_1_98_1: &str =
     "/nix/store/pppppppppppppppppppppppppppppppp-lzbt-systemd-1.98.1";
 
-/// rustc 1.100.1 commit in ELF/debug identity (`rustc/<40 hex>`).
+/// rustc 1.100.1 commit in ELF/debug identity (`rustc/<40 hex>`). Below-floor.
 pub const RUSTC_1_100_1_COMMIT: &str = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf";
 pub const RUSTC_1_100_1_IDENTITY: &str = "rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf";
-/// A below-floor rustc commit must not pass as 1.100.1 provenance.
+/// rustc 1.101.0 commit in ELF/debug identity (`rustc/<40 hex>`). Dest confirmed.
+pub const RUSTC_1_101_0_COMMIT: &str = "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25";
+pub const RUSTC_1_101_0_IDENTITY: &str = "rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25";
+/// A below-floor rustc commit must not pass as 1.101.0 provenance.
 pub const RUSTC_BELOW_FLOOR_IDENTITY: &str = "rustc/0000000000000000000000000000000000000000";
 
 pub const FIXTURE_RUSTC_1_100_1_DOC: &str =
@@ -77,8 +90,16 @@ pub const FIXTURE_RUSTC_1_100_1_MAN: &str =
     "/nix/store/efefefefefefefefefefefefefefefef-rustc-1.100.1-man";
 pub const FIXTURE_RUSTC_WRAPPER_1_100_1_DOC: &str =
     "/nix/store/f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1-rustc-wrapper-1.100.1-doc";
+pub const FIXTURE_RUSTC_1_101_0_DOC: &str =
+    "/nix/store/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd-rustc-1.101.0-doc";
+pub const FIXTURE_RUSTC_1_101_0_MAN: &str =
+    "/nix/store/efefefefefefefefefefefefefefefef-rustc-1.101.0-man";
+pub const FIXTURE_RUSTC_WRAPPER_1_101_0_DOC: &str =
+    "/nix/store/f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1-rustc-wrapper-1.101.0-doc";
 pub const FIXTURE_RUSTC_WRAPPER_1_100_1_MAN: &str =
     "/nix/store/f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2-rustc-wrapper-1.100.1-man";
+pub const FIXTURE_RUSTC_WRAPPER_1_101_0_MAN: &str =
+    "/nix/store/f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2-rustc-wrapper-1.101.0-man";
 pub const FAKE_RUSTC_1_99_1_DOC: &str =
     "/nix/store/a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9-rustc-1.99.1-doc";
 pub const FIXTURE_LZBT_SYSTEMD_1_2_0: &str =
@@ -128,6 +149,19 @@ pub const FIXTURE_CARGO_1_100_1_DRV: &str =
 /// auditable-cargo wrapper .drv whose only cargo input is the fixture pin.
 pub const FIXTURE_WRAPPER_OF_PINNED_CARGO_DRV: &str =
     "/nix/store/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-auditable-cargo-1.100.1.drv";
+/// Fixture .drv pins for the build-graph check (allowed-graph-1.101.0.txt).
+pub const FIXTURE_RUSTC_1_101_0_DRV: &str =
+    "/nix/store/77777777777777777777777777777777-rustc-1.101.0.drv";
+pub const FIXTURE_CLIPPY_1_101_0_DRV: &str =
+    "/nix/store/88888888888888888888888888888888-clippy-1.101.0.drv";
+pub const FIXTURE_AUDITABLE_CARGO_1_101_0_DRV: &str =
+    "/nix/store/99999999999999999999999999999999-auditable-cargo-1.101.0.drv";
+pub const FIXTURE_CARGO_BOOTSTRAP_1_101_0_DRV: &str =
+    "/nix/store/kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk-cargo-bootstrap-1.101.0.drv";
+pub const FIXTURE_CARGO_1_101_0_DRV: &str =
+    "/nix/store/tttttttttttttttttttttttttttttttt-cargo-1.101.0.drv";
+pub const FIXTURE_WRAPPER_OF_PINNED_CARGO_1_101_0_DRV: &str =
+    "/nix/store/wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww-auditable-cargo-1.101.0.drv";
 /// auditable-cargo wrapper .drv named 1.100.1 that wraps cargo-1.99.1.
 pub const SPOOF_WRAPPER_OF_1_99_1_CARGO_DRV: &str =
     "/nix/store/uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu-auditable-cargo-1.100.1.drv";
@@ -146,15 +180,15 @@ Nix exportReferencesGraph file of a .drv closure).
 
 Toolchain names (rustc, cargo, rustc-wrapper, auditable-cargo, clippy,
 rustfmt, including bootstrap names) must equal a pin in --allowed by
-store-path identity. A 1.100.1 pin also covers its Nix multi-outputs
+store-path identity. A 1.101.0 pin also covers its Nix multi-outputs
 (-doc, -man, -dev, -bin, -lib, -out) and optional .drv.
 
 Compiled apps (lzbt-systemd, nanoda_bin, con-ron, leantar) are not
 required in --allowed. The lzbt-systemd store-path version is the app version.
-They pass by rustc 1.100.1 provenance of that binary: an app
-path scan, ELF rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf, or a
+They pass by rustc 1.101.0 provenance of that binary: an app
+path scan, ELF rustc/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25, or a
 .drv edge. A sibling rustc on the listing is not provenance.
-Missing provenance and rustc below 1.100.1 fail closed.
+Missing provenance and rustc below 1.101.0 fail closed.
 
 Build-time .drv paths for toolchain names are checked the same way:
 pass the toplevel .drv graph as the listing and the pinned toolchain
@@ -444,9 +478,9 @@ fn version_start(s: &str) -> bool {
 
 pub fn fixture_allowed() -> HashSet<String> {
     HashSet::from([
-        FIXTURE_RUSTC_1_100_1.to_string(),
-        FIXTURE_RUSTC_WRAPPER_1_100_1.to_string(),
-        FIXTURE_CARGO_1_100_1.to_string(),
+        FIXTURE_RUSTC_1_101_0.to_string(),
+        FIXTURE_RUSTC_WRAPPER_1_101_0.to_string(),
+        FIXTURE_CARGO_1_101_0.to_string(),
     ])
 }
 
@@ -533,7 +567,7 @@ fn scan_app_path_provenance(path: &str) -> Option<bool> {
     if ids.is_empty() {
         return None;
     }
-    Some(ids.iter().all(|id| id == RUSTC_1_100_1_IDENTITY))
+    Some(ids.iter().all(|id| id == RUSTC_1_101_0_IDENTITY))
 }
 
 fn compiler_ref_at_floor(path: &str, allowed: &HashSet<String>) -> Option<bool> {
@@ -1034,7 +1068,7 @@ mod identity_not_version {
 
     #[test]
     fn fixture_pin_is_identity_ok() {
-        let text = format!("{FIXTURE_RUSTC_1_100_1}\n");
+        let text = format!("{FIXTURE_RUSTC_1_101_0}\n");
         assert!(listing_meets_floor(&text, &fixture_allowed()).is_ok());
     }
 
@@ -1048,12 +1082,13 @@ mod identity_not_version {
     #[test]
     fn prefix_or_equal_of_pin_is_identity_ok() {
         let pin = fixture_allowed();
-        assert!(store_path_is_allowed(FIXTURE_RUSTC_1_100_1, &pin));
+        assert!(store_path_is_allowed(FIXTURE_RUSTC_1_101_0, &pin));
         assert!(store_path_is_allowed(
-            &format!("{FIXTURE_RUSTC_1_100_1}/bin/rustc"),
+            &format!("{FIXTURE_RUSTC_1_101_0}/bin/rustc"),
             &pin
         ));
         assert!(!store_path_is_allowed(SPOOF_RUSTC_1_100_1, &pin));
+        assert!(!store_path_is_allowed(FIXTURE_RUSTC_1_100_1, &pin));
         assert!(!store_path_is_allowed(A1_RUSTC_1_99_1, &pin));
         assert!(!store_path_is_allowed(A1_CARGO_1_99_1, &pin));
     }

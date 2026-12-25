@@ -71,7 +71,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -504,9 +504,7 @@ fn assembly_match(line: &str) -> Option<(String, String)> {
     let name_mark = "@@@name@@@";
     let mut start = 0;
     while start < line.len() {
-        let Some(rel) = line[start..].find(name_mark) else {
-            return None;
-        };
+        let rel = line[start..].find(name_mark)?;
         let at = start + rel;
         if let Some(parsed) = match_after_name_mark(&line[at + name_mark.len()..]) {
             return Some(parsed);
@@ -555,7 +553,7 @@ fn byte_index_for_chars(text: &str, count: usize) -> usize {
 /// Python interpolates the path with `%s` and does not quote it.
 /// Store paths and temp paths used here have no spaces. A path with a
 /// space would break the same way the Python command breaks.
-fn shell_path(path: &PathBuf) -> String {
+fn shell_path(path: &Path) -> String {
     path.display().to_string()
 }
 

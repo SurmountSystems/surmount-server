@@ -1,12 +1,14 @@
 # Rust replacement for glibc 2.44 scripts/gen-as-const.py.
 #
-# Toolchain pin is nix/mail-host-rust.nix, the same github rev as flake
-# input nixpkgs-rust (do not invent another compiler):
+# wrapRustcWith and non-compiler attrs come from nix/mail-host-rust.nix,
+# the same github rev as flake input nixpkgs-rust (do not invent another
+# compiler):
 #   rev 90fcc98f209dfeaaa598e945beb07f767fb5a383
 #   narHash sha256-GX20KCOqG+ND/9/2bdv8V1WHUKvD4FX9knImQbZkUWE=
-# 1_100.nix there sets rustcVersion = "1.100.1". This file imports that
-# pinned set so glibc's native build does not depend on the glibc
-# derivation that is being built.
+# Compilers are official dist 1.101.0 wrapRustcWith from
+# nix/horizon-rust-1.101.0-overlay.nix. This file imports that pinned
+# set so glibc's native build does not depend on the glibc derivation
+# that is being built.
 #
 # The default checkPhase is cargoCheckHook (`cargo test`). doCheck
 # stays true. fake-cc is a test double and is removed from $out.
@@ -15,8 +17,8 @@
 # It does not contain a Python program or a C program.
 { system }:
 let
-  pkgsRust = import ../mail-host-rust.nix { inherit system; };
-  toolchain = import ../rust-toolchain.nix { pkgs = pkgsRust; };
+  pkgsRust0 = import ../mail-host-rust.nix { inherit system; };
+  pkgsRust = pkgsRust0.appendOverlays [ (import ../horizon-rust-1.101.0-overlay.nix) ];
   lib = pkgsRust.lib;
   crate = ../../crates/surmount-glibc-gen-as-const;
   pkg = pkgsRust.rustPlatform.buildRustPackage {
@@ -26,14 +28,18 @@ let
     cargoLock.lockFile = crate + "/Cargo.lock";
     strictDeps = true;
     doCheck = true;
-    # On PATH during the build so the 1.100.1 pin is an input.
-    # rustPlatform already runs cargo and rustc from this same set.
-    nativeBuildInputs = [ toolchain ];
+    # On PATH during the build so the official dist 1.101.0 wrapRustcWith
+    # pin is an input. rustPlatform already runs cargo and rustc from this
+    # same set.
+    nativeBuildInputs = [
+      pkgsRust.rustc
+      pkgsRust.cargo
+    ];
     postInstall = ''
       rm -f "$out/bin/fake-cc"
     '';
     meta = {
-      description = "glibc 2.44 gen-as-const replacement (rustc ${toolchain.name})";
+      description = "glibc 2.44 gen-as-const replacement (rustc ${pkgsRust.rustc.name})";
       mainProgram = "surmount-glibc-gen-as-const";
       license = lib.licenses.unlicense;
       platforms = lib.platforms.linux;

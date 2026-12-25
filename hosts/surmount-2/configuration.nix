@@ -339,7 +339,7 @@
       sbctl
       openssl
       sbsigntool
-      # Full Rust 1.100.1 + cargo/linker dev suite so remote builds and tests
+      # Full Rust 1.101.0 + cargo/linker dev suite so remote builds and tests
       # run on surmount-2's 80 cores instead of horizon's 8-core laptop.
       rustc
       cargo

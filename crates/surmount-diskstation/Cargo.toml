@@ -2,6 +2,7 @@
 name = "surmount-diskstation"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Office DiskStation AFP mount, mDNS discover, MailPlus uid copy"
 publish = false

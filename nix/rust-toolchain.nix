@@ -1,13 +1,14 @@
 # Compilers from the package set the caller passes, except cargo.
-# Crane, the dev shell, and Splora pass nixpkgs-rust.
+# Crane, the dev shell, and Splora pass nixpkgs-rust after
+# nix/horizon-rust-1.101.0-overlay.nix wrapRustcWith.
 # Do not pass the mail-host channel.
-# rustc is the caller rustc. Cargo is official dist 1.100.1 from
-# ./official-dist-cargo-1.100.1.nix, not pkgs.cargo.
+# rustc is the caller rustc. Cargo is official dist 1.101.0 from
+# ./official-dist-cargo-1.101.0.nix, not pkgs.cargo.
 # This file does not wrap cargo --version.
 # The derivation name is surmount-rust.
 { pkgs }:
 let
-  cargo = pkgs.callPackage ./official-dist-cargo-1.100.1.nix { };
+  cargo = pkgs.callPackage ./official-dist-cargo-1.101.0.nix { };
   compilers = [
     pkgs.rustc
     cargo

@@ -119,38 +119,44 @@ fn elf64_le(notes_json: &[&str], needed: &[&str], runpath: &str) -> Vec<u8> {
     write_phdr(
         &mut buf,
         phoff,
-        PT_LOAD,
-        7,
-        0,
-        0,
-        0,
-        total as u64,
-        total as u64,
-        8,
+        Phdr {
+            p_type: PT_LOAD,
+            flags: 7,
+            offset: 0,
+            vaddr: 0,
+            paddr: 0,
+            filesz: total as u64,
+            memsz: total as u64,
+            align: 8,
+        },
     );
     write_phdr(
         &mut buf,
         phoff + phdr,
-        PT_DYNAMIC,
-        6,
-        dyn_off as u64,
-        dyn_off as u64,
-        dyn_off as u64,
-        dyn_used as u64,
-        dyn_used as u64,
-        8,
+        Phdr {
+            p_type: PT_DYNAMIC,
+            flags: 6,
+            offset: dyn_off as u64,
+            vaddr: dyn_off as u64,
+            paddr: dyn_off as u64,
+            filesz: dyn_used as u64,
+            memsz: dyn_used as u64,
+            align: 8,
+        },
     );
     write_phdr(
         &mut buf,
         phoff + phdr * 2,
-        PT_NOTE,
-        4,
-        note_off as u64,
-        note_off as u64,
-        note_off as u64,
-        note.len() as u64,
-        note.len() as u64,
-        4,
+        Phdr {
+            p_type: PT_NOTE,
+            flags: 4,
+            offset: note_off as u64,
+            vaddr: note_off as u64,
+            paddr: note_off as u64,
+            filesz: note.len() as u64,
+            memsz: note.len() as u64,
+            align: 4,
+        },
     );
 
     let mut d = dyn_off;
@@ -163,69 +169,76 @@ fn elf64_le(notes_json: &[&str], needed: &[&str], runpath: &str) -> Vec<u8> {
     buf[note_off..note_off + note.len()].copy_from_slice(&note);
     buf[shstr_off..shstr_off + shstrtab.len()].copy_from_slice(shstrtab);
 
-    write_shdr(&mut buf, shoff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    write_shdr(&mut buf, shoff, Shdr::default());
     write_shdr(
         &mut buf,
         shoff + shentsize,
-        name_dynamic,
-        6,
-        3,
-        dyn_off as u64,
-        dyn_off as u64,
-        dyn_used as u64,
-        2,
-        0,
-        8,
-        16,
+        Shdr {
+            name: name_dynamic,
+            sh_type: 6,
+            flags: 3,
+            addr: dyn_off as u64,
+            offset: dyn_off as u64,
+            size: dyn_used as u64,
+            link: 2,
+            info: 0,
+            addralign: 8,
+            entsize: 16,
+        },
     );
     write_shdr(
         &mut buf,
         shoff + shentsize * 2,
-        name_dynstr,
-        3,
-        2,
-        str_off as u64,
-        str_off as u64,
-        strtab.len() as u64,
-        0,
-        0,
-        1,
-        0,
+        Shdr {
+            name: name_dynstr,
+            sh_type: 3,
+            flags: 2,
+            addr: str_off as u64,
+            offset: str_off as u64,
+            size: strtab.len() as u64,
+            link: 0,
+            info: 0,
+            addralign: 1,
+            entsize: 0,
+        },
     );
     write_shdr(
         &mut buf,
         shoff + shentsize * 3,
-        name_note,
-        7,
-        2,
-        note_off as u64,
-        note_off as u64,
-        note.len() as u64,
-        0,
-        0,
-        4,
-        0,
+        Shdr {
+            name: name_note,
+            sh_type: 7,
+            flags: 2,
+            addr: note_off as u64,
+            offset: note_off as u64,
+            size: note.len() as u64,
+            link: 0,
+            info: 0,
+            addralign: 4,
+            entsize: 0,
+        },
     );
     write_shdr(
         &mut buf,
         shoff + shentsize * 4,
-        name_shstrtab,
-        3,
-        0,
-        0,
-        shstr_off as u64,
-        shstrtab.len() as u64,
-        0,
-        0,
-        1,
-        0,
+        Shdr {
+            name: name_shstrtab,
+            sh_type: 3,
+            flags: 0,
+            addr: 0,
+            offset: shstr_off as u64,
+            size: shstrtab.len() as u64,
+            link: 0,
+            info: 0,
+            addralign: 1,
+            entsize: 0,
+        },
     );
     buf
 }
 
-fn write_shdr(
-    buf: &mut [u8],
-    at: usize,
+#[derive(Clone, Copy, Default)]
+struct Shdr {
     name: u32,
     sh_type: u32,
     flags: u64,
@@ -236,22 +249,10 @@ fn write_shdr(
     info: u32,
     addralign: u64,
     entsize: u64,
-) {
-    put_u32(buf, at, name);
-    put_u32(buf, at + 4, sh_type);
-    put_u64(buf, at + 8, flags);
-    put_u64(buf, at + 16, addr);
-    put_u64(buf, at + 24, offset);
-    put_u64(buf, at + 32, size);
-    put_u32(buf, at + 40, link);
-    put_u32(buf, at + 44, info);
-    put_u64(buf, at + 48, addralign);
-    put_u64(buf, at + 56, entsize);
 }
 
-fn write_phdr(
-    buf: &mut [u8],
-    at: usize,
+#[derive(Clone, Copy)]
+struct Phdr {
     p_type: u32,
     flags: u32,
     offset: u64,
@@ -260,15 +261,30 @@ fn write_phdr(
     filesz: u64,
     memsz: u64,
     align: u64,
-) {
-    put_u32(buf, at, p_type);
-    put_u32(buf, at + 4, flags);
-    put_u64(buf, at + 8, offset);
-    put_u64(buf, at + 16, vaddr);
-    put_u64(buf, at + 24, paddr);
-    put_u64(buf, at + 32, filesz);
-    put_u64(buf, at + 40, memsz);
-    put_u64(buf, at + 48, align);
+}
+
+fn write_shdr(buf: &mut [u8], at: usize, sh: Shdr) {
+    put_u32(buf, at, sh.name);
+    put_u32(buf, at + 4, sh.sh_type);
+    put_u64(buf, at + 8, sh.flags);
+    put_u64(buf, at + 16, sh.addr);
+    put_u64(buf, at + 24, sh.offset);
+    put_u64(buf, at + 32, sh.size);
+    put_u32(buf, at + 40, sh.link);
+    put_u32(buf, at + 44, sh.info);
+    put_u64(buf, at + 48, sh.addralign);
+    put_u64(buf, at + 56, sh.entsize);
+}
+
+fn write_phdr(buf: &mut [u8], at: usize, ph: Phdr) {
+    put_u32(buf, at, ph.p_type);
+    put_u32(buf, at + 4, ph.flags);
+    put_u64(buf, at + 8, ph.offset);
+    put_u64(buf, at + 16, ph.vaddr);
+    put_u64(buf, at + 24, ph.paddr);
+    put_u64(buf, at + 32, ph.filesz);
+    put_u64(buf, at + 40, ph.memsz);
+    put_u64(buf, at + 48, ph.align);
 }
 
 fn put_u16(buf: &mut [u8], at: usize, v: u16) {

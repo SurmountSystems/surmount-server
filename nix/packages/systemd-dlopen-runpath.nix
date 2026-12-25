@@ -1,10 +1,12 @@
 # Std-only RUNPATH helper for systemd FDO dlopen notes.
 #
-# Toolchain pin is nix/mail-host-rust.nix, the same github rev as flake
-# input nixpkgs-rust (do not invent another compiler):
+# wrapRustcWith and non-compiler attrs come from nix/mail-host-rust.nix,
+# the same github rev as flake input nixpkgs-rust (do not invent another
+# compiler):
 #   rev 90fcc98f209dfeaaa598e945beb07f767fb5a383
 #   narHash sha256-GX20KCOqG+ND/9/2bdv8V1WHUKvD4FX9knImQbZkUWE=
-# 1_100.nix there sets rustcVersion = "1.100.1".
+# Compilers are official dist 1.101.0 wrapRustcWith from
+# nix/horizon-rust-1.101.0-overlay.nix.
 #
 # The default cargoCheckHook is replaced so checkPhase runs cargo test
 # AND cargo clippy -- -D warnings. builtin-units runs cargo test only.
@@ -12,8 +14,8 @@
 # patchelf is a check-time PATH program; the helper execs it from PATH.
 { system }:
 let
-  pkgsRust = import ../mail-host-rust.nix { inherit system; };
-  toolchain = import ../rust-toolchain.nix { pkgs = pkgsRust; };
+  pkgsRust0 = import ../mail-host-rust.nix { inherit system; };
+  pkgsRust = pkgsRust0.appendOverlays [ (import ../horizon-rust-1.101.0-overlay.nix) ];
   lib = pkgsRust.lib;
   crate = ../../crates/surmount-systemd-dlopen-runpath;
 in
@@ -25,7 +27,9 @@ pkgsRust.rustPlatform.buildRustPackage {
   strictDeps = true;
   doCheck = true;
   nativeBuildInputs = [
-    toolchain
+    pkgsRust.rustc
+    pkgsRust.cargo
+    pkgsRust.clippy
     pkgsRust.patchelf
   ];
   nativeCheckInputs = [ pkgsRust.patchelf ];
@@ -36,7 +40,7 @@ pkgsRust.rustPlatform.buildRustPackage {
     runHook postCheck
   '';
   meta = {
-    description = "systemd FDO dlopen RUNPATH helper (rustc ${toolchain.name})";
+    description = "systemd FDO dlopen RUNPATH helper (rustc ${pkgsRust.rustc.name})";
     mainProgram = "surmount-systemd-dlopen-runpath";
     license = lib.licenses.unlicense;
     platforms = lib.platforms.linux;

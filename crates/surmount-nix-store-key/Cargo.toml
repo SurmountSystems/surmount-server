@@ -2,6 +2,7 @@
 name = "surmount-nix-store-key"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Ensure a dest Nix binary-cache signing key pair without rewriting an existing secret"
 publish = false

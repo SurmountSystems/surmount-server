@@ -12,36 +12,42 @@ use super::{
     Error, HDD_NIX, HDD_ROOT, LIVE_NIX, device_for_mount, st_dev_guard, st_dev_of, uuid_for_device,
 };
 
+/// Inputs for [`cleanup_hdd_nix_guard`].
+///
+/// Packed so the guard stays under clippy `too_many_arguments`.
+#[derive(Clone, Copy, Debug)]
+pub struct CleanupHddNixGuard<'a> {
+    pub live_nix_uuid: &'a str,
+    pub root_uuid: &'a str,
+    pub hdd_uuid: &'a str,
+    pub hdd_nix_dev: u64,
+    pub hdd_dev: u64,
+    pub live_nix_dev: u64,
+    pub live_nix_source: &'a str,
+    pub live_nix_fstype: &'a str,
+    pub live_nix_options: &'a str,
+    pub mountinfo_root: &'a str,
+}
+
 /// Live `/nix` must be the dedicated disk, not `/mnt/hdd` and not dest root.
 /// `/mnt/hdd/nix` must share `st_dev` with `/mnt/hdd` and differ from live `/nix`.
 /// `live_nix_source` / `live_nix_fstype` / `live_nix_options` come from
 /// `/proc/self/mounts`. `mountinfo_root` is field 4 of `/proc/self/mountinfo`
 /// for `/nix` (`/` means a whole-filesystem mount).
-pub fn cleanup_hdd_nix_guard(
-    live_nix_uuid: &str,
-    root_uuid: &str,
-    hdd_uuid: &str,
-    hdd_nix_dev: u64,
-    hdd_dev: u64,
-    live_nix_dev: u64,
-    live_nix_source: &str,
-    live_nix_fstype: &str,
-    live_nix_options: &str,
-    mountinfo_root: &str,
-) -> Result<(), Error> {
-    let live = live_nix_uuid.trim();
-    let root = root_uuid.trim();
-    let hdd = hdd_uuid.trim();
+pub fn cleanup_hdd_nix_guard(g: CleanupHddNixGuard<'_>) -> Result<(), Error> {
+    let live = g.live_nix_uuid.trim();
+    let root = g.root_uuid.trim();
+    let hdd = g.hdd_uuid.trim();
     if live.is_empty() {
         return Err(Error::msg(
             "cleanup-hdd-nix refuses: live /nix UUID missing",
         ));
     }
     refuse_bind_alias(
-        live_nix_source,
-        live_nix_fstype,
-        live_nix_options,
-        mountinfo_root,
+        g.live_nix_source,
+        g.live_nix_fstype,
+        g.live_nix_options,
+        g.mountinfo_root,
     )?;
     if live == hdd {
         return Err(Error::msg(
@@ -53,12 +59,12 @@ pub fn cleanup_hdd_nix_guard(
             "cleanup-hdd-nix refuses: live /nix source is still dest root",
         ));
     }
-    if hdd_nix_dev != hdd_dev {
+    if g.hdd_nix_dev != g.hdd_dev {
         return Err(Error::msg(
             "refuse delete: /mnt/hdd/nix st_dev must equal /mnt/hdd",
         ));
     }
-    if hdd_nix_dev == live_nix_dev {
+    if g.hdd_nix_dev == g.live_nix_dev {
         return Err(Error::msg(
             "refuse delete: /mnt/hdd/nix st_dev must differ from live /nix",
         ));
@@ -200,18 +206,18 @@ pub fn run_cleanup_hdd_nix() -> Result<(), Error> {
         st_dev_of(Path::new(HDD_ROOT)).map_err(|e| Error::msg(format!("stat {HDD_ROOT}: {e}")))?;
     let live_nix_dev =
         st_dev_of(Path::new(LIVE_NIX)).map_err(|e| Error::msg(format!("stat {LIVE_NIX}: {e}")))?;
-    cleanup_hdd_nix_guard(
-        &live_nix_uuid,
-        &root_uuid,
-        &hdd_uuid,
+    cleanup_hdd_nix_guard(CleanupHddNixGuard {
+        live_nix_uuid: &live_nix_uuid,
+        root_uuid: &root_uuid,
+        hdd_uuid: &hdd_uuid,
         hdd_nix_dev,
         hdd_dev,
         live_nix_dev,
-        &src,
-        &fstype,
-        &opts,
-        &info_root,
-    )?;
+        live_nix_source: &src,
+        live_nix_fstype: &fstype,
+        live_nix_options: &opts,
+        mountinfo_root: &info_root,
+    })?;
     st_dev_guard(hdd_nix_dev, hdd_dev, live_nix_dev)?;
     fs::remove_dir_all(hdd_nix).map_err(|e| Error::msg(format!("delete {HDD_NIX}: {e}")))?;
     Ok(())

@@ -95,10 +95,10 @@ let
   hit = if named == [ ] then null else builtins.head named;
   rustcVersion = if hit == null then "" else (hit.rustc.version or "");
 in
-if !hasInfix "official-dist-cargo-1.100.1.nix" toolchainText then
-  throw "nix/rust-toolchain.nix must use official-dist cargo 1.100.1"
+if !hasInfix "official-dist-cargo-1.101.0.nix" toolchainText then
+  throw "nix/rust-toolchain.nix must use official-dist cargo 1.101.0"
 else if !hasInfix "rustc = pkgs.rustc" toolchainText then
-  throw "nix/rust-toolchain.nix must take rustc from pkgs (pkgsRust 1.100.1)"
+  throw "nix/rust-toolchain.nix must take rustc from pkgs (pkgsRust wrapRustcWith 1.101.0)"
 else if hasInfix "1.98.1" toolchainText then
   throw "nix/rust-toolchain.nix must not pin rustc 1.98.1"
 else if hasInfix "fromRustupToolchainFile" toolchainText then

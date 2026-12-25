@@ -2,6 +2,7 @@
 name = "surmount-stalwart-ops"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Stalwart operator drivers: DKIM, free :443, mail-plane TLS, tokens, recovery"
 publish = false
