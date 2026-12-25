@@ -3,12 +3,14 @@
 # location exists. Keep lean, lake, leanc, leanmake. Named evaluation
 # only. Do not instantiate the lean4 derivation or the surmount-2 toplevel.
 #
-# Official v4.36.0 linux tarball layout (store path
-# /nix/store/dgmwkk69f1wn9pdlbfsf0hf9w4f1hjy7-lean-4.36.0-linux.tar.zst):
-#   lean-4.36.0-linux/bin/leantar
-#   lean-4.36.0-linux/bin/nanoda_bin
-#   lean-4.36.0-linux/bin/con-ron
-# extra-packages is absent from that tarball. Remove both locations anyway.
+# Official v4.37.1 linux tarball layout (dest store path
+# /nix/store/pb9hxr1nbp26md3n67d4pb9fvql6y527-lean-4.37.1-linux.tar.zst):
+#   lean-4.37.1-linux/bin/leantar
+#   lean-4.37.1-linux/bin/nanoda_bin
+#   lean-4.37.1-linux/bin/con-ron
+# extra-packages is absent from that tarball. dest also lists extra bin
+# con-leche (clang/C++, no rustc .comment). Remove both locations for
+# leantar, nanoda_bin, and con-ron anyway.
 #
 #   nix --option builders '' --option max-jobs 0 eval --raw --file tests/lean4-no-subfloor-bins.nix
 #

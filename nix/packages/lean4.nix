@@ -1,14 +1,14 @@
 # Pinned Lean toolchain for the nixbuilder login profile.
 # nixos-26.05 pkgs.lean4 is 4.29.1. Operator directed Lean 4.35 on
-# 2026-11-04. This file is the official v4.36.0 linux x86_64 release,
+# 2026-11-04. This file is the official v4.37.1 linux x86_64 release,
 # not a floating nixpkgs unstable fetch and not an elan toolchain.
 #
-# Asset: lean-4.36.0-linux.tar.zst
-# https://github.com/leanprover/lean4/releases/tag/v4.36.0
-# GitHub Latest as of 2026-12-01. github-actions released it
-# 2026-11-16 15:45 UTC, commit 611c117. v4.37.0-rc1 is a pre-release.
-# nix hash file --type sha256 --sri of that download:
-# sha256-K3qx7YuS0uar+vQTRII7UQBk28nAJgysc+tJarLepus=
+# Asset: lean-4.37.1-linux.tar.zst
+# https://github.com/leanprover/lean4/releases/tag/v4.37.1
+# GitHub Latest 2026-12-17. github-actions released it
+# 2026-12-17 13:52 UTC, commit 6be762c. v4.38.0-rc* is a pre-release.
+# dest nix hash file --type sha256 --sri of that download:
+# sha256-3TVNjxJBTePKnFMpDHDDj0JyvW1sm2Wdok/TQ4hzvqE=
 #
 # Binaries keep their $ORIGIN runpaths into lib/ and lib/lean.
 # Only bin/ interpreters are retargeted, because the release uses
@@ -24,7 +24,7 @@
 }:
 
 let
-  version = "4.36.0";
+  version = "4.37.1";
 in
 stdenv.mkDerivation {
   pname = "lean4";
@@ -36,7 +36,7 @@ stdenv.mkDerivation {
     else
       fetchurl {
         url = "https://github.com/leanprover/lean4/releases/download/v${version}/lean-${version}-linux.tar.zst";
-        hash = "sha256-K3qx7YuS0uar+vQTRII7UQBk28nAJgysc+tJarLepus=";
+        hash = "sha256-3TVNjxJBTePKnFMpDHDDj0JyvW1sm2Wdok/TQ4hzvqE=";
       };
 
   nativeBuildInputs = [
@@ -62,12 +62,14 @@ stdenv.mkDerivation {
     runHook preInstall
     mkdir -p "$out"
     cp -a bin include lib share src LICENSE LICENSES "$out/"
-    # Official tarball bins are not user-writable. patchelf --set-interpreter
-    # needs u+w on those ELFs.
+    # dest listing has 555 on lean-beam, beam-daemon, lean-beam-mcp.
+    # patchelf --set-interpreter needs u+w on those ELFs.
     chmod -R u+w "$out"
-    # Official extra bins leantar, nanoda_bin, con-ron are below the rustc
-    # floor. v4.36.0 ships them under bin/; extra-packages is absent.
-    # Remove both locations if either exists. Keep lean, lake, leanc, leanmake.
+    # dest extra bins leantar, nanoda_bin, con-ron stay removed (rustc
+    # 1.100.1 floor). dest listing of v4.37.1 ships them under bin/;
+    # extra-packages is absent. dest .comment: leantar rustc 1.100.1;
+    # nanoda_bin and con-ron rustc 1.94.0. dest also lists extra bin
+    # con-leche (clang/C++, no rustc). Keep lean, lake, leanc, leanmake.
     rm -f "$out/bin/leantar" "$out/bin/nanoda_bin" "$out/bin/con-ron"
     rm -f "$out/extra-packages/leantar" "$out/extra-packages/nanoda_bin" "$out/extra-packages/con-ron"
     dyn="$(cat "${stdenv.cc}/nix-support/dynamic-linker")"
@@ -85,7 +87,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Lean 4.36.0 official linux x86_64 release (not nixpkgs lean4)";
+    description = "Lean 4.37.1 official linux x86_64 release (not nixpkgs lean4)";
     homepage = "https://github.com/leanprover/lean4";
     changelog = "https://github.com/leanprover/lean4/releases/tag/v${version}";
     license = lib.licenses.asl20;

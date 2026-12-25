@@ -1,7 +1,9 @@
-# Official Lean 4.36.0 tarball bins are not user-writable. cp -a into $out
-# keeps that mode. installPhase then runs patchelf --set-interpreter and
-# fails with "patchelf: open: Permission denied" unless chmod -R u+w $out
-# runs after the copy and before patchelf.
+# Official Lean 4.37.1 tarball keep bins lean, lake, leanc, leanmake are
+# 755. dest listing still has 555 on lean-beam, beam-daemon, and
+# lean-beam-mcp. cp -a into $out keeps those modes. installPhase then
+# runs patchelf --set-interpreter and fails with "patchelf: open:
+# Permission denied" on 555 ELFs unless chmod -R u+w $out runs after
+# the copy and before patchelf.
 #
 #   nix-instantiate --eval --strict tests/lean4-writable-unpack.nix
 #
