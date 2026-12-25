@@ -6,6 +6,11 @@
 # tests/surmount-2-nix-hdd.nix is a required toToken load, not optionalToken.
 # tests/nix-mount-preflight.nix is a required toToken load, not optionalToken.
 # tests/runtime-headless-zero.nix is a required toToken load, not optionalToken.
+# tests/surmount-2-nix-store-signing.nix is optionalToken (pathExists).
+# When that file exists, load it. A throw is a red dest-eval (TDD until
+# dest signing product lands). Do not tryEval-swallow.
+# Named dest dest-eval contract in tests/surmount-2-nix-store-signing.nix:
+# surmount_2_nix_store_signing_ok_dest_secret_key_files_host_path
 # Named dest dest-eval contracts in tests/nix-mount-preflight.nix:
 # nix_mount_preflight_ok_public_config_skips_when_no_nix
 # nix_mount_preflight_ok_rejects_bind_alias_fixture
@@ -97,6 +102,7 @@ let
   nixMount = toToken (load ./nix-mount-preflight.nix);
   nixHdd = toToken (load ./surmount-2-nix-hdd.nix);
   headlessZero = toToken (load ./runtime-headless-zero.nix);
+  storeSigning = optionalToken ./surmount-2-nix-store-signing.nix;
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -116,6 +122,7 @@ let
     nixMount
     nixHdd
     headlessZero
+    storeSigning
   ];
 in
 builtins.concatStringsSep " " parts

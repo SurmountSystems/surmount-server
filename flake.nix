@@ -289,6 +289,7 @@
         surmount-private-data = self.packages.${system}.surmount-private-data;
         surmount-bus-relay = self.packages.${system}.surmount-bus-relay;
         surmount-rustc-floor-check = self.packages.${system}.surmount-rustc-floor-check;
+        surmount-nix-store-key = self.packages.${system}.surmount-nix-store-key;
         surmount-host-logs = self.packages.${system}.surmount-host-logs;
         surmount-shc = self.packages.${system}.surmount-shc;
         surmount-niced-builder = self.packages.${system}.surmount-niced-builder;
@@ -628,6 +629,9 @@
             inherit craneLib pkgsRust;
           };
           surmount-bus-relay = pkgs.callPackage ./nix/packages/surmount-bus-relay.nix {
+            inherit craneLib pkgsRust;
+          };
+          surmount-nix-store-key = pkgs.callPackage ./nix/packages/surmount-nix-store-key.nix {
             inherit craneLib pkgsRust;
           };
           surmount-rustc-floor-check = pkgs.callPackage ./nix/packages/surmount-rustc-floor-check.nix {

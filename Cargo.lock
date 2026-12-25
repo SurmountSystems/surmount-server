@@ -3470,6 +3470,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "surmount-nix-store-key"
+version = "0.1.0"
+
+[[package]]
 name = "surmount-private-data"
 version = "0.1.0"
 

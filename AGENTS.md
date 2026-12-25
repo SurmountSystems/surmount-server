@@ -721,7 +721,36 @@ may overlap. Do not serialize dest Nix clients as if dest were the
 vendor store.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) section
-*Dest daemon 80 jobs, dest client 0, dest floor 32 (operator 2026-12-22)*.
+*Dest daemon 80 jobs, dest client 0, dest floor 32 (operator 2026-12-22)*
+and *Dest per-machine Nix store signing (operator 2026-12-24)*.
+
+## Dest per-machine Nix store signing (operator 2026-12-24)
+
+Operator 2026-12-24, always remember.
+
+Dest is **surmount-2**. Dest nix-daemon may set `secret-key-files` to
+the dest host path `/var/lib/surmount/secrets/surmount-builder-2.sec`.
+That file is a per-machine Nix store signing key. Generate it on dest.
+Never copy it to horizon. Never copy it to surmount-1. Never put it in
+git or `/nix/store`.
+
+Horizon deploy wrap still never sets `secret-key-files`. surmount-1
+nix-daemon still never sets `secret-key-files`. Horizon still signs
+with `~/.ssh/surmount-builder-1.nix-signing.sec` via `nix store sign`.
+Do not tell agents to copy the dest secret to horizon. Do not tell
+agents to set `secret-key-files` on mail-vps.
+
+Do not weaken wrap dest-contract `never secret-key-files` in
+`tests/dry-run-reveals-deploy.nix`. That wrap dest-contract still
+forbids `secret-key-files` on the horizon wrap.
+
+Bus-relay still has no systemd oneshot that writes the webhook HMAC.
+
+This pin is dest-only signing law. It is not operator-accepted product
+law beyond dest nix-daemon `secret-key-files` for that dest host path.
+
+See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) section
+*Dest per-machine Nix store signing (operator 2026-12-24)*.
 
 ## Deploy dry-run is agent work (operator 2026-09-02)
 
@@ -1062,7 +1091,8 @@ Do not hardcode `/home/hunter` in the justfile or in deploy scripts. Use
 `SURMOUNT_SSH_KEY` or `home_directory()`. Keep one vendor Nix client.
 Say vendor. A green dry-run is not a successful deploy. Dest Nix
 clients may overlap. Dest is not this vendor serialization. See
-*Dest daemon 80 jobs, dest client 0, dest floor 32 (operator 2026-12-22)*.
+*Dest daemon 80 jobs, dest client 0, dest floor 32 (operator 2026-12-22)*
+and *Dest per-machine Nix store signing (operator 2026-12-24)*.
 
 See also [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
@@ -1121,19 +1151,26 @@ Signing is on horizon with the key at `~/.ssh/surmount-builder-1.nix-signing.sec
 key never lives on surmount-1. Path string only. Never a Nix path
 literal of that file. Never `secret-key-files`. Agents never read the
 secret. Wrap fail-closed `test -r` of that horizon file before any copy.
+Horizon wrap and surmount-1 nix-daemon still never `secret-key-files`.
+Do not weaken wrap dest-contract `never secret-key-files` in
+`tests/dry-run-reveals-deploy.nix`. Dest nix-daemon is dest-only under
+*Dest per-machine Nix store signing (operator 2026-12-24)*.
 
 Dest-contract must not put `/root/keys` or `SURMOUNT_BUILDER_SECRET_KEY_FILE`
 on the SSH payload. Throwaway key in a nixbuilder temp dir is for
 dest-contract only. Vendor bind replaces only `/nix/store`. See also
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md) and the heading
-*Unified just deploy and just deploy-dry-run (operator 2026-12-11)*.
+*Unified just deploy and just deploy-dry-run (operator 2026-12-11)*
+and *Dest per-machine Nix store signing (operator 2026-12-24)*.
 
 ## Secrets are host files; host-local is not secrets (operator 2026-12-09)
 
 Secrets are host files on surmount-1 referenced by path, never git or
 `/nix/store` (`modules/secrets.nix`). host-local is private config
 (hostname, addressing, public SSH keys, one hashed password), not secrets.
-This plan must not add host-local to horizon's store. See also:
+This plan must not add host-local to horizon's store. Dest signing key
+custody is dest-only under *Dest per-machine Nix store signing
+(operator 2026-12-24)*. See also:
 [docs/COMPACTION-PIN.md](docs/COMPACTION-PIN.md).
 
 ## Current HEAD is the deploy source (operator 2026-12-13)
