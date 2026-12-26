@@ -1221,7 +1221,7 @@ fn vendor_build(exec: &mut dyn Exec, t: &Target) -> Result<String, ToolError> {
         hl = sh_quote(HOST_LOCAL_DST),
     );
     script.push_str(&stage);
-    // Rust 1.100.1 floor on the staged flake (host-local included). The
+    // Rust 1.101.0 floor on the staged flake (host-local included). The
     // .drv graph floor needs no outputs, so it fails a leak before the
     // profile build. The runtime closure floor walks the built toplevel.
     // Neither prints to stdout; the profile path stays the last line.
@@ -1997,7 +1997,7 @@ mod tests {
             .collect()
     }
 
-    /// The rust 1.100.1 floor runs on the staged path: flake, which holds
+    /// The rust 1.101.0 floor runs on the staged path: flake, which holds
     /// host-local, so host-local services (qemu-ga, splora) are checked.
     /// The .drv graph floor runs before the profile build (no outputs
     /// needed); the runtime closure floor runs after it. The profile path

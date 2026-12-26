@@ -7,9 +7,10 @@
 # pre_switch_check_disabled_on_surmount_2_only
 # stalwart_webui_is_2_3_0
 # stalwart_cold_backup_tool_present
+# stalwart_cold_backup_dest_is_scoped
 #
-# Reads host, package, flake, and Cargo.toml source text. Does not
-# instantiate dest or mail-vps toplevel.
+# Reads host, package, flake, Cargo.toml, and cold-backup lib source
+# text. Does not instantiate dest or mail-vps toplevel.
 #
 #   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
 #
@@ -67,6 +68,9 @@ let
 
   flakeHasColdBackupAttr = hasInfix "surmount-stalwart-cold-backup =" flakeText;
   cargoHasColdBackupMember = hasInfix ''"crates/surmount-stalwart-cold-backup"'' cargoTomlText;
+  coldBackupLibText = builtins.readFile ../crates/surmount-stalwart-cold-backup/src/lib.rs;
+  defaultDestIsLiveStore = hasInfix ''DEFAULT_BACKUP_DEST: &str = "/mnt/hdd/backups/stalwart-mail/live-store"'' coldBackupLibText;
+  defaultDestIsParentConst = hasInfix ''DEFAULT_BACKUP_DEST: &str = "/mnt/hdd/backups/stalwart-mail";'' coldBackupLibText;
 
   shared_host_base_imported_by_mail_vps_and_surmount_2 = mailImportsShared && destImportsShared;
 
@@ -86,6 +90,8 @@ let
   stalwart_webui_is_2_3_0 = webuiIs230 && !webuiStill220;
 
   stalwart_cold_backup_tool_present = flakeHasColdBackupAttr && cargoHasColdBackupMember;
+
+  stalwart_cold_backup_dest_is_scoped = defaultDestIsLiveStore && !defaultDestIsParentConst;
 in
 if !shared_host_base_imported_by_mail_vps_and_surmount_2 then
   throw "shared_host_base_imported_by_mail_vps_and_surmount_2: hosts/mail-vps/configuration.nix and hosts/surmount-2/configuration.nix must import nix/shared-host-base.nix"
@@ -101,5 +107,7 @@ else if !stalwart_webui_is_2_3_0 then
   throw "stalwart_webui_is_2_3_0: nix/packages/stalwart-webui.nix version must be 2.3.0"
 else if !stalwart_cold_backup_tool_present then
   throw "stalwart_cold_backup_tool_present: flake package attr surmount-stalwart-cold-backup must exist and crates/surmount-stalwart-cold-backup must be a workspace member"
+else if !stalwart_cold_backup_dest_is_scoped then
+  throw "stalwart_cold_backup_dest_is_scoped: DEFAULT_BACKUP_DEST must be /mnt/hdd/backups/stalwart-mail/live-store and must not be /mnt/hdd/backups/stalwart-mail"
 else
   "surmount-1-modernize-ok"

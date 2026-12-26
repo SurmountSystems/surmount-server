@@ -491,11 +491,31 @@ The relay can enable with `surmount.enable = false`.
 
 ### 4.2 cargo-llvm-cov check overlay on surmount-2
 
-cargo-llvm-cov stays on surmount-2 with official dist rustc 1.101.0 wrapRustcWith, `doCheck = true`,
-and checkFlags skip only issue520 and real1 because those two tests are
-upstream fixtures (issue520 looks for a Cargo v2 `run/` unit that is
-not there; real1 golden JSON races under parallel cargo test). LLVM
-already matches 23.1.5. Do not skip the whole suite.
+cargo-llvm-cov stays on surmount-2 with official dist rustc 1.101.0
+wrapRustcWith, `doCheck = true`, and checkFlags skip only issue520 and
+real1 because those two tests are upstream fixtures (issue520 looks for
+a Cargo v2 `run/` unit that is not there; real1 golden JSON races under
+parallel cargo test). Overlay `nix/cargo-llvm-cov-check-overlay.nix`
+does not bind dest overlay `final.llvmPackages_23.llvm` 23.1.6. That
+dest overlay llvm-tblgen configure needs Python3, which is forbidden on
+dest and the mail host. The overlay imports `nix/mail-host-rust.nix`
+(nixpkgs-rust `90fcc98f`) and binds that `llvmPackages_23.llvm` 23.1.5
+`bin/llvm-cov` and `bin/llvm-profdata` (`LLVM_COV` and
+`LLVM_PROFDATA`). Those binaries are already realized on dest. Dest
+rustc wrap 1.101.0 still does not expose `llvm-cov` or `llvm-profdata`.
+rustc reports LLVM 23.1.8. Coverage tools are nixpkgs-rust llvm-23.1.5.
+Do not say LLVM already matches 23.1.5 as if rustc matched. Do not
+claim wrap llvm-tools exist. Binding LLVM 21 is the quoted fail
+(profile version 11 vs 10). Dest dest-eval token
+`cargo-llvm-cov-check-overlay-ok` still requires `LLVM_COV` and
+`LLVM_PROFDATA` in overlay text pointing at LLVM 23 / rustc 1.101.0
+llvm-tools (`hasInfix llvmPackages_23`). `tests/dest-eval-contracts.nix`
+enrolls that dest-eval as required `toToken`. It is never
+`optionalToken`. Dest dest-eval is dest-client 0. Dest realize of dest
+`pkgs.cargo-llvm-cov` is dest daemon 80. Never dest-client 0 for that
+realize. Never max-jobs 32 for that realize. Do not skip the whole
+suite. Do not set `doCheck = false`. Do not edit
+`hosts/surmount-2/configuration.nix`.
 
 ### 4.3 dest `/nix` auto-sync on surmount-2
 

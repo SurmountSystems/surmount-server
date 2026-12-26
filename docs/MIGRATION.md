@@ -408,3 +408,23 @@ from one an administrator removed on purpose.
 The 0.16 to 1.x cutover runbook above used the same option for the 1.2.4
 first start. A later jump to 1.3.2 is a second one-time start, not a
 reason to keep the option true.
+
+## Stalwart cold backup dest (extra disk)
+
+The default dest for `surmount-stalwart-cold-backup` is the scoped
+subdirectory `/mnt/hdd/backups/stalwart-mail/live-store`. The parent
+`/mnt/hdd/backups/stalwart-mail` is refused by preflight. Historical
+2026-12-12 backup entries stay: the rehearsal on a copy of the cold
+backup `20261212T204837Z`, cutover runbook step 1 (stop, `cp -a`, start,
+`SHA256SUMS`), and step 7 (keep that 2026-12-12 cold backup). Preflight
+runs before `systemctl stop`. This docs change does not run the tool
+against live mail.
+
+Live surmount-1 is NixOS generation 85. Live Stalwart is 1.2.4. The tool
+is Rust. There is no Python path. The tool does not switch or delete
+NixOS generations. It does not delete the live
+`/var/lib/stalwart-mail/db` tree as a migrate.
+
+The extra-disk copy is `rsync -a --delete` onto that scoped dest, then
+`SHA256SUMS`. Scoping the dest keeps `--delete` off the parent, so the
+2026-12-12 trees under `/mnt/hdd/backups/stalwart-mail` are not wiped.

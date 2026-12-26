@@ -1564,6 +1564,17 @@
             else
               pkgs.writeText "rustc-floor-mail-vps-build-graph-skip" "skip";
 
+          # Dest-eval only. Instantiates dest toplevel. Not in ci.
+          rustc-floor-surmount-2-build-graph =
+            if system == "x86_64-linux" then
+              rustcFloor.checkBuildGraph {
+                name = "rustc-floor-surmount-2-build-graph";
+                toplevel = self.nixosConfigurations.surmount-2.config.system.build.toplevel;
+                pinnedRoots = rustcFloorBuildGraphPins;
+              }
+            else
+              pkgs.writeText "rustc-floor-surmount-2-build-graph-skip" "skip";
+
           rustc-floor-mail-vps =
             if system == "x86_64-linux" then
               rustcFloor.checkNamed (
@@ -1671,6 +1682,7 @@
             rustc-floor-mail-vps
             rustc-floor-mail-vps-eval
             rustc-floor-mail-vps-build-graph
+            rustc-floor-surmount-2-build-graph
             lzbt-systemd-rustc-1-101-0
             lean4-no-subfloor-bins
             bus-relay-surmount-2

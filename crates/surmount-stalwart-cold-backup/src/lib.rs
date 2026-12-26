@@ -1,9 +1,17 @@
-//! Cold backup of `/var/lib/stalwart-mail` onto `/mnt/hdd/backups/stalwart-mail`.
+//! Cold backup of `/var/lib/stalwart-mail` onto
+//! `/mnt/hdd/backups/stalwart-mail/live-store`.
 //!
-//! Production order: `systemctl stop stalwart-mail`, rsync the live store onto
-//! the warm copy at `/mnt/hdd/backups/stalwart-mail/` (`rsync -a --delete`,
+//! Production order: preflight the dest, then `systemctl stop stalwart-mail`,
+//! rsync the live store onto the scoped warm copy at
+//! `/mnt/hdd/backups/stalwart-mail/live-store/` (`rsync -a --delete`,
 //! incremental onto that directory, not a dated snapshot), write `SHA256SUMS`,
 //! `systemctl start stalwart-mail`.
+//!
+//! Preflight runs before `systemctl stop` and before `rsync --delete`. It
+//! refuses dest `/mnt/hdd/backups/stalwart-mail` (with or without a trailing
+//! slash) and dest directories whose entries are dated snapshots (`YYYY-MM-DD`
+//! or `YYYYMMDDTHHMMSSZ`). Dest missing, dest empty, dest created by this
+//! tool, and a scoped dest with only live-store contents are allowed.
 //!
 //! This tool does not switch or delete NixOS generations (including generation
 //! 85). It does not delete the live `/var/lib/stalwart-mail/db` tree as a
@@ -20,12 +28,21 @@ use sha2::{Digest, Sha256};
 pub const USAGE: &str = "\
 Usage: surmount-stalwart-cold-backup [options]
 
-  Stop stalwart-mail, rsync /var/lib/stalwart-mail onto the warm copy at
-  /mnt/hdd/backups/stalwart-mail/, write SHA256SUMS, start stalwart-mail.
+  Preflight dest, stop stalwart-mail, rsync /var/lib/stalwart-mail onto the
+  scoped warm copy at /mnt/hdd/backups/stalwart-mail/live-store/, write
+  SHA256SUMS, start stalwart-mail.
+
+  Refuses dest /mnt/hdd/backups/stalwart-mail (historical backups parent,
+  with or without a trailing slash) and dest directories whose entries look
+  like dated snapshots (YYYY-MM-DD or YYYYMMDDTHHMMSSZ). Guard runs before
+  systemctl stop and before rsync --delete. Dest missing, dest empty, dest
+  created by this tool, and a scoped dest with only live-store contents are
+  allowed.
 
   --unit NAME          systemd unit (default: stalwart-mail)
   --store PATH         live store (default: /var/lib/stalwart-mail)
-  --backup-dest PATH   warm copy dest (default: /mnt/hdd/backups/stalwart-mail)
+  --backup-dest PATH   scoped warm copy dest (default:
+                       /mnt/hdd/backups/stalwart-mail/live-store)
   --systemctl PATH     systemctl binary (default: systemctl on PATH)
   --rsync PATH         rsync binary (default: rsync on PATH)
   -h, --help           print this help
@@ -37,8 +54,10 @@ Usage: surmount-stalwart-cold-backup [options]
 
 pub const DEFAULT_UNIT: &str = "stalwart-mail";
 pub const DEFAULT_STORE: &str = "/var/lib/stalwart-mail";
-/// Warm extra-disk copy. rsync -a --delete builds on this directory.
-pub const DEFAULT_BACKUP_DEST: &str = "/mnt/hdd/backups/stalwart-mail";
+/// Scoped extra-disk copy. rsync -a --delete builds on this directory.
+pub const DEFAULT_BACKUP_DEST: &str = "/mnt/hdd/backups/stalwart-mail/live-store";
+/// Historical dated-snapshot parent. Refused as dest (trailing slash ignored).
+const REFUSED_HISTORICAL_PARENT: &str = "/mnt/hdd/backups/stalwart-mail";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolError {
@@ -168,6 +187,7 @@ pub fn run_config(cfg: &Config) -> Result<(), ToolError> {
             "backup dest must not be the live store".into(),
         ));
     }
+    refuse_backup_dest(&cfg.backup_dest)?;
     run_systemctl(cfg, "stop")?;
     let backup_err = copy_then_checksum(cfg).err();
     let start_err = run_systemctl(cfg, "start").err();
@@ -346,6 +366,62 @@ fn resolve_program(spec: &str, what: &str) -> Result<PathBuf, ToolError> {
         }
     }
     Err(ToolError::fail(format!("{what} not found on PATH: {spec}")))
+}
+
+fn refuse_backup_dest(dest: &Path) -> Result<(), ToolError> {
+    if trim_slash(dest) == PathBuf::from(REFUSED_HISTORICAL_PARENT) {
+        return Err(ToolError::fail(format!(
+            "backup dest {} is the historical backups parent {}; refuse before systemctl stop and rsync --delete",
+            dest.display(),
+            REFUSED_HISTORICAL_PARENT
+        )));
+    }
+    match fs::read_dir(dest) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(ToolError::fail(format!(
+            "read backup dest {}: {e}",
+            dest.display()
+        ))),
+        Ok(rd) => {
+            for ent in rd {
+                let ent = ent.map_err(|e| {
+                    ToolError::fail(format!("read backup dest {}: {e}", dest.display()))
+                })?;
+                let name = ent.file_name();
+                let name = name.to_string_lossy();
+                if is_historical_backup_name(name.as_ref()) {
+                    return Err(ToolError::fail(format!(
+                        "backup dest {} contains historical snapshot {name}; refuse before systemctl stop and rsync --delete",
+                        dest.display()
+                    )));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn is_historical_backup_name(name: &str) -> bool {
+    is_yyyy_mm_dd(name) || is_compact_utc_stamp(name)
+}
+
+fn is_yyyy_mm_dd(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[..4].iter().all(|c| c.is_ascii_digit())
+        && b[5..7].iter().all(|c| c.is_ascii_digit())
+        && b[8..].iter().all(|c| c.is_ascii_digit())
+}
+
+fn is_compact_utc_stamp(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 16
+        && b[8] == b'T'
+        && b[15] == b'Z'
+        && b[..8].iter().all(|c| c.is_ascii_digit())
+        && b[9..15].iter().all(|c| c.is_ascii_digit())
 }
 
 fn trim_slash(p: &Path) -> PathBuf {

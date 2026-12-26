@@ -31,6 +31,11 @@
 # tests/surmount-1-modernize-dest-eval.nix is a required toToken load, not optionalToken.
 # Named dest dest-eval token: surmount-1-modernize-ok
 # Named dest dest-eval file: tests/surmount-1-modernize-dest-eval.nix
+# tests/cargo-llvm-cov-check-overlay.nix is a required toToken load, not optionalToken.
+# dest-eval-contracts stays instantiate-only.
+# Named dest dest-eval token: cargo-llvm-cov-check-overlay-ok
+# Named dest dest-eval file: tests/cargo-llvm-cov-check-overlay.nix
+# This load does not nix build cargo-llvm-cov.
 # Named dest dest-eval contract in tests/surmount-2-nix-store-signing.nix:
 # surmount_2_nix_store_signing_ok_dest_secret_key_files_host_path
 # Named dest dest-eval contracts in tests/deploy-rs-temp-path.nix:
@@ -50,6 +55,8 @@
 # pre_switch_check_disabled_on_surmount_2_only
 # stalwart_webui_is_2_3_0
 # stalwart_cold_backup_tool_present
+# Named dest dest-eval token in tests/cargo-llvm-cov-check-overlay.nix:
+# cargo-llvm-cov-check-overlay-ok
 # Named dest dest-eval contracts in tests/nix-mount-preflight.nix:
 # nix_mount_preflight_ok_public_config_skips_when_no_nix
 # nix_mount_preflight_ok_rejects_bind_alias_fixture
@@ -171,6 +178,11 @@ let
   # Named dest dest-eval token: surmount-1-modernize-ok
   # Named dest dest-eval file: tests/surmount-1-modernize-dest-eval.nix
   surmount1Modernize = toToken (load ./surmount-1-modernize-dest-eval.nix);
+  # Named dest dest-eval token: cargo-llvm-cov-check-overlay-ok
+  # Named dest dest-eval file: tests/cargo-llvm-cov-check-overlay.nix
+  # dest-eval-contracts stays instantiate-only. This load does not nix
+  # build cargo-llvm-cov.
+  cargoLlvmCov = toToken (load ./cargo-llvm-cov-check-overlay.nix);
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -202,6 +214,7 @@ let
     deployRsTempPath
     switchToConfigurationNgRust
     surmount1Modernize
+    cargoLlvmCov
   ];
 in
 builtins.concatStringsSep " " parts

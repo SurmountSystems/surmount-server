@@ -1,6 +1,9 @@
 # Dest-eval: 1.101.0 official-dist files and overlay are the live floor
-# identity. Store-path identity plus dest SRI. Does not require floor
-# testdata (L3-A-floor write set).
+# identity. Store-path identity plus dest SRI. Source-reads
+# nix/rustc-floor-check.nix floorVersion and flake.nix dest graph names
+# so dest-eval-contracts cannot miss a 1.100.1 floor. Does not require
+# floor testdata (L3-A-floor write set). Does not instantiate mail-vps
+# or dest toplevel.
 #
 #   nix --option builders '' --option max-jobs 0 --option cores 0 eval --raw --file tests/rustc-floor-identity-1.101.0.nix
 #
@@ -11,6 +14,8 @@
 let
   id = import ./rustc-floor-identity-lib.nix;
   inherit (id) hasInfix classifiedViolations;
+  nixSrc = builtins.readFile ../nix/rustc-floor-check.nix;
+  flakeSrc = builtins.readFile ../flake.nix;
   rustcText = builtins.readFile ../nix/official-dist-rustc-1.101.0.nix;
   cargoText = builtins.readFile ../nix/official-dist-cargo-1.101.0.nix;
   clippyText = builtins.readFile ../nix/official-dist-clippy-1.101.0.nix;
@@ -33,7 +38,15 @@ let
   oldHits = classifiedViolations oldText allowedText;
   red99 = builtins.tryEval (import ./rustc-floor-identity-1.99.1.nix);
 in
-if !hasInfix rustcSri rustcText then
+if hasInfix ''floorVersion = "1.100.1"'' nixSrc then
+  throw "rustc-floor-identity-1.101.0: nix/rustc-floor-check.nix floorVersion is still 1.100.1"
+else if !hasInfix ''floorVersion = "1.101.0"'' nixSrc then
+  throw "rustc-floor-identity-1.101.0: nix/rustc-floor-check.nix must set floorVersion = \"1.101.0\""
+else if !hasInfix "rustc-floor-mail-vps-build-graph" flakeSrc then
+  throw "rustc-floor-identity-1.101.0: flake.nix must name rustc-floor-mail-vps-build-graph"
+else if !hasInfix "rustc-floor-surmount-2-build-graph" flakeSrc then
+  throw "rustc-floor-identity-1.101.0: flake.nix must name rustc-floor-surmount-2-build-graph"
+else if !hasInfix rustcSri rustcText then
   throw "rustc-floor-identity-1.101.0: official-dist-rustc missing dest rustc SRI"
 else if !hasInfix rustStdSri rustcText then
   throw "rustc-floor-identity-1.101.0: official-dist-rustc missing dest rust-std SRI"

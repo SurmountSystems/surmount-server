@@ -429,6 +429,13 @@ pub fn run_surmount_2_pipeline(
         tar = sh_quote(REMOTE_TAR),
     );
     script.push_str(&remote_stage);
+    let system = nix_system()?;
+    script.push_str(&format!(
+        "nix {NIXF} --option builders '' --option max-jobs 0 --option cores 0 build --no-link {graph}\n",
+        graph = sh_quote(&format!(
+            "path:{REMOTE_STAGE}#checks.{system}.rustc-floor-surmount-2-build-graph"
+        )),
+    ));
     script.push_str(&format!(
         "nix {NIXF} build --option system-features {features} --print-out-paths --out-link {root} {attr}\n",
         features = sh_quote(REMOTE_SYSTEM_FEATURES),

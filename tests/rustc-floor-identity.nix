@@ -77,6 +77,14 @@ else if !hasInfix "checkToplevel" nixSrc then
   throw "nix/rustc-floor-check.nix must export checkToplevel"
 else if !hasInfix "checkNamed" nixSrc then
   throw "nix/rustc-floor-check.nix must export checkNamed"
+else if hasInfix ''floorVersion = "1.100.1"'' nixSrc then
+  throw "nix/rustc-floor-check.nix floorVersion must not stay 1.100.1"
+else if !hasInfix ''floorVersion = "1.101.0"'' nixSrc then
+  throw "nix/rustc-floor-check.nix must set floorVersion = \"1.101.0\""
+else if
+  !hasInfix "drv-graph-1.101.0.txt" nixSrc || !hasInfix "allowed-graph-1.101.0.txt" nixSrc
+then
+  throw "graphFixtureCheck must use drv-graph-1.101.0.txt and allowed-graph-1.101.0.txt"
 else if !hasInfix "store-paths" nixSrc then
   throw "nix/rustc-floor-check.nix must read closureInfo store-paths"
 else if !hasInfix "rustc-floor-mail-vps" flakeSrc then
@@ -191,6 +199,12 @@ else if !hasInfix "rustcFloor.checkBuildGraph" flakeSrc then
   throw "flake.nix must call checkBuildGraph for the mail-vps toplevel"
 else if hasInfix "rustc-floor-mail-vps-build-graph" ciBody then
   throw "checks.x86_64-linux.ci must not include rustc-floor-mail-vps-build-graph (mail-vps toplevel)"
+else if !hasInfix "rustc-floor-surmount-2-build-graph" flakeSrc then
+  throw "flake.nix must wire rustc-floor-surmount-2-build-graph"
+else if !hasInfix "nixosConfigurations.surmount-2.config.system.build.toplevel" flakeSrc then
+  throw "rustc-floor-surmount-2-build-graph must instantiate dest toplevel"
+else if hasInfix "rustc-floor-surmount-2-build-graph" ciBody then
+  throw "checks.x86_64-linux.ci must not include rustc-floor-surmount-2-build-graph (dest toplevel)"
 else if
   !hasInfix "rustc-floor-mail-vps-build-graph" pipelineSrc || !hasInfix "PATH_FLAKE_REF" pipelineSrc
 then

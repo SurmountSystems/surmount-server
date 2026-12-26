@@ -130,7 +130,7 @@ fn env_clean(cmd: &mut Command) -> &mut Command {
         .env_remove("SURMOUNT_COLD_BACKUP_RSYNC")
 }
 
-fn run_cli(fx: &Fixture) -> std::process::Output {
+fn run_cli_dest(fx: &Fixture, dest: &Path) -> std::process::Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_surmount-stalwart-cold-backup"));
     env_clean(&mut cmd)
         .args([
@@ -139,7 +139,7 @@ fn run_cli(fx: &Fixture) -> std::process::Output {
             "--store",
             fx.store.to_str().unwrap(),
             "--backup-dest",
-            fx.dest.to_str().unwrap(),
+            dest.to_str().unwrap(),
             "--systemctl",
             fx.systemctl.to_str().unwrap(),
             "--rsync",
@@ -147,6 +147,14 @@ fn run_cli(fx: &Fixture) -> std::process::Output {
         ])
         .output()
         .expect("run surmount-stalwart-cold-backup")
+}
+
+fn run_cli(fx: &Fixture) -> std::process::Output {
+    run_cli_dest(fx, &fx.dest)
+}
+
+fn log_text(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
 }
 
 fn assert_success(out: &std::process::Output) {
@@ -265,5 +273,126 @@ fn cold_backup_leaves_generation_and_old_db_untouched() {
     assert_eq!(
         ctl.lines().collect::<Vec<_>>(),
         ["stop stalwart-mail", "start stalwart-mail"]
+    );
+}
+
+#[test]
+fn cold_backup_refuses_historical_backups_parent_without_deleting() {
+    let fx = setup("refuse-parent");
+    fs::remove_dir_all(&fx.dest).unwrap();
+    let keep_dir = fx.dest.join("2026-12-12");
+    fs::create_dir_all(&keep_dir).unwrap();
+    let keep_file = keep_dir.join("keep");
+    fs::write(&keep_file, b"historical-keep\n").unwrap();
+
+    let out = run_cli(&fx);
+    assert!(
+        !out.status.success(),
+        "historical parent dest must EXIT non-zero; status={:?} stdout={} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        keep_file.is_file(),
+        "2026-12-12 keep file must still be present at {}",
+        keep_file.display()
+    );
+    assert_eq!(
+        fs::read(&keep_file).unwrap(),
+        b"historical-keep\n",
+        "2026-12-12 keep file must not be deleted"
+    );
+    let rsync_log = log_text(&fx.rsync_log);
+    assert!(
+        rsync_log.is_empty(),
+        "rsync must not run when dest is the historical parent: {rsync_log}"
+    );
+    let ctl = log_text(&fx.systemctl_log);
+    assert!(
+        ctl.is_empty(),
+        "systemctl must not run when dest is the historical parent: {ctl}"
+    );
+}
+
+#[test]
+fn cold_backup_succeeds_on_fresh_scoped_dest() {
+    let fx = setup("fresh-scoped");
+    let scoped = fx.root.join("live-store");
+    fs::create_dir_all(&scoped).unwrap();
+    let gen_before = fs::read(fx.gen85.join("system")).unwrap();
+    let old_db_before = fs::read(fx.old_db.join("messages")).unwrap();
+    let live_db_before = fs::read(fx.store.join("db").join("data")).unwrap();
+    assert_eq!(gen_before, b"generation-85-keep\n");
+    assert_eq!(old_db_before, b"legacy-db-keep\n");
+
+    let out = run_cli_dest(&fx, &scoped);
+    assert_success(&out);
+
+    let ctl = log_text(&fx.systemctl_log);
+    assert_eq!(
+        ctl.lines().collect::<Vec<_>>(),
+        ["stop stalwart-mail", "start stalwart-mail"],
+        "systemctl order: {ctl}"
+    );
+
+    let rsync_log = log_text(&fx.rsync_log);
+    assert!(
+        rsync_log.contains("-a"),
+        "rsync log missing -a: {rsync_log}"
+    );
+    assert!(
+        rsync_log.contains(&fx.store.to_string_lossy().into_owned()),
+        "rsync log missing store: {rsync_log}"
+    );
+    assert!(
+        rsync_log.contains(&scoped.to_string_lossy().into_owned()),
+        "rsync log missing scoped dest: {rsync_log}"
+    );
+
+    let copied = fs::read(scoped.join("inbox").join("msg.txt")).unwrap();
+    assert_eq!(copied, b"cold-backup-payload\n");
+    let copied_db = fs::read(scoped.join("db").join("data")).unwrap();
+    assert_eq!(copied_db, b"live-db\n");
+
+    let sums = parse_sha256sums(&scoped);
+    let names: Vec<&str> = sums.iter().map(|(_, n)| n.as_str()).collect();
+    assert!(
+        names.contains(&"inbox/msg.txt"),
+        "SHA256SUMS names: {names:?}"
+    );
+    assert!(names.contains(&"db/data"), "SHA256SUMS names: {names:?}");
+    assert!(
+        !names.iter().any(|n| n.contains("SHA256SUMS")),
+        "SHA256SUMS must not hash itself: {names:?}"
+    );
+    for (hash, rel) in &sums {
+        let path = scoped.join(rel);
+        let got = sha256_hex_file(&path).expect("hash dest file");
+        assert_eq!(hash, &got, "checksum mismatch for {rel}");
+    }
+
+    assert_eq!(
+        fs::read(fx.gen85.join("system")).unwrap(),
+        gen_before,
+        "NixOS generation 85 must stay"
+    );
+    assert!(
+        fx.gen85.join("system").is_file(),
+        "generation 85 link path must remain a file"
+    );
+    assert_eq!(
+        fs::read(fx.old_db.join("messages")).unwrap(),
+        old_db_before,
+        "old db outside dest must stay"
+    );
+    assert_eq!(
+        fs::read(fx.store.join("db").join("data")).unwrap(),
+        live_db_before,
+        "live store db must not be wiped"
+    );
+    assert!(
+        !scoped.join("system-85-link").exists(),
+        "scoped dest must not grow a generation 85 path"
     );
 }
