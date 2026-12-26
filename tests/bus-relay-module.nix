@@ -150,7 +150,9 @@ let
         assert builtins.elem "sockets.target" sock.wantedBy;
         assert on.config.users.groups.surmount-bus-ingest.members == [ "nixbuilder" ];
         assert builtins.elem "surmount-bus-relay.socket" svc.requires;
+        assert builtins.elem "surmount-bus-relay-admin.socket" svc.requires;
         assert builtins.elem "surmount-bus-relay.socket" svc.after;
+        assert builtins.elem "surmount-bus-relay-admin.socket" svc.after;
         "tbr5-socket-and-groups-ok";
 
       # Static system user: no shell, no home, not in the ingest group.
@@ -239,6 +241,7 @@ let
         assert c.retry_base_ms == 5000;
         assert c.retry_cap_ms == 3600000;
         assert c.max_parallel_deliveries == 8;
+        assert c.dynamic_url_prefixes == [ "https://api2.cursor.sh/automations/webhook/" ];
         assert !(lib.hasInfix defaultKey (builtins.toJSON c));
         "tbr10-first-route-and-config-ok";
 
@@ -404,6 +407,40 @@ let
         assert lib.hasInfix "init-key" on.options.surmount.busRelay.enable.description;
         "tbr15-tmpfiles-init-key-not-oneshot-ok";
 
+      tbr16-admin-socket-and-dynamic-prefixes =
+        let
+          admin = on.config.systemd.sockets.surmount-bus-relay-admin;
+          ac = admin.socketConfig;
+          cursorPrefix = "https://api2.cursor.sh/automations/webhook/";
+          empty = evalRelay {
+            enable = true;
+            dynamicRouteUrlPrefixes = [ ];
+          };
+          httpPrefix = evalRelay {
+            enable = true;
+            dynamicRouteUrlPrefixes = [ "http://127.0.0.1:" ];
+          };
+        in
+        assert ac.ListenStream == "/run/surmount-bus-relay/admin.sock";
+        assert ac.SocketUser == "root";
+        assert ac.SocketGroup == "surmount-bus-ingest";
+        assert ac.SocketMode == "0660";
+        assert ac.FileDescriptorName == "admin";
+        assert sock.socketConfig.FileDescriptorName == "ingest";
+        assert ac.RuntimeDirectory == "surmount-bus-relay";
+        assert ac.DirectoryMode == "0755";
+        assert builtins.elem "sockets.target" admin.wantedBy;
+        assert ac.Service == "surmount-bus-relay.service";
+        assert builtins.elem "surmount-bus-relay.socket" svc.requires;
+        assert builtins.elem "surmount-bus-relay-admin.socket" svc.requires;
+        assert builtins.elem "surmount-bus-relay.socket" svc.after;
+        assert builtins.elem "surmount-bus-relay-admin.socket" svc.after;
+        assert on.config.surmount.busRelay.generatedConfig.dynamic_url_prefixes == [ cursorPrefix ];
+        assert on.config.surmount.busRelay.dynamicRouteUrlPrefixes == [ cursorPrefix ];
+        assert refusedWith empty "Empty or http:// prefix";
+        assert refusedWith httpPrefix "Empty or http:// prefix";
+        "tbr16-admin-socket-and-dynamic-prefixes-ok";
+
       results = [
         tbr1-off-by-default
         tbr2-unit-hardening
@@ -420,6 +457,7 @@ let
         tbr13-socket-config-keys
         tbr14-enabled-equals-relay-enable
         tbr15-tmpfiles-init-key-not-oneshot
+        tbr16-admin-socket-and-dynamic-prefixes
       ];
     in
     {

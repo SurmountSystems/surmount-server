@@ -30,6 +30,7 @@ impl fmt::Display for KeyError {
 impl std::error::Error for KeyError {}
 
 /// Shared webhook signing key.
+#[derive(Clone)]
 pub struct SigningKey(Vec<u8>);
 
 impl SigningKey {
@@ -40,6 +41,17 @@ impl SigningKey {
             return Err(KeyError::Empty);
         }
         Ok(Self(trimmed.to_vec()))
+    }
+
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Per-route secret, trailing whitespace trimmed. Same 32 through 4096
+    /// byte floor as rotated keys (`MIN_ROTATED_KEY_BYTES` /
+    /// `MAX_KEY_FILE_BYTES`); callers validate first. HMAC is unchanged.
+    pub(crate) fn from_secret_bytes(bytes: &[u8]) -> Self {
+        Self(bytes.trim_ascii_end().to_vec())
     }
 
     fn mac(&self) -> HmacSha256 {

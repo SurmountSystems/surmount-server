@@ -99,9 +99,11 @@ let
   hlSvc = hl.systemd.services.surmount-bus-relay or { };
   hlSc = hlSvc.serviceConfig or { };
   hlSock = hl.systemd.sockets.surmount-bus-relay or { };
+  hlAdminSock = hl.systemd.sockets.surmount-bus-relay-admin or { };
   hlKeyFiles = hl.users.users.nixbuilder.openssh.authorizedKeys.keyFiles;
   hlRoute = builtins.head hl.surmount.busRelay.routes;
   hlGenerated = hl.surmount.busRelay.generatedConfig;
+  cursorPrefix = "https://api2.cursor.sh/automations/webhook/";
   ind = independence.config;
 in
 if failedMessages hostLocal != [ ] then
@@ -167,5 +169,29 @@ else if
   != [ "webhook-key:${defaultKey}" ]
 then
   throw "module-independence relay unit must LoadCredential webhook-key from the host key file"
+else if !(hl.systemd.sockets ? surmount-bus-relay-admin) then
+  throw "synthetic overlay matching host-local-surmount-2 must create the admin socket"
+else if (hlAdminSock.socketConfig.ListenStream or null) != "/run/surmount-bus-relay/admin.sock" then
+  throw "admin socket ListenStream must be /run/surmount-bus-relay/admin.sock"
+else if (hlAdminSock.socketConfig.SocketUser or null) != "root" then
+  throw "admin socket SocketUser must be root"
+else if (hlAdminSock.socketConfig.SocketGroup or null) != "surmount-bus-ingest" then
+  throw "admin socket SocketGroup must be surmount-bus-ingest"
+else if (hlAdminSock.socketConfig.SocketMode or null) != "0660" then
+  throw "admin socket SocketMode must be 0660"
+else if (hlAdminSock.socketConfig.FileDescriptorName or null) != "admin" then
+  throw "admin socket FileDescriptorName must be admin"
+else if (hlSock.socketConfig.FileDescriptorName or null) != "ingest" then
+  throw "ingest socket FileDescriptorName must be ingest"
+else if (hlAdminSock.socketConfig.RuntimeDirectory or null) != "surmount-bus-relay" then
+  throw "admin socket RuntimeDirectory must be surmount-bus-relay"
+else if (hlAdminSock.socketConfig.DirectoryMode or null) != "0755" then
+  throw "admin socket DirectoryMode must be 0755"
+else if !(builtins.elem "surmount-bus-relay.socket" (hlSvc.requires or [ ])) then
+  throw "relay unit must require surmount-bus-relay.socket"
+else if !(builtins.elem "surmount-bus-relay-admin.socket" (hlSvc.requires or [ ])) then
+  throw "relay unit must require surmount-bus-relay-admin.socket"
+else if (hlGenerated.dynamic_url_prefixes or null) != [ cursorPrefix ] then
+  throw "generatedConfig dynamic_url_prefixes default must be the Cursor prefix"
 else
   "bus-relay-surmount-2-host-local-ok"

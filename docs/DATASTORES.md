@@ -4,7 +4,10 @@ Intentional design of every durable and semi-durable store in the Surmount
 mail + web stack. Written for a senior database engineer: precise, no
 "defaults are fine," explicit unknowns, load-test honesty.
 
-**Last updated:** 2026-12-15 (bus-relay durable queue
+**Last updated:** 2026-12-25 (bus-relay `routes/dynamic-routes.json` and
+`routes/secrets/<sha256 hex of kind NUL key>` under
+`/var/lib/surmount-bus-relay`; living doc [bus-relay.md](bus-relay.md)).
+Prior 2026-12-15 (bus-relay durable queue
 `/var/lib/surmount-bus-relay`; living doc [bus-relay.md](bus-relay.md)).
 Prior 2026-09-11 (per-site onion nicknames JSON + published-hostnames
 dir; HS keys still off git). Prior 2026-08-19 (sshd host keys: module generates ed25519 only;
@@ -624,9 +627,12 @@ Grok OSS session events queued for elephant webhook delivery. systemd
 `StateDirectory=surmount-bus-relay` mode `0700`. Layout from
 `crates/surmount-bus-relay/src/store.rs` is `queue/` (pending JSON),
 `seen/` (dedupe markers with first-seen Unix ms, seven-day window), and
-`dead/` (JSON after the 24 h retry window). This directory is not a
+`dead/` (JSON after the 24 h retry window). The same StateDirectory
+holds `routes/dynamic-routes.json` and
+`routes/secrets/<sha256 hex of kind NUL key>` (mode `0600`). JSON
+holds no secret bytes. This directory is not a
 Stalwart store and is not under restic `stateDir` (`/var/lib/surmount`).
-The webhook HMAC key is Domain B at
+The webhook HMAC shared key is Domain B at
 `/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec`, not a file
 under this directory. Living operator doc: [bus-relay.md](bus-relay.md).
 

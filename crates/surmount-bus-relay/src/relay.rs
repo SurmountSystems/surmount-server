@@ -4,14 +4,16 @@
 //! class, and result. Never the key, the body, or the webhook URL.
 
 use std::io;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{RwLock, Semaphore};
 
 use crate::config::RelayConfig;
+use crate::dynamic::{DynamicTable, resolve_merged};
 use crate::event::{self, MAX_LINE_BYTES};
 use crate::signature::{SIGNATURE_HEADER, SigningKey, signature_header};
 use crate::store::{Admission, QueuedRecord, Store};
@@ -48,11 +50,14 @@ impl AttemptOutcome {
 }
 
 pub struct Relay {
-    config: RelayConfig,
+    pub(crate) config: RelayConfig,
     key: SigningKey,
     store: Store,
     client: reqwest::Client,
     permits: Semaphore,
+    pub(crate) dynamic: RwLock<DynamicTable>,
+    pub(crate) admin_peer_uid: Mutex<Option<u32>>,
+    pub(crate) nss_paths: Mutex<Option<(PathBuf, PathBuf)>>,
 }
 
 impl Relay {
@@ -67,12 +72,16 @@ impl Relay {
             .build()
             .map_err(|e| io::Error::other(format!("http client: {}", e.without_url())))?;
         let permits = Semaphore::new(config.max_parallel_deliveries);
+        let dynamic = RwLock::new(DynamicTable::load(&config.state_dir)?);
         Ok(Arc::new(Self {
             config,
             key,
             store,
             client,
             permits,
+            dynamic,
+            admin_peer_uid: Mutex::new(None),
+            nss_paths: Mutex::new(None),
         }))
     }
 
@@ -81,14 +90,27 @@ impl Relay {
     }
 
     /// Resume queued records, start the dedupe pruner, then serve ingest.
+    /// Optional admin listener runs on its own task. Missing admin is fine.
     ///
     /// Resume is fail-closed: a `resume_pending` error returns and does not
     /// serve. Tests that need a live ingest socket after a later queue
     /// sabotage (`err queue-io`, not a dropped listener) call
     /// `resume_pending` first, then `serve_forever`.
-    pub async fn run(self: Arc<Self>, listener: UnixListener) -> io::Result<()> {
+    pub async fn run(
+        self: Arc<Self>,
+        ingest: UnixListener,
+        admin: Option<UnixListener>,
+    ) -> io::Result<()> {
         self.resume_pending().await?;
-        self.serve_forever(listener).await
+        if let Some(admin) = admin {
+            let relay = Arc::clone(&self);
+            tokio::spawn(async move {
+                if let Err(e) = relay.serve_admin(admin).await {
+                    eprintln!("surmount-bus-relay: admin listener: {e}");
+                }
+            });
+        }
+        self.serve_forever(ingest).await
     }
 
     /// Pruner plus ingest accept loop. Resume first, separately.
@@ -223,10 +245,15 @@ impl Relay {
 
     /// One delivery attempt, with its single journal line and store update.
     pub async fn attempt(self: &Arc<Self>, record: &mut QueuedRecord) -> AttemptOutcome {
-        let Some(route) = self
-            .config
-            .resolve(&record.session_id, &record.session_title)
-        else {
+        let Some(route) = ({
+            let table = self.dynamic.read().await;
+            resolve_merged(
+                &self.config,
+                &table,
+                &record.session_id,
+                &record.session_title,
+            )
+        }) else {
             eprintln!(
                 "surmount-bus-relay: delivery dedupe_key={} route=none attempt=0 status=none result=dropped",
                 record.dedupe_key
@@ -239,8 +266,9 @@ impl Relay {
             return AttemptOutcome::Dropped;
         };
         record.attempts = record.attempts.saturating_add(1);
+        let key = route.signing_key.as_ref().unwrap_or(&self.key);
         let result = match self.permits.acquire().await {
-            Ok(_permit) => self.post(&route.url, &record.body).await,
+            Ok(_permit) => self.post(&route.url, &record.body, key).await,
             Err(_) => Err("shutdown"),
         };
         let now_ms = unix_now_millis();
@@ -316,9 +344,9 @@ impl Relay {
         }
     }
 
-    async fn post(&self, url: &str, body: &str) -> Result<u16, &'static str> {
+    async fn post(&self, url: &str, body: &str, key: &SigningKey) -> Result<u16, &'static str> {
         let t = u64::try_from(unix_now_secs()).unwrap_or(0);
-        let signature = signature_header(&self.key, t, body.as_bytes());
+        let signature = signature_header(key, t, body.as_bytes());
         let sent = self
             .client
             .post(url)

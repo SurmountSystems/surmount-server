@@ -98,7 +98,7 @@ async fn run_fails_when_resume_pending_fails() {
     fs::write(state.join("queue"), b"not a directory").expect("block queue dir");
     let socket = dir.path().join("ingest.sock");
     let listener = tokio::net::UnixListener::bind(&socket).expect("bind");
-    let err = tokio::time::timeout(Duration::from_secs(2), relay.run(listener))
+    let err = tokio::time::timeout(Duration::from_secs(2), relay.run(listener, None))
         .await
         .expect("run must return, not serve, when resume_pending fails")
         .expect_err("run must return the resume_pending error");

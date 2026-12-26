@@ -11,7 +11,10 @@ On **surmount-1** (the mail host) that SSH target is `surmount-1`. On
 **surmount-2**, ingest uses the same binary after the private overlay
 enables the relay.
 
-**Last updated:** 2026-12-22 (`init-key` mints 32 CSPRNG bytes as 64
+**Last updated:** 2026-12-25 (dynamic routes: SSH add/list/remove by
+session_title or session_id on surmount-2; no rebuild for ordinary
+add/remove).
+Prior 2026-12-22 (`init-key` mints 32 CSPRNG bytes as 64
 lowercase hex through `install_key`; `rotate-key` stays stdin-only; no
 systemd oneshot writes a key on enable; HMAC-SHA256 RFC 2104 / RFC 4231
 over `"<unix>.<raw_body>"`; outbound HTTPS is reqwest -> tokio-rustls
@@ -141,6 +144,60 @@ for that slot. Do not set `sessionId` on that same route. When
 Surmount supplies the webhook URL, the private overlay comment is
 `{ sessionTitle = "Grok OSS"; url = "https://..."; }` only. That
 placeholder is not a real URL.
+
+---
+
+## 4.1 Dynamic routes
+
+After the one-time **surmount-2** deploy that ships this binary and the
+admin socket unit, add, list, and remove are:
+
+```bash
+ssh surmount-2 surmount-bus-relay route add --session-title <title> --url <https-url>
+ssh surmount-2 surmount-bus-relay route add --session-id <id> --url <https-url>
+ssh surmount-2 surmount-bus-relay route list
+ssh surmount-2 surmount-bus-relay route remove --session-title <title>
+ssh surmount-2 surmount-bus-relay route remove --session-id <id>
+```
+
+Ordinary add and remove need no NixOS rebuild, no host-local edit, and
+no service restart. Remove is by `session_title` or `session_id`.
+
+Resolve order:
+
+1. Dynamic session_id
+2. Static Nix session_id
+3. Dynamic session_title
+4. Static Nix session_title
+5. Nix fallback_url only
+
+Who can register: uid 0, the relay euid, or a member of
+`surmount-bus-ingest` (primary gid or supplementary `gr_mem`).
+`nixbuilder` is in that group, so the SSH command works.
+Unauthenticated or wrong-peer callers are rejected. An allowed peer
+that sends no request, an empty line, or a request before the peer
+check completes does not change routes.
+
+Allowlist: `surmount.busRelay.dynamicRouteUrlPrefixes` (`https://`
+only). Default in Nix is
+`[ "https://api2.cursor.sh/automations/webhook/" ]`. Adding a route
+never changes the allowlist. Changing the allowlist is still a Nix
+rebuild. Empty still means no dynamic URL is accepted if someone sets
+it empty.
+
+Optional `--secret-stdin` sets a per-route HMAC key from stdin, never
+argv. Omit uses the shared LoadCredential key. Secret bytes never go
+in `dynamic-routes.json`. `route list` reports `has_secret` as a
+boolean. `--admin-socket` overrides the admin socket for tests.
+
+A failed admin write keeps the last good in-memory table. Ingest keeps
+serving.
+
+Cap 256 dynamic routes. Admin socket
+`/run/surmount-bus-relay/admin.sock`, `FileDescriptorName=admin`, same
+RuntimeDirectory as ingest, DirectoryMode 0755. `LISTEN_FDS=1` with
+only the ingest socket still serves ingest. No public TCP. No
+management token.
 
 ---
 

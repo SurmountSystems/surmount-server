@@ -51,9 +51,11 @@ let
   user = "surmount-bus-relay";
   ingestGroup = "surmount-bus-ingest";
   socketPath = "/run/surmount-bus-relay/ingest.sock";
+  adminSocketPath = "/run/surmount-bus-relay/admin.sock";
   stateDirName = "surmount-bus-relay";
   credentialName = "webhook-key";
   relayBin = "${br.package}/bin/surmount-bus-relay";
+  defaultDynamicRouteUrlPrefixes = [ "https://api2.cursor.sh/automations/webhook/" ];
 
   routeIsValid =
     r: (r.sessionId == null) != (r.sessionTitle == null) && lib.hasPrefix "https://" r.url;
@@ -77,6 +79,7 @@ let
     retry_cap_ms = br.retryCapSeconds * 1000;
     max_parallel_deliveries = br.maxParallelDeliveries;
     request_timeout_ms = br.requestTimeoutSeconds * 1000;
+    dynamic_url_prefixes = br.dynamicRouteUrlPrefixes;
   };
   configFile = pkgs.writeText "surmount-bus-relay.json" (builtins.toJSON generatedConfig);
 
@@ -170,6 +173,16 @@ in
       '';
     };
 
+    dynamicRouteUrlPrefixes = mkOption {
+      type = types.listOf types.str;
+      default = defaultDynamicRouteUrlPrefixes;
+      description = ''
+        Allowed URL prefixes for self-serve dynamic webhook routes
+        (https:// only). Each prefix must start with https:// and have
+        no whitespace. Empty or http:// prefixes are refused at eval.
+      '';
+    };
+
     maxRetrySeconds = mkOption {
       type = types.ints.positive;
       default = 86400;
@@ -239,6 +252,13 @@ in
           message = "surmount.busRelay.fallbackUrl must be null or an https:// URL with no whitespace.";
         }
         {
+          assertion = br.dynamicRouteUrlPrefixes != [ ] && builtins.all urlIsValid br.dynamicRouteUrlPrefixes;
+          message = ''
+            surmount.busRelay.dynamicRouteUrlPrefixes must be a non-empty list of
+            https:// prefixes with no whitespace. Empty or http:// prefix refused.
+          '';
+        }
+        {
           assertion = config.users.users ? ${br.ingestUser};
           message = ''
             surmount.busRelay.ingestUser (${br.ingestUser}) must be a declared
@@ -302,6 +322,23 @@ in
           SocketUser = "root";
           SocketGroup = ingestGroup;
           SocketMode = "0660";
+          FileDescriptorName = "ingest";
+          RuntimeDirectory = stateDirName;
+          DirectoryMode = "0755";
+          RemoveOnStop = true;
+        };
+      };
+
+      systemd.sockets."${user}-admin" = {
+        description = "Surmount bus relay admin socket (surmount-bus-ingest group only)";
+        wantedBy = [ "sockets.target" ];
+        socketConfig = {
+          ListenStream = adminSocketPath;
+          SocketUser = "root";
+          SocketGroup = ingestGroup;
+          SocketMode = "0660";
+          FileDescriptorName = "admin";
+          Service = "${user}.service";
           RuntimeDirectory = stateDirName;
           DirectoryMode = "0755";
           RemoveOnStop = true;
@@ -313,10 +350,14 @@ in
         # Started at boot too, so queued retries resume without waiting for
         # the next ingest connection.
         wantedBy = [ "multi-user.target" ];
-        requires = [ "${user}.socket" ];
+        requires = [
+          "${user}.socket"
+          "${user}-admin.socket"
+        ];
         wants = [ "network-online.target" ];
         after = [
           "${user}.socket"
+          "${user}-admin.socket"
           "network-online.target"
         ];
         serviceConfig = {

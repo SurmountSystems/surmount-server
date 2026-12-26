@@ -17,7 +17,12 @@ use surmount_bus_relay::keyfile;
 use surmount_bus_relay::relay::Relay;
 
 const USAGE: &str = "usage:
-  surmount-bus-relay serve --config <relay.json> [--listen <socket path>]
+  surmount-bus-relay serve --config <relay.json> [--listen <socket path>] [--admin-listen <socket path>]
+  surmount-bus-relay route add --session-title <title> --url <url> [--secret-stdin] [--admin-socket <path>]
+  surmount-bus-relay route add --session-id <id> --url <url> [--secret-stdin] [--admin-socket <path>]
+  surmount-bus-relay route list [--admin-socket <path>]
+  surmount-bus-relay route remove --session-title <title> [--admin-socket <path>]
+  surmount-bus-relay route remove --session-id <id> [--admin-socket <path>]
   surmount-bus-relay check-key-file --path <key file>
   surmount-bus-relay init-key --path <key file> [--force]   (generate a new key; run as root)
   surmount-bus-relay rotate-key --path <key file>   (new key on stdin; run as root)";
@@ -33,6 +38,7 @@ fn main() -> ExitCode {
     };
     let result = match command.as_str() {
         "serve" => serve(rest),
+        "route" => surmount_bus_relay::route_cli::run(rest),
         "check-key-file" => check_key_file(rest),
         "init-key" => init_key(rest),
         "rotate-key" => rotate_key(rest),
@@ -82,7 +88,7 @@ fn required<'a>(flags: &'a HashMap<String, String>, name: &str) -> Result<&'a st
 }
 
 fn serve(rest: &[String]) -> Result<(), String> {
-    let flags = parse_flags(rest, &["--config", "--listen"])?;
+    let flags = parse_flags(rest, &["--config", "--listen", "--admin-listen"])?;
     let config_path = required(&flags, "--config")?;
     let text = fs::read_to_string(config_path).map_err(|e| format!("{config_path}: {e}"))?;
     let config = RelayConfig::from_json(&text)?;
@@ -93,24 +99,48 @@ fn serve(rest: &[String]) -> Result<(), String> {
     let key = keyfile::read_credential(Path::new(&credentials), &config.key_credential)
         .map_err(|e| format!("credential {}: {e}", config.key_credential))?;
     let listen = flags.get("--listen").cloned();
+    let admin_listen = flags.get("--admin-listen").cloned();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("tokio runtime: {e}"))?;
     runtime.block_on(async move {
-        let listener = match listen {
+        let (ingest, admin) = match listen {
             Some(path) => {
-                tokio::net::UnixListener::bind(&path).map_err(|e| format!("bind {path}: {e}"))?
+                let ingest = tokio::net::UnixListener::bind(&path)
+                    .map_err(|e| format!("bind {path}: {e}"))?;
+                let admin = match admin_listen {
+                    Some(admin_path) => Some(
+                        tokio::net::UnixListener::bind(&admin_path)
+                            .map_err(|e| format!("bind {admin_path}: {e}"))?,
+                    ),
+                    None => None,
+                };
+                (ingest, admin)
             }
-            None => systemd_listener()?,
+            None => systemd_listeners()?,
         };
         let relay = Relay::new(config, key).map_err(|e| format!("relay: {e}"))?;
         eprintln!("surmount-bus-relay: serving");
-        relay.run(listener).await.map_err(|e| format!("serve: {e}"))
+        relay
+            .run(ingest, admin)
+            .await
+            .map_err(|e| format!("serve: {e}"))
     })
 }
 
-fn systemd_listener() -> Result<tokio::net::UnixListener, String> {
+fn take_unix_listener(fd: i32) -> Result<tokio::net::UnixListener, String> {
+    // SAFETY: caller verified LISTEN_PID and that `fd` is a systemd listen fd
+    // this process has not already taken.
+    let listener = unsafe { std::os::unix::net::UnixListener::from_raw_fd(fd) };
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("socket fd {fd}: {e}"))?;
+    tokio::net::UnixListener::from_std(listener).map_err(|e| format!("socket fd {fd}: {e}"))
+}
+
+fn systemd_listeners()
+-> Result<(tokio::net::UnixListener, Option<tokio::net::UnixListener>), String> {
     let ours = env::var("LISTEN_PID")
         .ok()
         .and_then(|pid| pid.parse::<u32>().ok())
@@ -119,20 +149,44 @@ fn systemd_listener() -> Result<tokio::net::UnixListener, String> {
         .ok()
         .and_then(|n| n.parse::<u32>().ok())
         .unwrap_or(0);
-    if !ours || count != 1 {
+    if !ours || count == 0 {
         return Err(format!(
-            "expected one socket from surmount-bus-relay.socket (LISTEN_FDS={count}); or pass --listen <path>"
+            "expected sockets from surmount-bus-relay.socket (LISTEN_FDS={count}); or pass --listen <path>"
         ));
     }
-    // SAFETY: LISTEN_PID names this process and LISTEN_FDS is 1, so systemd
-    // passed exactly one listening socket at SD_LISTEN_FDS_START and nothing
-    // else in this process owns that fd.
-    let listener = unsafe { std::os::unix::net::UnixListener::from_raw_fd(SD_LISTEN_FDS_START) };
-    listener
-        .set_nonblocking(true)
-        .map_err(|e| format!("socket fd {SD_LISTEN_FDS_START}: {e}"))?;
-    tokio::net::UnixListener::from_std(listener)
-        .map_err(|e| format!("socket fd {SD_LISTEN_FDS_START}: {e}"))
+    let names = env::var("LISTEN_FDNAMES").unwrap_or_default();
+    if names.is_empty() {
+        if count != 1 {
+            return Err(format!(
+                "LISTEN_FDS={count} without LISTEN_FDNAMES; pass named ingest/admin fds or a single ingest fd"
+            ));
+        }
+        eprintln!("surmount-bus-relay: admin socket absent; ingest-only");
+        return Ok((take_unix_listener(SD_LISTEN_FDS_START)?, None));
+    }
+    let name_list: Vec<&str> = names.split(':').collect();
+    if name_list.len() != count as usize {
+        return Err(format!(
+            "LISTEN_FDNAMES has {} names but LISTEN_FDS={count}",
+            name_list.len()
+        ));
+    }
+    let mut ingest = None;
+    let mut admin = None;
+    for (i, name) in name_list.iter().enumerate() {
+        let fd = SD_LISTEN_FDS_START + i as i32;
+        match *name {
+            "ingest" => ingest = Some(take_unix_listener(fd)?),
+            "admin" => admin = Some(take_unix_listener(fd)?),
+            other => return Err(format!("unknown LISTEN_FDNAMES {other}")),
+        }
+    }
+    let ingest =
+        ingest.ok_or_else(|| "missing ingest socket (FileDescriptorName=ingest)".to_string())?;
+    if admin.is_none() {
+        eprintln!("surmount-bus-relay: admin socket absent; ingest-only");
+    }
+    Ok((ingest, admin))
 }
 
 fn check_key_file(rest: &[String]) -> Result<(), String> {

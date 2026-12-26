@@ -10,6 +10,9 @@
 # tests/surmount-2-nix-store-signing.nix is optionalToken (pathExists).
 # When that file exists, load it. A throw is a red dest-eval (TDD until
 # dest signing product lands). Do not tryEval-swallow.
+# tests/bus-relay-admin-socket-dest-eval.nix is optionalToken (pathExists).
+# Named dest dest-eval contract:
+# bus-relay-admin-socket-ok
 # tests/deploy-rs-temp-path.nix is a required toToken load, not optionalToken.
 # tests/yanked-crate-dest-gate.nix is a required toToken load, not optionalToken.
 # tests/rustc-floor-identity-1.101.0.nix is a required toToken load.
@@ -117,6 +120,7 @@ let
   package = toToken (load ./surmount-2-rustc-floor-check-package.nix);
   lzbt = toToken (load ./lzbt-systemd-rustc-1.101.0.nix);
   busRelay = toToken (load ./bus-relay-surmount-2.nix);
+  busRelayAdmin = optionalToken ./bus-relay-admin-socket-dest-eval.nix;
   storeMigrate = toToken (load ./stalwart-store-migrate.nix);
   overlayDest = toToken (load ./horizon-rust-1.101.0-overlay-dest-eval.nix);
   overlayTests = toToken (load ./horizon-rust-1.101.0-overlay-tests-dest-eval.nix);
@@ -145,6 +149,7 @@ let
     package
     lzbt
     busRelay
+    busRelayAdmin
     storeMigrate
     overlayDest
     overlayTests

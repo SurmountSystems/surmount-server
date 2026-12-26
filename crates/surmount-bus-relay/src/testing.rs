@@ -92,6 +92,7 @@ pub fn relay_config(
         retry_cap_ms: 200,
         max_parallel_deliveries: 4,
         request_timeout_ms: 5_000,
+        dynamic_url_prefixes: vec!["http://127.0.0.1:".to_string(), "http://[::1]:".to_string()],
     }
 }
 
@@ -123,8 +124,16 @@ pub async fn start_relay(
     socket: &Path,
 ) -> io::Result<Arc<Relay>> {
     let listener = tokio::net::UnixListener::bind(socket)?;
+    let admin_path = socket.with_file_name("admin.sock");
+    let admin = tokio::net::UnixListener::bind(&admin_path)?;
     let relay = Relay::new(config, key)?;
     relay.resume_pending().await?;
+    let admin_server = Arc::clone(&relay);
+    tokio::spawn(async move {
+        if let Err(e) = admin_server.serve_admin(admin).await {
+            eprintln!("test relay admin stopped: {e}");
+        }
+    });
     let server = Arc::clone(&relay);
     tokio::spawn(async move {
         if let Err(e) = server.serve_forever(listener).await {

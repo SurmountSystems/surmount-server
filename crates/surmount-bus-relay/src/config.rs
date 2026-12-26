@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+use crate::signature::SigningKey;
+
 /// One route. Exactly one of `session_id` or `session_title` is set.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,13 +31,17 @@ pub struct RelayConfig {
     pub retry_cap_ms: u64,
     pub max_parallel_deliveries: usize,
     pub request_timeout_ms: u64,
+    /// Dynamic add URLs must start with one of these prefixes.
+    #[serde(default)]
+    pub dynamic_url_prefixes: Vec<String>,
 }
 
 /// The route an event resolved to. `label` is what logs show (never the URL).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ResolvedRoute {
     pub label: String,
     pub url: String,
+    pub signing_key: Option<SigningKey>,
 }
 
 /// https:// only, except plain http to loopback for the hermetic tests.
@@ -109,6 +115,7 @@ impl RelayConfig {
             return Some(ResolvedRoute {
                 label: format!("session_id#{index}"),
                 url: route.url.clone(),
+                signing_key: None,
             });
         }
         let by_title = self
@@ -120,11 +127,13 @@ impl RelayConfig {
             return Some(ResolvedRoute {
                 label: format!("session_title#{index}"),
                 url: route.url.clone(),
+                signing_key: None,
             });
         }
         self.fallback_url.as_ref().map(|url| ResolvedRoute {
             label: "fallback".to_string(),
             url: url.clone(),
+            signing_key: None,
         })
     }
 }
