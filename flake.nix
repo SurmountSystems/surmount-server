@@ -691,6 +691,9 @@
           surmount-stalwart-ops = pkgs.callPackage ./nix/packages/surmount-stalwart-ops.nix {
             inherit craneLib pkgsRust;
           };
+          surmount-stalwart-cold-backup = pkgs.callPackage ./nix/packages/surmount-stalwart-cold-backup.nix {
+            inherit craneLib pkgsRust;
+          };
           surmount-mail-import = pkgs.callPackage ./nix/packages/surmount-mail-import.nix {
             inherit craneLib pkgsRust;
           };
@@ -958,6 +961,12 @@
           stalwart-recovery-unlock = {
             type = "app";
             program = "${self.packages.${system}.surmount-stalwart-ops}/bin/stalwart-recovery-unlock";
+          };
+          surmount-stalwart-cold-backup = {
+            type = "app";
+            program = "${
+              self.packages.${system}.surmount-stalwart-cold-backup
+            }/bin/surmount-stalwart-cold-backup";
           };
           surmount-mail-import-maildir = {
             type = "app";

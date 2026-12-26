@@ -95,90 +95,7 @@
     # Install-time placeholder profile (qemu-guest). Replace with real host
     # profile / hardware-config after install; do not invent disks or LUKS here.
     (modulesPath + "/profiles/qemu-guest.nix")
-    # release-26.11 module-list.nix always imports toothspin.nix, which
-    # assigns hardware.bluetooth. Drop that module. Do not restore
-    # services/hardware/bluetooth.nix.
-    ../../nix/mail-vps-disable-toothspin.nix
-    ../../nix/mail-vps-disable-home-assistant.nix
-    ../../nix/mail-vps-disable-cinnamon.nix
-    ../../nix/headless-hermetic.nix
-  ];
-
-  # nixos/lib/eval-config.nix imports nixos/modules/module-list.nix, and
-  # that list imports services/hardware/bluetooth.nix. The dry-run throws
-  # "mail-host eval refuses python3" while evaluating that module's pkgs
-  # argument. This mail host has no Bluetooth radio. Drop the module.
-  # The same throw names services/torrent/transmission.nix while evaluating
-  # pkgs for services.transmission.settings. This mail host does not run
-  # Transmission. Drop that module too.
-  # The next dry-run names services/networking/harmonia.nix while evaluating
-  # the module argument pkgs. This mail host does not run Harmonia.
-  # Drop that module too.
-  # The dry-run after that names services/web-apps/mattermost.nix while
-  # evaluating the module argument pkgs. This mail host does not run
-  # Mattermost. Drop that module too. Do not rebind python3.
-  # The next dry-run names services/networking/pdns-recursor.nix while
-  # evaluating the module argument pkgs. This mail host resolves DNS as
-  # a client. It does not run the PowerDNS recursor service. Drop that
-  # module too. Do not rebind python3.
-  # The dry-run after that names
-  # services/monitoring/prometheus/xmpp-alerts.nix while evaluating the
-  # module argument pkgs. This mail host does not run Prometheus XMPP
-  # alerts. Drop that module too. Do not rebind python3.
-  # The dry-run after that says the option hardware.bluetooth does not
-  # exist. The definition is upstream
-  # services/desktop-managers/gnome.nix line
-  # `hardware.bluetooth.enable = mkDefault true` inside
-  # `lib.mkIf serviceCfg.core-os-services.enable`. This mail host does
-  # not run a GNOME desktop. services.desktopManager.gnome.enable is
-  # not set true (upstream default false). Drop that module. Do not
-  # restore services/hardware/bluetooth.nix.
-  # The next dry-run names the same missing option, and the first
-  # definition Nix prints is services/desktop-managers/cosmic.nix
-  # (`hardware.bluetooth.enable = lib.mkDefault true` inside
-  # `lib.mkIf cfg.enable`). lib/modules.nix shows only
-  # `head merged.unmatchedDefns`, so the other always-imported
-  # assigners are not printed yet. Each enable below defaults false
-  # and this host does not set it true. Drop those modules too.
-  # Do not restore services/hardware/bluetooth.nix.
-  # system/boot/kexec.nix stays disabled. nixpkgs kexec.nix sets
-  # boot.kexec.enable's default to
-  # lib.meta.availableOn pkgs.stdenv.hostPlatform pkgs.kexec-tools.
-  # This host does not set boot.kexec.enable = true.
-  # release-26.11 programs/wayland/noctalia.nix assigns
-  # hardware.bluetooth.enable inside mkIf
-  # programs.noctalia.recommendedServices.enable. That enable is not
-  # set true. The option hardware.bluetooth still has to exist for the
-  # definition to type-check. Drop noctalia. Do not restore
-  # services/hardware/bluetooth.nix.
-  # systemd-logind stays enabled. switch-to-configuration-ng calls
-  # logind.list_users() on every switch.
-  disabledModules = [
-    "services/hardware/bluetooth.nix" # No Bluetooth radio. hardware.bluetooth.enable is not set true.
-    "services/torrent/transmission.nix" # No BitTorrent client. services.transmission.enable is not set true.
-    "services/networking/harmonia.nix" # No Nix binary cache. services.harmonia.cache.enable is not set true.
-    "services/web-apps/mattermost.nix" # No chat server. services.mattermost.enable is not set true.
-    "services/networking/pdns-recursor.nix" # DNS client only. services.pdns-recursor.enable is not set true.
-    "services/monitoring/prometheus/xmpp-alerts.nix" # No Alertmanager XMPP hook. services.prometheus.xmpp-alerts.enable is not set true.
-    "services/desktop-managers/gnome.nix" # No GNOME desktop. services.desktopManager.gnome.enable is not set true.
-    "services/desktop-managers/cosmic.nix" # No COSMIC desktop. services.desktopManager.cosmic.enable is not set true.
-    "services/desktop-managers/budgie.nix" # No Budgie desktop. services.desktopManager.budgie.enable is not set true.
-    "services/desktop-managers/pantheon.nix" # No Pantheon desktop. services.desktopManager.pantheon.enable is not set true.
-    "services/desktop-managers/lomiri.nix" # No Lomiri shell. services.desktopManager.lomiri.enable is not set true.
-    "services/x11/desktop-managers/cinnamon.nix" # No Cinnamon desktop. services.xserver.desktopManager.cinnamon.enable is not set true.
-    "hardware/xpadneo.nix" # No Xbox controller. hardware.xpadneo.enable is not set true.
-    "hardware/facter/bluetooth.nix" # No Facter Bluetooth probe. hardware.facter.detected.bluetooth.enable is not set true.
-    "programs/gpaste.nix" # No clipboard manager. programs.gpaste.enable is not set true.
-    "programs/wayland/noctalia.nix" # No Wayland shell. programs.noctalia.enable is not set true.
-    "services/x11/display-managers/lightdm-greeters/lomiri.nix" # No LightDM. services.xserver.displayManager.lightdm.greeters.lomiri.enable is not set true.
-    # nixos-26.05 still imports this path. Disabling only the 26.11 path
-    # leaves this file loaded, and it assigns services.gnome.core-os-services
-    # after gnome.nix (which declares that option) is dropped.
-    "services/x11/desktop-managers/phosh.nix" # No phone shell. services.xserver.desktopManager.phosh.enable is not set true.
-    "services/desktop-managers/phosh.nix" # No phone shell. services.desktopManager.phosh.enable is not set true. The module moved out of services/x11 on release-26.11 and assigns services.gnome.core-os-services.
-    "services/networking/ncdns.nix" # No Namecoin DNS bridge. services.ncdns.enable is not set true.
-    "system/boot/systemd/tpm2.nix" # No TPM2 measured boot. systemd.tpm2.enable is not set true.
-    "system/boot/kexec.nix" # No kexec reboot. boot.kexec.enable is not set true, and the default evaluates pkgs.kexec-tools.
+    ../../nix/shared-host-base.nix
   ];
 
   # ---- Surmount stack ------------------------------------------------------
@@ -358,9 +275,6 @@
   # commit first-deploy box names into this public tree.
   # Product FQDNs stay in surmount.* domain options.
   networking.hostName = lib.mkDefault "mail-vps";
-  # New installs track the flake host channel (nixos-unstable). stateVersion stays 26.05.
-  # Do not change stateVersion on a live box without reading NixOS release notes.
-  system.stateVersion = "26.05";
 
   # Install-time bootloader placeholder. Replace after real disks are known.
   boot.loader.grub = {
@@ -386,9 +300,6 @@
     fsType = "ext4";
   };
 
-  time.timeZone = "America/Denver";
-  i18n.defaultLocale = "en_US.UTF-8";
-
   # ---- Networking (provider-specific) --------------------------------------
   # TODO: set the public address your MX/A records will point at.
   # Do not invent provider names, SKUs, or addresses in this tree.
@@ -411,87 +322,6 @@
       # TODO: "ssh-ed25519 AAAA... you@workstation"
     ];
   };
-
-  # Fish 4 is the Rust rewrite. usePython stays off so the mail-host
-  # closure does not gain a Python build for man pages.
-  programs.fish.enable = true;
-  programs.fish.generateCompletions = false;
-  programs.fish.package = pkgs.fish.override { usePython = false; };
-  programs.fish.interactiveShellInit = "set -g fish_greeting";
-  users.users.root.shell = config.programs.fish.package;
-
-  # nixpkgs nixos/modules/programs/fish.nix (release-26.11, rev 823a281)
-  # lines 244-245 set documentation.man.cache.enable and
-  # documentation.man.cache.generateAtRuntime to mkDefault true when fish
-  # is enabled. The comment there is "Required for man completions".
-  # That starts systemd.services.mandb. man-db.nix line 125 interpolates
-  # manualPages, a buildEnv of every system package. The failed toplevel
-  # named vala-0.56.19 while evaluating that script. A full trace of the
-  # script reaches gtk-doc and gi-docgen, which take python3. Completions
-  # are already off. This host does not run the man-page cache. A plain
-  # false beats fish's mkDefault. Do not rebind python3.
-  documentation.man.cache.enable = false;
-  documentation.man.cache.generateAtRuntime = false;
-
-  # ---- Nix -----------------------------------------------------------------
-  nix.settings = {
-    experimental-features = [
-      "nix-command"
-      "flakes"
-    ];
-    # Root only. No @wheel and no extra-trusted-users (nixbuilder is an
-    # untrusted builder). mkForce replaces the NixOS default list
-    # instead of merging with it. modules/hardening.nix asserts this.
-    trusted-users = lib.mkForce [ "root" ];
-    # host-local/host-local-nixbuilder.nix still sets
-    # extra-trusted-users = [ "nixbuilder" ]. mkForce empties it here
-    # so host-local cannot widen daemon trust.
-    extra-trusted-users = lib.mkForce [ ];
-    # Prefer binary caches; avoid impure substitutes surprises in prod.
-    substituters = [
-      "https://cache.nixos.org"
-    ];
-    trusted-public-keys = [
-      "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
-      "surmount-builder-1:2wSqYlhUy5k5Sd7qixG6sHxkOt6CU3IIL8Ty3ZKC01I="
-    ];
-  };
-
-  nixpkgs.config.allowUnfree = false;
-
-  # nixos-render-docs is a Python application. The mail host does not
-  # install the NixOS HTML manual or the configuration man page that
-  # renderer builds. nftables and the firewall stay enabled.
-  documentation.nixos.enable = false;
-
-  # The mail host has no font package. Fontconfig 2.17.1 configure
-  # probes Python.
-  fonts.fontconfig.enable = false;
-
-  # ---- Minimal conveniences ------------------------------------------------
-  environment.systemPackages = with pkgs; [
-    # This nixpkgs vim is the small editor. It does not take an
-    # interpreter-feature argument. vim-full is the package that
-    # defaults that feature on, and this host does not install it.
-    vim
-    curl
-    dig
-    tcpdump
-    # nixos-26.05 git defaults pythonSupport to true, which installs
-    # the interpreter. rustSupport pulls cargo, and cargo's build
-    # input is that same interpreter. The mail host still has git.
-    # Both flags stay off. The manual stays off in the pins overlay.
-    (git.override {
-      pythonSupport = false;
-      rustSupport = false;
-    })
-    # Rust line counter. Replaces scc (Go). btop is already installed
-    # by modules/btop.nix when surmount.enable is true.
-    tokei
-    fio
-    sysstat
-    ripgrep
-  ];
 
   # Wrapped Ookla CLI on PATH. Periodic JSON timer stays off.
   surmount.speedtest.enable = true;

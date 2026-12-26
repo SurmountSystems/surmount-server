@@ -10,45 +10,18 @@
 }:
 {
   imports = [
-    ../../nix/mail-vps-disable-toothspin.nix
-    ../../nix/mail-vps-disable-home-assistant.nix
-    ../../nix/mail-vps-disable-cinnamon.nix
-    ../../nix/headless-hermetic.nix
+    ../../nix/shared-host-base.nix
   ];
 
+  # Shared disabledModules live in nix/shared-host-base.nix.
+  # dest-only: drop the pre-switch-check (shared module does not).
   disabledModules = [
-    "services/hardware/bluetooth.nix"
-    "services/torrent/transmission.nix"
-    "services/networking/harmonia.nix"
-    "services/web-apps/mattermost.nix"
-    "services/networking/pdns-recursor.nix"
-    "services/monitoring/prometheus/xmpp-alerts.nix"
-    "services/desktop-managers/gnome.nix"
-    "services/desktop-managers/cosmic.nix"
-    "services/desktop-managers/budgie.nix"
-    "services/desktop-managers/pantheon.nix"
-    "services/desktop-managers/lomiri.nix"
-    "services/x11/desktop-managers/cinnamon.nix"
-    "hardware/xpadneo.nix"
-    "hardware/facter/bluetooth.nix"
-    "programs/gpaste.nix"
-    "programs/wayland/noctalia.nix"
-    "services/x11/display-managers/lightdm-greeters/lomiri.nix"
-    "services/x11/desktop-managers/phosh.nix"
-    "services/desktop-managers/phosh.nix"
-    "services/networking/ncdns.nix"
-    "system/boot/systemd/tpm2.nix"
-    "system/boot/kexec.nix"
     "system/activation/pre-switch-check.nix"
   ];
 
   config = {
 
     networking.hostName = lib.mkDefault "surmount-2";
-    system.stateVersion = "26.05";
-
-    time.timeZone = "America/Denver";
-    i18n.defaultLocale = "en_US.UTF-8";
 
     # Preserve SHC's lanzaboote UEFI boot chain (/var/lib/sbctl) and serial console.
     # No systemd.debug-shell=1.
@@ -294,47 +267,7 @@
       };
     };
 
-    # Shell hygiene matching mail-vps (no Python man-page cache).
-    programs.fish.enable = true;
-    programs.fish.generateCompletions = false;
-    programs.fish.package = pkgs.fish.override { usePython = false; };
-    programs.fish.interactiveShellInit = "set -g fish_greeting";
-    users.users.root.shell = config.programs.fish.package;
-
-    documentation.nixos.enable = false;
-    documentation.man.cache.enable = false;
-    documentation.man.cache.generateAtRuntime = false;
-    fonts.fontconfig.enable = false;
-
-    nix.settings = {
-      experimental-features = [
-        "nix-command"
-        "flakes"
-      ];
-      trusted-users = lib.mkForce [ "root" ];
-      extra-trusted-users = lib.mkForce [ ];
-      substituters = [ "https://cache.nixos.org" ];
-      trusted-public-keys = [
-        "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
-        "surmount-builder-1:2wSqYlhUy5k5Sd7qixG6sHxkOt6CU3IIL8Ty3ZKC01I="
-      ];
-    };
-
-    nixpkgs.config.allowUnfree = false;
-
     environment.systemPackages = with pkgs; [
-      vim
-      curl
-      dig
-      tcpdump
-      (git.override {
-        pythonSupport = false;
-        rustSupport = false;
-      })
-      tokei
-      fio
-      sysstat
-      ripgrep
       rsync
       sbctl
       openssl

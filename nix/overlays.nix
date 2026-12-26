@@ -1840,15 +1840,28 @@ let
       cargo-auditable-cargo-wrapper = mailHostRust.rustPackages.cargo-auditable-cargo-wrapper.override {
         inherit cargo cargo-auditable;
       };
-      # nixpkgs rust packages (just, fish, nixos-init) keep nixpkgs-rust
-      # rustPlatform. Overlay rustc/cargo on PATH stay official dist 1.101.0.
-      rustPlatform = mailHostRust.rustPlatform;
+      # rustPlatform is official dist 1.101.0 wrapRustcWith plus official
+      # dist cargo 1.101.0. cargo-auditable stays mailHostRust so
+      # fetch-cargo-vendor python3 does not return. Do not assign
+      # mailHostRust.rustPlatform (that is rustc-wrapper-1.100.1).
+      rustPlatform = prev.makeRustPlatform { inherit rustc cargo cargo-auditable; };
+      # fetchCargoVendor interpolates python3 via writers.writePython3Bin
+      # (fetch-cargo-vendor-util). prev.makeRustPlatform callPackage uses
+      # final.buildPackages.python3, which throws. Shallow-replacing
+      # fetchCargoVendor does not update buildRustPackage (tokei
+      # cargoHash). qemu-ga/mkPkgsBare makeRustPlatform binds python3
+      # from that set. Compilers stay official dist 1.101.0. Do not
+      # assign mailHostRust.rustPlatform. Do not rebind writePython3
+      # or writePython3Bin.
+      rustPlatformMail = (prev.surmountQemuGaSrc or mailHostRust).makeRustPlatform {
+        inherit rustc cargo cargo-auditable;
+      };
       # rust-lang/mdBook 7a8d704 (Fix new cargo/clippy lints): workspace
       # member inherit of [lints]. cargo 1.101.0 missing_lints_inheritance
       # otherwise pollutes failing_preprocessor and nop_preprocessor stderr.
       mdbook =
         (prev.mdbook.override {
-          rustPlatform = mailHostRust.rustPlatform;
+          rustPlatform = rustPlatformMail;
         }).overrideAttrs
           (old: {
             patches = (old.patches or [ ]) ++ [
@@ -2036,24 +2049,24 @@ let
         cargo
         rustc-unwrapped
         rustc-wrapper
-        rustPlatform
         rustfmt
         clippy
         cargo-auditable
         cargo-auditable-cargo-wrapper
         ;
+      rustPlatform = rustPlatformMail;
       rustPackages = prev.rustPackages // {
         inherit
           rustc
           cargo
           rustc-unwrapped
           rustc-wrapper
-          rustPlatform
           rustfmt
           clippy
           cargo-auditable
           cargo-auditable-cargo-wrapper
           ;
+        rustPlatform = rustPlatformMail;
       };
       # NativeBuildInputs look up rustc on buildPackages. Shallow merge
       # rust 1.101.0 only. Do not replace the rest of buildPackages.
@@ -2063,14 +2076,22 @@ let
           cargo
           rustc-unwrapped
           rustc-wrapper
-          rustPlatform
           cargo-auditable
           cargo-auditable-cargo-wrapper
           mdbook
           ;
+        rustPlatform = rustPlatformMail;
       };
       # mdbook builds with overlay rustc 1.101.0. Do not set doCheck=false.
       inherit mdbook;
+      # buildRustPackage puts 1.101.0 rustc/cargo in nativeBuildInputs
+      # only. dest-eval inspects .rustc, .cargo, and passthru.rustc.
+      # Keep the swap-borrow postPatch from prev.
+      switch-to-configuration-ng = prev.switch-to-configuration-ng.overrideAttrs (old: {
+        passthru = (old.passthru or { }) // {
+          inherit rustc cargo;
+        };
+      });
 
       libpsl = prev.libpsl.overrideAttrs (
         old:
@@ -2966,7 +2987,9 @@ let
       # shell to pkgs.fish, so the default package is forced.
       # usePython false skips that string. The unconditional
       # python3.withPackages input is a throw. tryEval drops it.
-      # This does not bind python3.
+      # cargoDeps is rustPlatform.fetchCargoVendor (cargo-deps-vendor).
+      # .override re-callPackages, so pass rustPlatformMail or that
+      # fetcher interpolates final.python3. This does not bind python3.
       fish =
         let
           dropPythonInput =
@@ -2996,10 +3019,21 @@ let
                   )
               ) deps;
         in
-        (prev.fish.override { usePython = false; }).overrideAttrs (old: {
-          doCheck = false;
-          nativeBuildInputs = dropPythonInput (old.nativeBuildInputs or [ ]);
-        });
+        (prev.fish.override {
+          usePython = false;
+          rustPlatform = rustPlatformMail;
+        }).overrideAttrs
+          (old: {
+            doCheck = false;
+            nativeBuildInputs = dropPythonInput (old.nativeBuildInputs or [ ]);
+          });
+
+      # tokei and ripgrep are environment.systemPackages (shared-host-base).
+      # Both use rustPlatform.buildRustPackage cargoHash. Pass
+      # rustPlatformMail so fetch-cargo-vendor-util does not interpolate
+      # final.python3. This does not bind python3.
+      tokei = prev.tokei.override { rustPlatform = rustPlatformMail; };
+      ripgrep = prev.ripgrep.override { rustPlatform = rustPlatformMail; };
 
       # The nixpkgs grub source is the git tag (package version 2.14).
       # That tree has gentpl.py and Makefile.util.def, and it does not

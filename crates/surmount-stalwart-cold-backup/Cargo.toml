@@ -1,0 +1,22 @@
+[package]
+name = "surmount-stalwart-cold-backup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Cold backup of /var/lib/stalwart-mail onto /mnt/hdd/backups/stalwart-mail"
+publish = false
+
+[[bin]]
+name = "surmount-stalwart-cold-backup"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_stalwart_cold_backup"
+path = "src/lib.rs"
+
+[dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

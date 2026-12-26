@@ -374,3 +374,37 @@ parallel contract.
 
 Users sign in again for OAuth clients, and CalDAV, CardDAV and WebDAV clients
 fetch their data once more.
+
+## Stalwart 1.3.0+ / 1.3.2 first start (role permissions)
+
+The live mail server still runs Stalwart 1.2.4. The repository pin for
+`stalwart-mail-v1` is 1.3.2. Upgrading that live server is a separate
+operator decision. `surmount.stalwartStoreMigrate.cutover` stays true.
+Do not delete, replace, or reimport the live Stalwart data directory.
+
+A first start of 1.3.0 or newer (including the 1.3.2 pin) may need
+`STALWART_UPDATE_ROLE_PERMISSIONS=true` so default roles pick up
+permissions added after those roles were created. Upstream 1.3.0 adds
+permissions for booking pages, meeting polls, and video providers.
+Restart once with that environment variable, then remove it. See
+[Stalwart v1.3.0](https://github.com/stalwartlabs/stalwart/releases/tag/v1.3.0)
+(accessed: 2026-12-26) and
+[Default roles on upgraded servers](https://stalw.art/docs/auth/authorization/permissions/)
+(accessed: 2026-12-26).
+
+This tree already maps that variable through Nix option
+`surmount.stalwartStoreMigrate.updateRolePermissions` in
+`modules/stalwart-store-migrate.nix`. When the option is true, and only
+with cutover, the `stalwart-mail` unit environment sets
+`STALWART_UPDATE_ROLE_PERMISSIONS=true`. The option default is false.
+`hosts/mail-vps/configuration.nix` does not set it true. This change
+does not turn it on.
+
+After that one successful first start of 1.3.2, set the option back to
+false, or omit it so the default applies. Do not leave it on. The engine
+cannot tell a permission that is missing because the role predates it
+from one an administrator removed on purpose.
+
+The 0.16 to 1.x cutover runbook above used the same option for the 1.2.4
+first start. A later jump to 1.3.2 is a second one-time start, not a
+reason to keep the option true.

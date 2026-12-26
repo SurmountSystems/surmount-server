@@ -3554,6 +3554,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "surmount-stalwart-cold-backup"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "surmount-stalwart-ops"
 version = "0.1.0"
 dependencies = [

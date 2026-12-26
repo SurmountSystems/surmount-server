@@ -23,6 +23,14 @@
 # tests/official-dist-cargo-1.101.0-dest-eval.nix is a required toToken load.
 # tests/official-dist-clippy-1.101.0-dest-eval.nix is a required toToken load.
 # tests/official-dist-rustfmt-1.101.0-dest-eval.nix is a required toToken load.
+# tests/switch-to-configuration-ng-rust-1.101.0-dest-eval.nix is a required toToken load, not optionalToken.
+# dest-eval-contracts stays instantiate-only.
+# Named dest dest-eval token: switch-to-configuration-ng-rust-1.101.0-ok
+# Named dest dest-eval file: tests/switch-to-configuration-ng-rust-1.101.0-dest-eval.nix
+# This load does not nix build switch-to-configuration-ng.
+# tests/surmount-1-modernize-dest-eval.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval token: surmount-1-modernize-ok
+# Named dest dest-eval file: tests/surmount-1-modernize-dest-eval.nix
 # Named dest dest-eval contract in tests/surmount-2-nix-store-signing.nix:
 # surmount_2_nix_store_signing_ok_dest_secret_key_files_host_path
 # Named dest dest-eval contracts in tests/deploy-rs-temp-path.nix:
@@ -30,6 +38,18 @@
 # deploy_rs_temp_path_ok_surmount_2_is_run_deploy_rs
 # deploy_rs_temp_path_ok_public_dest_fs_does_not_shadow
 # deploy_rs_temp_path_ok_tmp_var_fixture_does_not_shadow
+# Named dest dest-eval contracts in tests/switch-to-configuration-ng-rust-1.101.0-dest-eval.nix:
+# switch_to_configuration_ng_rustc_cargo_are_1_101_0
+# dest-eval-contracts stays instantiate-only. This load does not nix build
+# switch-to-configuration-ng.
+# Named dest dest-eval contracts in tests/surmount-1-modernize-dest-eval.nix:
+# shared_host_base_imported_by_mail_vps_and_surmount_2
+# shared_host_base_imports_four_disable_modules
+# mail_vps_cpu_is_x86_64_v3
+# surmount_2_cpu_is_x86_64_v4
+# pre_switch_check_disabled_on_surmount_2_only
+# stalwart_webui_is_2_3_0
+# stalwart_cold_backup_tool_present
 # Named dest dest-eval contracts in tests/nix-mount-preflight.nix:
 # nix_mount_preflight_ok_public_config_skips_when_no_nix
 # nix_mount_preflight_ok_rejects_bind_alias_fixture
@@ -141,6 +161,16 @@ let
   headlessZero = toToken (load ./runtime-headless-zero.nix);
   storeSigning = optionalToken ./surmount-2-nix-store-signing.nix;
   deployRsTempPath = toToken (load ./deploy-rs-temp-path.nix);
+  # dest-eval-contracts stays instantiate-only.
+  # Named dest dest-eval token: switch-to-configuration-ng-rust-1.101.0-ok
+  # Named dest dest-eval file: tests/switch-to-configuration-ng-rust-1.101.0-dest-eval.nix
+  # This load does not nix build switch-to-configuration-ng.
+  switchToConfigurationNgRust = toToken (
+    load ./switch-to-configuration-ng-rust-1.101.0-dest-eval.nix
+  );
+  # Named dest dest-eval token: surmount-1-modernize-ok
+  # Named dest dest-eval file: tests/surmount-1-modernize-dest-eval.nix
+  surmount1Modernize = toToken (load ./surmount-1-modernize-dest-eval.nix);
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -170,6 +200,8 @@ let
     headlessZero
     storeSigning
     deployRsTempPath
+    switchToConfigurationNgRust
+    surmount1Modernize
   ];
 in
 builtins.concatStringsSep " " parts

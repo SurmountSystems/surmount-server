@@ -27,6 +27,7 @@ members = [
   "crates/surmount-scram",
   "crates/surmount-secrets-prompt",
   "crates/surmount-shc",
+  "crates/surmount-stalwart-cold-backup",
   "crates/surmount-stalwart-ops",
   "crates/surmount-static-sites",
 ]
