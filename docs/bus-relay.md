@@ -1,17 +1,27 @@
 # Grok OSS session bus relay
 
 The elephant webhook relay. grok-oss on **horizon** (this laptop) holds
-no webhook key and runs no bus daemon. It SSHes to the ingest host as
-**nixbuilder** and writes one JSON event per stdin line. The ingest
-binary validates the line and hands it to `surmount-bus-relay` over a
-Unix socket. The relay queues the event on disk, routes it, and POSTs
-the raw line to the elephant webhook with an HMAC-SHA256 signature.
+no webhook key, no Ed25519 key, and runs no bus daemon. It SSHes to the
+ingest host as **nixbuilder** and writes one JSON event per stdin line.
+The ingest binary validates the line and hands it to
+`surmount-bus-relay` over a Unix socket. The live store is PostgreSQL
+in the shared `surmount` database (schema `bus`: `seen`, `events`,
+`dead`, `dynamic_routes`), not a second engine and not Stalwart's data
+directory. Residual filesystem import of
+`/var/lib/surmount-bus-relay/{queue,seen,dead}` is not the live store.
+The relay routes the event and POSTs the raw line with HMAC-SHA256
+(`X-Grok-Oss-Signature`, default systemd LoadCredential `webhook-key`)
+for receivers that have not upgraded, plus per-host Ed25519.
 
 On **surmount-1** (the mail host) that SSH target is `surmount-1`. On
 **surmount-2**, ingest uses the same binary after the private overlay
 enables the relay.
 
-**Last updated:** 2026-12-25 (dynamic routes: SSH add/list/remove by
+**Last updated:** 2026-12-26 (PostgreSQL live store; default HMAC
+LoadCredential `webhook-key`; no HMAC oneshot; per-host Ed25519 at
+`/var/lib/surmount/secrets/surmount-bus-relay.ed25519`, generated on
+that host and never copied).
+Prior 2026-12-25 (dynamic routes: SSH add/list/remove by
 session_title or session_id on surmount-2; no rebuild for ordinary
 add/remove).
 Prior 2026-12-22 (`init-key` mints 32 CSPRNG bytes as 64
@@ -36,9 +46,11 @@ Default off. Git flake eval of `nixosConfigurations.surmount-2` has
 `surmount.busRelay.enable == false`. The option exists after Wire-2
 imports the module list. The private overlay on horizon sets
 `busRelay.enable = true` for surmount-2.
-Enable from that overlay after the signing key is on disk as
-`root:root` mode `0400`. Routes hold webhook URLs. URLs are not
-secrets.
+Enable from that overlay after both key files are on that host as
+`root:root` mode `0400`: the HMAC file (LoadCredential `webhook-key`)
+and `/var/lib/surmount/secrets/surmount-bus-relay.ed25519`. There is
+no systemd oneshot that writes HMAC or Ed25519. Routes hold webhook
+URLs. URLs are not secrets.
 
 ---
 
@@ -158,6 +170,7 @@ ssh surmount-2 surmount-bus-relay route add --session-id <id> --url <https-url>
 ssh surmount-2 surmount-bus-relay route list
 ssh surmount-2 surmount-bus-relay route remove --session-title <title>
 ssh surmount-2 surmount-bus-relay route remove --session-id <id>
+ssh surmount-2 surmount-bus-relay route set-secret --session-title <title> --secret-stdin
 ```
 
 Ordinary add and remove need no NixOS rebuild, no host-local edit, and
@@ -186,9 +199,11 @@ rebuild. Empty still means no dynamic URL is accepted if someone sets
 it empty.
 
 Optional `--secret-stdin` sets a per-route HMAC key from stdin, never
-argv. Omit uses the shared LoadCredential key. Secret bytes never go
-in `dynamic-routes.json`. `route list` reports `has_secret` as a
-boolean. `--admin-socket` overrides the admin socket for tests.
+argv. Omit uses the shared LoadCredential `webhook-key` (the default
+HMAC credential). `route set-secret` replaces that HMAC without
+rewriting the URL. Secret bytes never go in `dynamic-routes.json`.
+`route list` reports `has_secret` as a boolean. `--admin-socket`
+overrides the admin socket for tests.
 
 A failed admin write keeps the last good in-memory table. Ingest keeps
 serving.
@@ -203,8 +218,9 @@ management token.
 
 ## 5. Signature
 
-The relay POSTs the raw event line as `Content-Type: application/json`
-with header `X-Grok-Oss-Signature`. The MAC is HMAC-SHA256 per
+The relay POSTs the raw event line as `Content-Type: application/json`.
+HMAC-SHA256 stays the default for receivers that have not upgraded.
+The HMAC header is `X-Grok-Oss-Signature`. The MAC is HMAC-SHA256 per
 [RFC 2104](https://www.rfc-editor.org/rfc/rfc2104) (accessed:
 2026-12-22) with SHA-256 test vectors in
 [RFC 4231](https://www.rfc-editor.org/rfc/rfc4231) (accessed:
@@ -215,21 +231,31 @@ seconds, a literal `.`, then the raw body bytes). The header value is:
 t=<unix>,v1=<hex HMAC-SHA256 of "<unix>.<raw_body>">
 ```
 
-`t` is Unix seconds. `v1` is lowercase hex. The key is the key file
-contents with trailing whitespace trimmed. Constants live in
+`t` is Unix seconds. `v1` is lowercase hex. The default HMAC key is
+the LoadCredential `webhook-key` file contents with trailing whitespace
+trimmed. A per-route secret from `route set-secret` replaces that HMAC
+for that route only. Constants live in
 `crates/surmount-bus-relay/src/signature.rs` (`SIGNATURE_HEADER`).
 
+Per-host Ed25519 is additive. Headers are
+`X-Surmount-Signature-Ed25519`, `X-Surmount-Key-Id`, and
+`X-Surmount-Timestamp`. The signed message is the same
+`"<unix_seconds>.<body>"` concatenation. Receivers register public keys
+only. Constants live in `crates/surmount-bus-relay/src/ed25519.rs`.
+
 Outbound HTTPS is reqwest -> tokio-rustls -> rustls -> aws-lc-rs.
-Libraries: hmac, sha2, getrandom, reqwest, rustls, aws-lc-rs.
+Libraries: hmac, sha2, getrandom, reqwest, rustls, aws-lc-rs,
+ed25519-dalek.
 
 ---
 
-## 6. Signing key
+## 6. Signing key (default HMAC LoadCredential webhook-key)
 
 | Fact | Value |
 |------|-------|
 | Default path | `/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec` |
 | Option | `surmount.busRelay.keyFile` (string, never a Nix path literal) |
+| Credential name | `webhook-key` (default HMAC; first `LoadCredential` entry) |
 | `/var/lib/surmount` | `0755` |
 | `/var/lib/surmount/secrets` | `0700` |
 | Owner:group | `root:root` |
@@ -240,15 +266,17 @@ Libraries: hmac, sha2, getrandom, reqwest, rustls, aws-lc-rs.
 The webhook HMAC key never goes in git and never lands in `/nix/store`.
 Eval refuses a store path and a non-strict host path (charset
 `/[A-Za-z0-9._/-]+`, no `..` or `//`). `serve` requires
-`CREDENTIALS_DIRECTORY` and reads credential name `webhook-key`. The
-unit must not read the key from a world-readable path. The generated
-relay JSON names the credential. It does not inline key bytes.
+`CREDENTIALS_DIRECTORY` and reads credential name `webhook-key` as the
+default HMAC credential. The unit must not read the key from a
+world-readable path. The generated relay JSON names
+`key_credential = "webhook-key"`. It does not inline key bytes.
 
-There is no systemd oneshot that writes a key on enable. Enabling the
-unit does not mint a key. `check-key-file` stays fail-closed until the
-file exists as a regular file (symlinks are refused), `root:root`,
-mode `0400`. It also fails closed when the file is empty or larger
-than 4096 bytes. Activation
+There is no systemd oneshot that writes HMAC on enable. Enabling the
+unit does not mint a key. Units named `surmount-bus-relay-init-key` and
+`surmount-bus-relay-init-ed25519` must not exist. `check-key-file`
+stays fail-closed until the file exists as a regular file (symlinks
+are refused), `root:root`, mode `0400`. It also fails closed when the
+file is empty or larger than 4096 bytes. Activation
 (`system.activationScripts.surmountBusRelayKey`) and `ExecStartPre`
 (the `+` prefix so the gate runs as root) both run:
 
@@ -268,6 +296,32 @@ the key file is missing, the owner is not root, or the mode is not
 `0400` (the named tests include mode `0644`). The required live mode
 is `0400` (`root:root`). Dry-run does not run activation or
 `ExecStartPre`.
+
+### 6.1 Per-host Ed25519 (never copied)
+
+| Fact | Value |
+|------|-------|
+| Default path | `/var/lib/surmount/secrets/surmount-bus-relay.ed25519` |
+| Option | `surmount.busRelay.ed25519KeyFile` (string, never a Nix path literal) |
+| Credential name | `ed25519-key` (second `LoadCredential` entry) |
+| Owner:group | `root:root` |
+| Mode | `0400` |
+| File type | regular file; no symlinks |
+| How the unit reads it | systemd `LoadCredential=ed25519-key:<path>` only |
+
+Generate this file on the host that runs the unit. Never copy
+`/var/lib/surmount/secrets/surmount-bus-relay.ed25519` to horizon, to
+the other host, into git, or into `/nix/store`. Eval refuses a store
+path. Receivers register public keys only. The generated relay JSON
+names `ed25519_credential = "ed25519-key"`. It does not inline key
+bytes.
+
+Place it with the module command
+`surmount-bus-relay init-ed25519 --path /var/lib/surmount/secrets/surmount-bus-relay.ed25519`.
+There is no systemd oneshot that writes Ed25519 on enable. Activation
+(`system.activationScripts.surmountBusRelayEd25519`) and `ExecStartPre`
+run `check-key-file` on that path. The same path is listed in
+`surmount.secrets.requiredHostPaths` when the unit is enabled.
 
 ---
 
@@ -301,7 +355,7 @@ It refuses to write if `secrets` is more open than `0700`. Without
 Entropy is the Linux kernel ChaCha20 CSPRNG via `getrandom(2)`, seeded
 by hardware TPM RNG `tpm-rng-0` on **surmount-2**.
 
-There is no systemd oneshot that writes a key on enable. Enabling the
+There is no systemd oneshot that writes HMAC on enable. Enabling the
 unit does not mint a key. `check-key-file` stays fail-closed until the
 file exists as a regular file, `root:root`, mode `0400`.
 
@@ -366,11 +420,11 @@ host-local contents into this tree, this doc, or chat.
 That overlay keeps
 `users.users.nixbuilder.openssh.authorizedKeys.keyFiles = [ ./nixbuilder.pub ];`.
 
-For **surmount-1**, mint the key on the mail host first with
-`init-key`. Then set enable in the private overlay on **horizon** at
-`~/.local/share/surmount/host-local/` (directory, not a hostname).
+For **surmount-1**, mint HMAC with `init-key` and place Ed25519 on
+that host first. Then set enable in the private overlay on **horizon**
+at `~/.local/share/surmount/host-local/` (directory, not a hostname).
 Deploy copies that directory to `/root/surmount-server/host-local/`
-on **surmount-1**.
+on **surmount-1**. Do not copy either key file from another machine.
 
 A public-tree example of the option (not a host-local dump):
 
@@ -378,31 +432,40 @@ A public-tree example of the option (not a host-local dump):
 surmount.busRelay.enable = true;
 ```
 
-A missing key, a wrong owner, a wrong group, or a mode that is not
-`0400` fails the switch and fails `ExecStartPre`. The same class of
-failure closes `bus_relay_key_preflight` on `just deploy-dry-run
-surmount-2` when the unit is present. Agents do not run that recipe.
+A missing HMAC or Ed25519 file, a wrong owner, a wrong group, or a
+mode that is not `0400` fails the switch and fails `ExecStartPre`.
+The same class of failure closes `bus_relay_key_preflight` on `just
+deploy-dry-run surmount-2` when the unit is present (HMAC path).
+Agents do not run that recipe.
 
 ---
 
-## 10. Durable queue (not a Stalwart store)
+## 10. Live store (PostgreSQL, not a Stalwart store)
+
+The live datastore is PostgreSQL in the shared `surmount` database,
+schema `bus`. Generated config sets `datastore = "postgresql"`. Peer
+auth uses the Unix socket directory `/run/postgresql`. Tables:
+
+| Table | Holds |
+|-------|-------|
+| `bus.seen` | Dedupe keys and first-seen Unix ms; 7-day window |
+| `bus.events` | Pending, leased, delivered, and dead rows |
+| `bus.dead` | Records that exhausted the 24 h retry window |
+| `bus.dynamic_routes` | Dynamic session_id / session_title routes (no secrets) |
+
+Admission writes seen and event in one transaction. Workers claim with
+`FOR UPDATE SKIP LOCKED` and a 60-second lease. Dedupe is seven days
+from first receipt. Retry is 24 hours, then dead. The unit wants and
+starts after `postgresql.service`. This is not a second engine and not
+Stalwart's data directory. Do not point Stalwart at it. Do not read it
+from management-ui.
 
 systemd `StateDirectory=surmount-bus-relay` mode `0700` is
-`/var/lib/surmount-bus-relay`. Layout from
-`crates/surmount-bus-relay/src/store.rs`:
-
-| Subdir | Holds |
-|--------|-------|
-| `queue/` | Pending delivery JSON, named `sha256(dedupe_key).json` |
-| `seen/` | Dedupe markers with first-seen Unix ms; 7-day window |
-| `dead/` | Records that exhausted the retry window |
-
-This is not a Stalwart store. Do not point Stalwart at it. Do not
-read it from management-ui. Admission is durable (temp file, fsync,
-rename, directory fsync) before `ok` is printed. Seen markers older
-than seven days (`DEDUPE_WINDOW_SECS = 7 * 86400`) are pruned hourly.
-Retry uses exponential backoff (first delay 5 s, cap 1 h) for 24 h,
-then the record moves to `dead/`.
+`/var/lib/surmount-bus-relay`. That tree is residual filesystem import
+only (`queue/`, `seen/`, `dead/` from
+`crates/surmount-bus-relay/src/store.rs`). It is not the live store.
+Dynamic route secrets under `routes/secrets/` stay on disk and are
+never imported. Secret bytes never appear in `dynamic-routes.json`.
 
 ---
 
@@ -423,27 +486,34 @@ capability bounding set, and `RestrictAddressFamilies` of `AF_UNIX`,
 
 ## 12. Fail-closed summary
 
-1. Missing key file: activation and `ExecStartPre` fail.
-   `check-key-file` stays fail-closed until the file exists as a
+1. Missing HMAC or Ed25519 file: activation and `ExecStartPre` fail.
+   `check-key-file` stays fail-closed until each file exists as a
    regular file, `root:root`, mode `0400`.
 2. Not a regular file, including a symlink: `check-key-file` fails.
 3. Owner or group is not `root:root`: `check-key-file` fails.
 4. Mode is not `0400`: `check-key-file` fails.
 5. Empty or larger than 4096 bytes: `check-key-file` fails.
-6. `keyFile` is a `/nix/store` path: eval assertion fails.
+6. `keyFile` or `ed25519KeyFile` is a `/nix/store` path: eval
+   assertion fails.
 7. `serve` without `LoadCredential`: `CREDENTIALS_DIRECTORY` unset,
-   the process exits.
-8. Default `enable` is false until host-local turns it on after the
-   key is on disk. There is no systemd oneshot that writes a key on
-   enable.
+   the process exits. Default HMAC credential name is `webhook-key`.
+8. Default `enable` is false until host-local turns it on after both
+   keys are on that host. There is no systemd oneshot that writes HMAC
+   or Ed25519 on enable.
 9. Git flake eval of `nixosConfigurations.surmount-2` keeps
    `busRelay.enable` false until the overlay turns it on. The
    option exists after Wire-2 imports the module list.
 10. `bus_relay_key_preflight` on `just deploy-dry-run surmount-2`:
-    missing file, owner not root, or mode not `0400` fails closed
+    missing HMAC file, owner not root, or mode not `0400` fails closed
     (named tests include mode `0644`). Absent unit skips with exit
     0. Agents do not run that recipe.
 11. That dry-run preflight is the same class as the bootloader and
     unit preflights.
 12. `init-key` without `--force` refuses to overwrite an existing
     file. `rotate-key` stays stdin-only.
+13. Never copy `/var/lib/surmount/secrets/surmount-bus-relay.ed25519`
+    between hosts.
+
+Dest-eval tokens loaded by `tests/dest-eval-contracts.nix`:
+`bus-relay-surmount-2-ok webhook-key default HMAC` and
+`bus-relay-surmount-2-host-local-ok webhook-key default HMAC`.

@@ -1,0 +1,47 @@
+[package]
+name = "surmount-carbonado"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101.0"
+license = "Unlicense"
+publish = false
+description = "Surmount Carbonado 0.7.2 plus two-host replicated encrypted object store"
+autobins = false
+
+[[bin]]
+name = "surmount-carbonado"
+path = "src/main.rs"
+
+[[bin]]
+name = "surmount-carbonadod"
+path = "src/bin/surmount_carbonadod.rs"
+
+[lib]
+name = "surmount_carbonado"
+path = "src/lib.rs"
+
+[profile.release]
+trim-paths = "object"
+
+[dependencies]
+blake3 = { version = "1", default-features = false, features = ["std"] }
+# Carbonado 0.7.2 is not on crates.io (max 0.7.1 as of 2026-12-26). Pin the
+# SurmountSystems fork at INTEGRATION.md rev 9f3746ca5f37451fbaff52aadff90863d143530b.
+# Never lock git+https://github.com/bitmask-stack/carbonado.git.
+carbonado = { git = "https://github.com/SurmountSystems/carbonado", rev = "9f3746ca5f37451fbaff52aadff90863d143530b", default-features = false, features = ["backend-rust", "parallel", "pqc"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "alloc", "zeroize"] }
+fips203 = { version = "0.4", default-features = false, features = ["default-rng", "ml-kem-768"] }
+getrandom = { version = "0.2", default-features = false, features = ["std"] }
+hkdf = "0.12"
+sha2 = "0.10"
+thiserror = "2"
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "sync", "net", "io-util"] }
+x25519-dalek = { version = "2", features = ["static_secrets", "getrandom"] }
+zeroize = { version = "1", features = ["zeroize_derive"] }
+
+# Isolated crate until L2-REG adds the workspace member. Dest cargo must not
+# walk into a parent workspace.
+[workspace]

@@ -1,11 +1,14 @@
-//! Durable on-disk queue under the relay StateDirectory.
+//! File-directory layout used to import into PostgreSQL 18 (`crate::pg`).
+//!
+//! Product durable state is `bus.seen`, `bus.events`, `bus.dead`, and
+//! `bus.dynamic_routes`. These directories remain the import source:
 //!
 //! - `queue/<sha256(dedupe_key)>.json`: pending delivery (QueuedRecord)
-//! - `seen/<sha256(dedupe_key)>`: dedupe marker holding first-seen Unix ms
+//! - `seen/<sha256(dedupe_key)>`: first-seen Unix ms, then the dedupe key
 //! - `dead/<sha256(dedupe_key)>.json`: gave up after the retry window
 //!
-//! Every write is temp file, fsync, rename, then directory fsync, so an
-//! `ok` sent after `admit` returns survives a crash or power loss.
+//! File writes stay temp file, fsync, rename, then directory fsync so a
+//! crash during import still has a consistent source tree.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -117,17 +120,21 @@ impl Store {
             next_attempt_unix_ms: now_ms,
         };
         self.write_record(&self.queue_path(key), &record)?;
-        self.write_durable(&self.seen_path(key), format!("{now_ms}\n").as_bytes())?;
+        self.write_durable(
+            &self.seen_path(key),
+            format!("{now_ms}\n{key}\n").as_bytes(),
+        )?;
         Ok(Admission::Queued(record))
     }
 
     fn seen_within_window(&self, dedupe_key: &str, now_ms: i64) -> io::Result<bool> {
         match fs::read_to_string(self.seen_path(dedupe_key)) {
             // An unreadable marker counts as seen: waking an elephant twice
-            // is worse than refusing one replay.
-            Ok(text) => Ok(match text.trim().parse::<i64>() {
-                Ok(first_ms) => now_ms.saturating_sub(first_ms) < DEDUPE_WINDOW_MS,
-                Err(_) => true,
+            // is worse than refusing one replay. First line is the timestamp;
+            // a second line (the key) is ignored here.
+            Ok(text) => Ok(match parse_seen_first_ms(&text) {
+                Some(first_ms) => now_ms.saturating_sub(first_ms) < DEDUPE_WINDOW_MS,
+                None => true,
             }),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
@@ -226,9 +233,9 @@ impl Store {
                 continue;
             }
             let expired = match fs::read_to_string(entry.path()) {
-                Ok(text) => match text.trim().parse::<i64>() {
-                    Ok(first_ms) => now_ms.saturating_sub(first_ms) >= DEDUPE_WINDOW_MS,
-                    Err(_) => true,
+                Ok(text) => match parse_seen_first_ms(&text) {
+                    Some(first_ms) => now_ms.saturating_sub(first_ms) >= DEDUPE_WINDOW_MS,
+                    None => true,
                 },
                 Err(e) if e.kind() == io::ErrorKind::NotFound => false,
                 Err(e) => return Err(e),
@@ -262,6 +269,10 @@ impl Store {
         }
         sync_dir(dir)
     }
+}
+
+fn parse_seen_first_ms(text: &str) -> Option<i64> {
+    text.lines().next()?.trim().parse().ok()
 }
 
 fn write_then_rename(tmp: &Path, dest: &Path, bytes: &[u8]) -> io::Result<()> {

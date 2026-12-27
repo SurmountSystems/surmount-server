@@ -25,22 +25,56 @@
 let
   cfg = config.services.stalwart;
   hostPaths = import ./lib/host-paths.nix { inherit lib; };
-  # 0.16 DataStore JSON: tagged union with @type. Defaults for blobSize /
+  # systemd LoadCredential dest for the PostgreSQL password host file.
+  # Never the password body. Heartwood 7.2: authSecret File filePath.
+  pgCredentialName = "postgresql-password";
+  pgCredentialRuntimePath = "/run/credentials/stalwart-mail.service/${pgCredentialName}";
+  # Heartwood 7.2 PostgreSQL HA names: local forwarder 127.0.0.1:15432
+  # (primary) and 127.0.0.1:15433 (replica), Unix
+  # /run/surmount-pg/primary.sock and /run/surmount-pg/replica.sock,
+  # roles stalwart_surmount_1 and stalwart_surmount_2.
+  dataStore =
+    if cfg.storeType == "PostgreSql" then
+      {
+        "@type" = "PostgreSql";
+        host = cfg.postgresql.host;
+        port = cfg.postgresql.port;
+        database = cfg.postgresql.database;
+        authUsername = cfg.postgresql.authUsername;
+        authSecret = {
+          "@type" = "File";
+          filePath = pgCredentialRuntimePath;
+        };
+        poolMaxConnections = cfg.postgresql.poolMaxConnections;
+      }
+    else
+      {
+        "@type" = cfg.storeType;
+        path = cfg.storePath;
+      }
+      // lib.optionalAttrs (cfg.blobSize != null) { blobSize = cfg.blobSize; }
+      // lib.optionalAttrs (cfg.bufferSize != null) { bufferSize = cfg.bufferSize; };
+  # Heartwood 7.2 blob backend. carbonado is the default. JSON must
+  # serialize the word carbonado plus an encryption marker. PostgreSql
+  # DataStore fields stay on the same document (host, port, database,
+  # user, authSecret File).
+  generatedStore =
+    dataStore
+    // lib.optionalAttrs (cfg.blobStore == "carbonado") {
+      blob = {
+        "@type" = "Carbonado";
+        path = "${cfg.dataDir}/carbonado";
+        encryption = "chacha20poly1305";
+      };
+    };
+  # 0.16 / 1.x DataStore JSON: tagged union with @type. RocksDb blobSize /
   # bufferSize match upstream RocksDbStore::default when omitted.
+  # PostgreSql is typed Heartwood 7.2; FoundationDb still needs configFile.
   configJson =
     if cfg.configFile != null then
       cfg.configFile
     else
-      pkgs.writeText "stalwart-config.json" (
-        builtins.toJSON (
-          {
-            "@type" = cfg.storeType;
-            path = cfg.storePath;
-          }
-          // lib.optionalAttrs (cfg.blobSize != null) { blobSize = cfg.blobSize; }
-          // lib.optionalAttrs (cfg.bufferSize != null) { bufferSize = cfg.bufferSize; }
-        )
-      );
+      pkgs.writeText "stalwart-config.json" (builtins.toJSON generatedStore);
 
   # Path-only EnvironmentFile for recovery pin. Leading "-" = ignore if missing
   # so the unit still starts after strip hygiene (no recovery.env on disk).
@@ -130,13 +164,167 @@ in
       type = lib.types.enum [
         "RocksDb"
         "Sqlite"
+        "PostgreSql"
+        "FoundationDb"
       ];
       default = "RocksDb";
       description = ''
         On-disk DataStore @type written into config.json.
-        Other backends (PostgreSQL, MySQL, FoundationDB) need a hand-written
-        configFile; this option only covers local single-node defaults.
+        RocksDb and Sqlite remain local single-node defaults. PostgreSql
+        renders typed Heartwood 7.2 options (no secret bodies). FoundationDb
+        still needs a hand-written configFile.
       '';
+    };
+
+    blobStore = lib.mkOption {
+      type = lib.types.enum [
+        "carbonado"
+        "postgresql"
+      ];
+      default = "carbonado";
+      description = ''
+        Blob backend for message bodies and attachments. carbonado is the
+        Heartwood 7.2 default. postgresql keeps blobs in the SQL store.
+      '';
+    };
+
+    postgresql = lib.mkOption {
+      type = lib.types.submodule {
+        options = {
+          host = lib.mkOption {
+            type = lib.types.str;
+            default = "127.0.0.1";
+            description = "PostgreSQL primary TCP host (surmount-pg-ha forwarder).";
+          };
+          port = lib.mkOption {
+            type = lib.types.port;
+            default = 15432;
+            description = "PostgreSQL primary TCP port (127.0.0.1:15432).";
+          };
+          database = lib.mkOption {
+            type = lib.types.str;
+            default = "stalwart";
+            description = "PostgreSQL database name.";
+          };
+          authUsername = lib.mkOption {
+            type = lib.types.str;
+            default = "stalwart";
+            description = ''
+              Stalwart SQL login name. Per-host roles with the same grants
+              are stalwart_surmount_1 and stalwart_surmount_2.
+            '';
+          };
+          passwordFile = lib.mkOption {
+            type = lib.types.str;
+            default = "/var/lib/surmount/secrets/stalwart/postgresql-password";
+            description = ''
+              Host path to the database password. Loaded via systemd
+              credentials. Never inlined into Nix or config.json.
+            '';
+          };
+          poolMaxConnections = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 32;
+            description = "Stalwart PostgreSql poolMaxConnections.";
+          };
+          primarySocket = lib.mkOption {
+            type = lib.types.str;
+            default = "/run/surmount-pg/primary.sock";
+            description = "Unix socket surmount-pg-ha forwards to the current primary.";
+          };
+          replicaSocket = lib.mkOption {
+            type = lib.types.str;
+            default = "/run/surmount-pg/replica.sock";
+            description = "Unix socket surmount-pg-ha forwards to the local replica.";
+          };
+          hostRoles = lib.mkOption {
+            type = lib.types.attrsOf lib.types.str;
+            default = {
+              surmount-1 = "stalwart_surmount_1";
+              surmount-2 = "stalwart_surmount_2";
+            };
+            description = "Per-host PostgreSQL roles (same grants; no shared password).";
+          };
+          readReplicas = lib.mkOption {
+            type = lib.types.listOf (
+              lib.types.submodule {
+                options = {
+                  host = lib.mkOption {
+                    type = lib.types.str;
+                    description = "Replica TCP host.";
+                  };
+                  port = lib.mkOption {
+                    type = lib.types.port;
+                    description = "Replica TCP port (127.0.0.1:15433).";
+                  };
+                  maxLagSeconds = lib.mkOption {
+                    type = lib.types.ints.unsigned;
+                    default = 5;
+                    description = "Fall back to primary when replica lag exceeds this.";
+                  };
+                };
+              }
+            );
+            default = [
+              {
+                host = "127.0.0.1";
+                port = 15433;
+                maxLagSeconds = 5;
+              }
+            ];
+            description = ''
+              Read replicas without Enterprise license gating (Surmount fork).
+              Eligible IMAP/JMAP/search reads; write-after-read stays on primary.
+            '';
+          };
+        };
+      };
+      default = { };
+      description = "Typed PostgreSql DataStore (Heartwood 7.2).";
+    };
+
+    keep = lib.mkOption {
+      type = lib.types.submodule {
+        options = {
+          enable = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = ''
+              Stalwart Keep. InMemoryStore Keep, Coordinator Default.
+              clusterDiscovery = false; omit shared cluster secret.
+            '';
+          };
+          hosts = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ "127.0.0.1:7000" ];
+            description = "Keep peers (inter-node forwarded).";
+          };
+          keyFile = lib.mkOption {
+            type = lib.types.str;
+            default = "/var/lib/surmount/secrets/stalwart/keep-node.key";
+            description = "Per-host Keep raw public-key material (host path).";
+          };
+          serverPublicKeysFile = lib.mkOption {
+            type = lib.types.str;
+            default = "/etc/surmount/stalwart/keep-servers.pem";
+            description = "Peer Keep public keys.";
+          };
+          clusterDiscovery = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Direct shard discovery. Heartwood 7.2: false.";
+          };
+        };
+      };
+      default = { };
+      description = "Stalwart Keep typed options. Runtime unit is modules/stalwart-keep.nix.";
+    };
+
+    generatedConfig = lib.mkOption {
+      type = lib.types.attrs;
+      internal = true;
+      default = { };
+      description = "Rendered DataStore attrset (no secret bodies). Eval contracts read this.";
     };
 
     storePath = lib.mkOption {
@@ -261,10 +449,37 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    services.stalwart.generatedConfig = generatedStore;
+
     assertions = [
       {
-        assertion = cfg.storeType == "RocksDb" || cfg.storeType == "Sqlite" || cfg.configFile != null;
+        assertion =
+          cfg.storeType == "RocksDb"
+          || cfg.storeType == "Sqlite"
+          || cfg.storeType == "PostgreSql"
+          || cfg.configFile != null;
         message = "services.stalwart: unsupported storeType without configFile";
+      }
+      {
+        assertion =
+          cfg.storeType != "PostgreSql"
+          || hostPaths.strictHostPath cfg.postgresql.passwordFile;
+        message = ''
+          services.stalwart.postgresql.passwordFile must be a strict absolute
+          host path when storeType is PostgreSql. Password body never in Nix.
+        '';
+      }
+      {
+        assertion =
+          !cfg.keep.enable
+          || (
+            hostPaths.strictHostPath cfg.keep.keyFile
+            && hostPaths.strictHostPath cfg.keep.serverPublicKeysFile
+          );
+        message = ''
+          services.stalwart.keep.keyFile and serverPublicKeysFile must be
+          strict absolute host paths when Keep is enabled.
+        '';
       }
       {
         assertion = hostPaths.optionalStrictHostPath cfg.recoveryAdminEnvFile;
@@ -352,7 +567,9 @@ in
         # burst so auth and SMTP info lines are not dropped at 10000/30s.
         LogRateLimitIntervalSec = "30s";
         LogRateLimitBurst = 50000;
-        LoadCredential = lib.mapAttrsToList (key: value: "${key}:${value}") cfg.credentials;
+        LoadCredential =
+          (lib.mapAttrsToList (key: value: "${key}:${value}") cfg.credentials)
+          ++ lib.optional (cfg.storeType == "PostgreSql") "${pgCredentialName}:${cfg.postgresql.passwordFile}";
 
         ReadWritePaths = [ cfg.dataDir ];
         CacheDirectory = "stalwart-mail";

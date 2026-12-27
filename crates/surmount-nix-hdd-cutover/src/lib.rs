@@ -36,7 +36,8 @@ pub use cleanup_hdd_nix::{
     CleanupHddNixGuard, cleanup_hdd_nix_guard, mountinfo_root_for, mounts_fields,
 };
 pub use cleanup_shadowed_root::{
-    delete_shadowed_contents, shadowed_root_bind_argv, shadowed_root_st_dev_guard,
+    SHADOWED_DIRS, ShadowedLiveDevs, VerifiedShadowedDirs, delete_shadowed_contents,
+    shadowed_root_bind_argv, shadowed_root_st_dev_guard,
 };
 pub use fail_closed::{
     ACTIVATABLE_GCROOT, CUTOVER_PASS_LINE, TOPLEVEL_GCROOT, cutover_fail_closed,
@@ -80,7 +81,7 @@ cleanup-hdd-nix deletes /mnt/hdd/nix only after live /nix is a dedicated
 direct mount whose UUID is distinct from dest root and dest /mnt/hdd
 (no bind alias of /mnt/hdd or /mnt/hdd/nix). cleanup-shadowed-root
 deletes leftover /nix /home /srv /var /tmp on dest root sdf2 after live
-/nix and /var differ from root.
+/nix /home /srv /var /tmp are mounted and differ from root.
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

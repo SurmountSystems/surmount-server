@@ -105,6 +105,16 @@ pub struct AppState {
     pub ban: BanGuard,
     /// Account directory strategy (default: honest empty / unavailable).
     pub directory: Box<dyn Directory>,
+    /// PostgreSQL 18 peer after [`PgPool::connect`]. None for JSON-files backend.
+    pub pg_pool: Option<surmount_management_ui::pg::PgPool>,
+}
+
+/// Host HA public pins. [`TrustStore`] fields are private; it has no `from_bytes`,
+/// `from_path`, or `new`. Loads `SURMOUNT_HA_TRUST_STORE` or
+/// `{DEFAULT_ONION_DIRECTORY}/trust.json` via serde. Missing or invalid trust
+/// fails startup. Never prints key bytes. Host keys stay on the host.
+fn load_host_ha_trust() -> anyhow::Result<crate::onion_discovery::TrustStore> {
+    crate::onion_discovery::load_host_ha_trust().map_err(anyhow::Error::msg)
 }
 
 #[tokio::main]
@@ -223,8 +233,52 @@ async fn main() -> anyhow::Result<()> {
         HttpsStartupDecision::ServePlainHttp | HttpsStartupDecision::ServeHttps => {}
     }
 
+    // T7: HA snapshot refresh (never queries PostgreSQL on a status page request).
+    let _ha_status = crate::status::start_ha_status(&config);
+    // T7: signed onion-directory handle. Host public pins via load_host_ha_trust
+    // (fail-closed; ha_fixture is not used). Directory path is the T7 wiring
+    // constant. Host keys stay on the host. Never prints key bytes.
+    let _onion_discovery = crate::onion_discovery::start_onion_discovery(
+        config.onion_discovery.clone(),
+        std::path::PathBuf::from(surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY),
+        load_host_ha_trust()
+            .context("HA public-pin trust (fail-closed; never prints key bytes)")?,
+    );
+
+    // T7: PostgreSQL 18 peer pool when Nix emits SURMOUNT_STORAGE_BACKEND=postgresql.
+    // Unset SURMOUNT_STORAGE_BACKEND defaults to Postgresql (ConnectConfig::from_env).
+    // Production schema apply stays T2's runner (MIGRATION_ID). Never log DATABASE_URL.
+    // Never a second engine. Never the live Stalwart data directory.
+    // apply_migrations / PgPoolExt do not exist on pg.rs; apply_ui_schema is lab/test only.
+    let pg_cfg = surmount_management_ui::pg::ConnectConfig::from_env()
+        .map_err(anyhow::Error::msg)
+        .context("PostgreSQL connect config (never logs DATABASE_URL)")?;
+    let pg_pool = if pg_cfg.backend.is_postgresql() {
+        let pool = surmount_management_ui::pg::PgPool::connect(&pg_cfg)
+            .await
+            .map_err(anyhow::Error::msg)
+            .context(
+                "PostgreSQL 18 peer connect (DATABASE_URL / SURMOUNT_DATABASE_SOCKET; fail-closed)",
+            )?;
+        pool.ping()
+            .await
+            .map_err(anyhow::Error::msg)
+            .context("PostgreSQL 18 ping")?;
+        surmount_management_ui::auth::bind_auth_pg_pool(pool.clone());
+        surmount_management_ui::rate_limit::bind_rate_limit_pg_pool(pool.clone());
+        surmount_management_ui::nwc::bind_nwc_pg_pool(pool.clone());
+        info!("PostgreSQL 18 peer socket ready (schema ui; never logs DATABASE_URL)");
+        Some(pool)
+    } else {
+        info!("storage backend is JSON files until SURMOUNT_STORAGE_BACKEND=postgresql cutover");
+        None
+    };
+
     let listen = config.listen;
-    let rate_limiter = config.rate_limiter();
+    let rate_limiter = match pg_pool.as_ref() {
+        Some(pool) => config.rate_limiter_with_pg(pool.clone()),
+        None => config.rate_limiter(),
+    };
     let ban = BanGuard::from_config(config.ban.clone()).map_err(anyhow::Error::msg)?;
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
@@ -241,6 +295,7 @@ async fn main() -> anyhow::Result<()> {
         ban,
         directory,
         config,
+        pg_pool,
     });
 
     let app = build_router(state.clone());
@@ -2072,7 +2127,7 @@ mod edge_wire_tests {
         };
 
         let wl = parse_whitelist_cidrs("198.51.100.40/32").unwrap();
-        let backend = MemoryBanBackend::new(wl);
+        let backend = MemoryBanBackend::from_whitelist(wl);
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
         let state = test_state_with_ban(0, BanEnforcement::Enforce, ban);
 
@@ -2116,7 +2171,7 @@ mod edge_wire_tests {
             BanEnforcement::Off,
             BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
         )
     }
@@ -2179,6 +2234,7 @@ mod edge_wire_tests {
             ban,
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -2242,10 +2298,11 @@ mod edge_wire_tests {
             rate_limiter,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory,
             config,
+            pg_pool: None,
         })
     }
 
@@ -2332,10 +2389,11 @@ mod edge_wire_tests {
             rate_limiter,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -2397,7 +2455,7 @@ mod edge_wire_tests {
             secret,
             BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
         )
     }
@@ -2423,6 +2481,7 @@ mod edge_wire_tests {
             ban,
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -2434,7 +2493,7 @@ mod edge_wire_tests {
         use std::net::Ipv4Addr;
         use surmount_management_ui::ban::MemoryBanBackend;
 
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
         let state = test_state_with_ban(0, BanEnforcement::Enforce, ban);
         let app = build_router(state.clone());
@@ -2588,10 +2647,8 @@ mod edge_wire_tests {
         let secret = b"test-session-secret-ban-matrix!!!!";
         let allow_keys = nostr::prelude::Keys::generate();
         let allow_hex = allow_keys.public_key().to_hex();
-        let ban = BanGuard::with_backend(
-            BanEnforcement::Enforce,
-            Box::new(MemoryBanBackend::new(vec![])),
-        );
+        let ban =
+            BanGuard::with_backend(BanEnforcement::Enforce, Box::new(MemoryBanBackend::new()));
         let state = test_state_nostr_with_ban(&allow_hex, secret, ban);
         let app = build_router(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2968,7 +3025,7 @@ mod edge_wire_tests {
         use std::net::Ipv4Addr;
         use surmount_management_ui::ban::MemoryBanBackend;
 
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
         let secret = b"test-session-secret-for-h3-ban!!";
         let keys = nostr::prelude::Keys::generate();
@@ -3003,7 +3060,7 @@ mod edge_wire_tests {
         use std::net::Ipv4Addr;
         use surmount_management_ui::ban::{BanBackend, BanReason, MemoryBanBackend};
 
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let banned = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
         backend.ban(banned, BanReason::Unauthorized).unwrap();
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
@@ -3044,7 +3101,7 @@ mod edge_wire_tests {
         use surmount_management_ui::ban::{MemoryBanBackend, parse_whitelist_cidrs};
 
         let wl = parse_whitelist_cidrs("198.51.100.40/32").unwrap();
-        let backend = MemoryBanBackend::new(wl);
+        let backend = MemoryBanBackend::from_whitelist(wl);
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
         // max=1 would 429 a normal client on second hit; whitelist must not.
         let state = test_state_with_ban(1, BanEnforcement::Enforce, ban);
@@ -3087,7 +3144,7 @@ mod edge_wire_tests {
         use std::net::Ipv4Addr;
         use surmount_management_ui::ban::{BanBackend, BanReason, MemoryBanBackend};
 
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let banned = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
         backend.ban(banned, BanReason::Unauthorized).unwrap();
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
@@ -3666,10 +3723,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4264,10 +4322,11 @@ mod edge_wire_tests {
             rate_limiter,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config: cfg,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4513,10 +4572,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4622,7 +4682,7 @@ mod edge_wire_tests {
         // Rebuild with testing mode (clone config from test_state).
         let ban = BanGuard::with_backend(
             BanEnforcement::Off,
-            Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+            Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
         );
         let mut cfg = test_state(0).config.clone();
         cfg.mta_sts_mode = crate::mta_sts::MtaStsMode::Testing;
@@ -4633,6 +4693,7 @@ mod edge_wire_tests {
             ban,
             directory: crate::directory::directory_unavailable(),
             config: cfg,
+            pg_pool: None,
         });
 
         let app = build_router(state);
@@ -4719,7 +4780,7 @@ mod edge_wire_tests {
 
         let ban = BanGuard::with_backend(
             BanEnforcement::Off,
-            Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+            Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
         );
         let mut cfg = test_state(0).config.clone();
         cfg.mta_sts_mode = crate::mta_sts::MtaStsMode::Testing;
@@ -4731,6 +4792,7 @@ mod edge_wire_tests {
             ban,
             directory: crate::directory::directory_unavailable(),
             config: cfg,
+            pg_pool: None,
         });
 
         let app = build_router(state);
@@ -4796,10 +4858,11 @@ mod edge_wire_tests {
             rate_limiter: cfg.rate_limiter(),
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config: cfg,
+            pg_pool: None,
         });
 
         let req = Request::builder()
@@ -5163,10 +5226,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config: base.config.clone(),
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6480,10 +6544,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: dir,
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6554,10 +6619,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config: base_state.config.clone(),
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6643,10 +6709,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6688,10 +6755,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -7059,7 +7127,7 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_stalwart(
                 http,
@@ -7067,6 +7135,7 @@ mod edge_wire_tests {
                 "unit-test-token",
             ),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8315,10 +8384,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8663,10 +8733,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8713,10 +8784,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8760,10 +8832,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8843,10 +8916,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -9478,7 +9552,7 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_stalwart_password_only(
                 http,
@@ -9486,6 +9560,7 @@ mod edge_wire_tests {
                 "e2e-token",
             ),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

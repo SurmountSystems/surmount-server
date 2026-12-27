@@ -414,7 +414,7 @@ pub(crate) fn ensure_local(
             "ensure directory: creating permanent Admin Account {user}@{domain} (password not logged)"
         ));
         let json = format!(
-            "{{\"@type\":\"User\",\"name\":\"{}\",\"domainId\":\"{}\",\"credentials\":{{\"0\":{{\"@type\":\"Password\",\"secret\":\"{}\"}}}},\"memberGroupIds\":{{}},\"roles\":{{\"@type\":\"Admin\"}},\"permissions\":{{\"@type\":\"Inherit\"}},\"quotas\":{{}},\"aliases\":{{}},\"encryptionAtRest\":{{\"@type\":\"Disabled\"}}}}",
+            "{{\"@type\":\"User\",\"name\":\"{}\",\"domainId\":\"{}\",\"credentials\":{{\"0\":{{\"@type\":\"Password\",\"secret\":\"{}\"}}}},\"memberGroupIds\":{{}},\"roles\":{{\"@type\":\"Admin\"}},\"permissions\":{{\"@type\":\"Inherit\"}},\"quotas\":{{}},\"aliases\":{{}},\"encryptionAtRest\":{{\"@type\":\"Enabled\",\"algorithm\":\"hmac-sha256-ctr\"}}}}",
             json_escape(user),
             json_escape(&domain_id),
             json_escape(password)

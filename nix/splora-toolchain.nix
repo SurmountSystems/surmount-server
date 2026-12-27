@@ -1,10 +1,17 @@
 # Re-call the locked Splora flake and point its crane toolchain at
-# nix/rust-toolchain.nix. The compilers are pkgsRust.rustc and
-# pkgsRust.cargo (the nixpkgs-rust package set the caller passes).
+# nix/rust-toolchain.nix. Heartwood spec 7.5: rustc is official dist
+# 1.101.0 wrapRustcWith. wrapRustcWith stays the nixpkgs-rust function.
+# rustc-unwrapped is official-dist-rustc-1.101.0.nix. wrap.name is
+# rustc-wrapper-1.101.0. Not nixpkgs-rust rustc. Do not unify those
+# inputs.
+#
+# Dummy evals (tests/splora-toolchain.nix) pass a package set without
+# wrapRustcWith. Those evals keep the dummy rustc. Real pkgsRust must
+# supply wrapRustcWith.
 #
 # The locked flake assigns rustToolchain from pkgs.rust-bin and then
 # calls override. This file rewrites that assignment to pkgs.surmountRust
-# before the flake is imported. It does not wrap cargo.
+# before the flake is imported.
 #
 # The rewritten flake.nix must sit beside the rest of the Splora tree so
 # relative paths in that flake still resolve. The copy is a local
@@ -17,6 +24,48 @@
   pkgsRust,
 }:
 let
+  wrapFn = pkgsRust.wrapRustcWith or null;
+  canWrap = builtins.isFunction wrapFn;
+
+  rustc-unwrapped =
+    if !canWrap then
+      null
+    else if system != "x86_64-linux" then
+      throw "nix/splora-toolchain.nix: official dist rustc 1.101.0 is x86_64-linux only (got ${system})"
+    else
+      pkgsRust.callPackage ./official-dist-rustc-1.101.0.nix { };
+
+  sploraRustc =
+    if !canWrap then
+      pkgsRust.rustc
+    else
+      let
+        wrap = wrapFn { inherit rustc-unwrapped; };
+      in
+      if wrap.version != "1.101.0" then
+        throw ("nix/splora-toolchain.nix: wrap.version is not 1.101.0: " + wrap.version)
+      else if wrap.name != "rustc-wrapper-1.101.0" then
+        throw ("nix/splora-toolchain.nix: wrap.name is not rustc-wrapper-1.101.0: " + wrap.name)
+      else
+        wrap;
+
+  sploraCargo =
+    if !canWrap then
+      pkgsRust.cargo
+    else
+      pkgsRust.callPackage ./official-dist-cargo-1.101.0.nix { };
+
+  pkgsForToolchain =
+    if !canWrap then
+      pkgsRust
+    else
+      pkgsRust
+      // {
+        rustc = sploraRustc;
+        clippy = pkgsRust.callPackage ./official-dist-clippy-1.101.0.nix { };
+        rustfmt = pkgsRust.callPackage ./official-dist-rustfmt-1.101.0.nix { };
+      };
+
   marker = "rustToolchain = pkgs.rust-bin";
 
   indexOfSemi =
@@ -68,12 +117,13 @@ let
       else
         patched;
 
-  toolchain = import ./rust-toolchain.nix { pkgs = pkgsRust; };
+  toolchain = import ./rust-toolchain.nix { pkgs = pkgsForToolchain; };
 
   # Operator 2026-12-07 pin 3081120 GitHub locks are crates.io with
   # caret pins. Overlay cargoPatches, overlay lock copies, and
-  # injectGenerateLockfile are gone. This rewrite only retargets
-  # rustToolchain to pkgs.surmountRust (nixpkgs-rust rustc 1.100.1).
+  # injectGenerateLockfile are gone. This rewrite retargets
+  # rustToolchain to pkgs.surmountRust (official dist rustc 1.101.0
+  # wrapRustcWith, wrap.name rustc-wrapper-1.101.0).
   patchedText = retarget (builtins.readFile (sploraInput + "/flake.nix"));
 
   patchedSrc =
@@ -105,10 +155,11 @@ let
     rust-overlay = {
       overlays.default = _final: prev: {
         surmountRust = toolchain;
-        rustc = pkgsRust.rustc;
-        cargo = pkgsRust.cargo;
+        rustc = sploraRustc;
+        cargo = sploraCargo;
         rustPlatform = prev.makeRustPlatform {
-          inherit (pkgsRust) rustc cargo;
+          rustc = sploraRustc;
+          cargo = sploraCargo;
         };
       };
     };

@@ -17,6 +17,67 @@ pub struct Route {
     pub url: String,
 }
 
+/// Spec 7.4 tables named by the Nix unit JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostgresTables {
+    pub seen: String,
+    pub events: String,
+    pub dead: String,
+    pub dynamic_routes: String,
+}
+
+/// PostgreSQL peer-auth connection from `modules/bus-relay.nix` generatedConfig.
+/// `user` and `port` are test-only; the Nix JSON omits them (peer auth, 5432).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostgresConfig {
+    pub socket: String,
+    pub database: String,
+    pub schema: String,
+    pub tables: PostgresTables,
+    #[serde(default)]
+    pub user: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+impl PostgresConfig {
+    pub fn conninfo(&self) -> String {
+        let mut info = format!("host={} dbname={}", self.socket, self.database);
+        if let Some(port) = self.port {
+            info.push_str(&format!(" port={port}"));
+        }
+        if let Some(user) = &self.user {
+            info.push_str(&format!(" user={user}"));
+        }
+        info
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if !self.socket.starts_with('/') || self.socket.contains('\0') {
+            return Err("postgres.socket must be an absolute Unix socket directory".to_string());
+        }
+        if self.database.is_empty() {
+            return Err("postgres.database must be set".to_string());
+        }
+        if self.schema != "bus" {
+            return Err("postgres.schema must be bus".to_string());
+        }
+        if self.tables.seen != "bus.seen"
+            || self.tables.events != "bus.events"
+            || self.tables.dead != "bus.dead"
+            || self.tables.dynamic_routes != "bus.dynamic_routes"
+        {
+            return Err(
+                "postgres.tables must be bus.seen, bus.events, bus.dead, bus.dynamic_routes"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelayConfig {
@@ -25,6 +86,14 @@ pub struct RelayConfig {
     pub fallback_url: Option<String>,
     pub state_dir: PathBuf,
     pub key_credential: String,
+    /// systemd LoadCredential name for per-host Ed25519 (`ed25519-key`).
+    #[serde(default)]
+    pub ed25519_credential: Option<String>,
+    /// `postgresql` is the live store. Missing means filesystem tests only.
+    #[serde(default)]
+    pub datastore: Option<String>,
+    #[serde(default)]
+    pub postgres: Option<PostgresConfig>,
     /// Give up (dead) once an event is this old with no 2xx.
     pub max_retry_ms: u64,
     pub retry_base_ms: u64,
@@ -88,6 +157,28 @@ impl RelayConfig {
             || self.key_credential == ".."
         {
             return Err("key_credential must be one path component".to_string());
+        }
+        if let Some(name) = &self.ed25519_credential {
+            if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+                return Err("ed25519_credential must be one path component".to_string());
+            }
+        }
+        match self.datastore.as_deref() {
+            None => {}
+            Some("postgresql") => {
+                let Some(pg) = &self.postgres else {
+                    return Err(
+                        "postgres connection fields are required when datastore is postgresql"
+                            .to_string(),
+                    );
+                };
+                pg.validate()?;
+            }
+            Some(other) => {
+                return Err(format!(
+                    "datastore must be postgresql (got {other}); filesystem is tests and import only"
+                ));
+            }
         }
         if !self.state_dir.is_absolute() {
             return Err("state_dir must be absolute".to_string());

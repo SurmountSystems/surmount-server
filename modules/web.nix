@@ -14,6 +14,7 @@
 # do not add PHP/Node stacks for legacy vhosts.
 # TODO(static-sites): optional helper for surmount.web.staticSites (name ->
 # document root) once content is staged; until then use extraVhosts.
+# When surmount.ha.enable, nginx.service is disabled; slot units replace it.
 
 {
   config,
@@ -22,7 +23,7 @@
 }:
 let
   cfg = config.surmount;
-  inherit (lib) mkIf mkMerge mkDefault;
+  inherit (lib) mkIf mkMerge mkDefault mkForce;
   uiUpstream = "${cfg.managementUi.listenAddress}:${toString cfg.managementUi.port}";
   # enableACME on these vhosts is what creates the nixpkgs ACME units.
   acmeCertNames = lib.unique [
@@ -40,8 +41,12 @@ let
   };
 in
 {
-  config = mkIf (cfg.enable && cfg.web.enable) (mkMerge [
-    {
+  # modules/default.nix already imports this file. Import backends here so
+  # tests that import only web.nix see those options.
+  imports = [ ./ha-service-backends.nix ];
+
+  config = mkMerge [
+    (mkIf (cfg.enable && cfg.web.enable) {
       security.acme = {
         acceptTerms = true;
         defaults.email = cfg.acmeEmail;
@@ -128,6 +133,11 @@ in
           }) acmeCertNames
         ))
       ];
-    }
-  ]);
+    })
+    # Slot units in ha-service-backends.nix replace this unit.
+    (mkIf cfg.ha.enable {
+      services.nginx.enable = mkForce false;
+      systemd.services.nginx.enable = mkForce false;
+    })
+  ];
 }

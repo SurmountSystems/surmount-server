@@ -16,7 +16,10 @@ use crate::tls::http3::Http3Config;
 use crate::tls::{ListenMode, TlsPaths};
 use surmount_management_ui::auth::{AuthConfig, AuthMode, resolve_allowlist};
 use surmount_management_ui::ban::{BanConfig, ban_config_from_env};
-use surmount_management_ui::rate_limit::{DEFAULT_MAX_KEYS, FixedWindowRateLimiter};
+use surmount_management_ui::pg::PgPool;
+use surmount_management_ui::rate_limit::{
+    DEFAULT_MAX_KEYS, FixedWindowRateLimiter, bind_rate_limit_pg_pool, bound_rate_limit_pg,
+};
 
 /// Unique unused map path for hermetic tests. Never a host secret.
 #[cfg(test)]
@@ -721,15 +724,47 @@ impl AppConfig {
         Ok(())
     }
 
-    /// Build an in-memory limiter when max > 0.
+    /// Product limiter: PostgreSQL 18 `ui.rate_limits` when max > 0.
+    ///
+    /// Prefer [`Self::rate_limiter_with_pg`] after `PgPool::connect`. A bound
+    /// pool from [`bind_rate_limit_pg_pool`] is used when present. Without a
+    /// pool this still constructs the PostgreSQL product backend (not
+    /// [`FixedWindowRateLimiter::with_max_keys`]); `check` falls back to an
+    /// in-memory window only for hermetic unit tests.
     pub fn rate_limiter(&self) -> Option<FixedWindowRateLimiter<String>> {
         if self.rate_limit_max_requests == 0 {
             None
-        } else {
-            Some(FixedWindowRateLimiter::with_max_keys(
+        } else if let Some(pool) = bound_rate_limit_pg() {
+            Some(FixedWindowRateLimiter::postgres(
                 self.rate_limit_max_requests,
                 self.rate_limit_window,
                 self.rate_limit_max_keys,
+                pool.clone(),
+            ))
+        } else {
+            Some(FixedWindowRateLimiter::product(
+                self.rate_limit_max_requests,
+                self.rate_limit_window,
+                self.rate_limit_max_keys,
+            ))
+        }
+    }
+
+    /// Product backend with an explicit PostgreSQL 18 pool.
+    ///
+    /// Binds the process pool so concurrent hosts share one `ui.rate_limits`
+    /// count (`ui_rate_limit_global`: 4x8, admitted `<= 8`, max count `>= 8`,
+    /// 32 counts).
+    pub fn rate_limiter_with_pg(&self, pool: PgPool) -> Option<FixedWindowRateLimiter<String>> {
+        if self.rate_limit_max_requests == 0 {
+            None
+        } else {
+            bind_rate_limit_pg_pool(pool.clone());
+            Some(FixedWindowRateLimiter::postgres(
+                self.rate_limit_max_requests,
+                self.rate_limit_window,
+                self.rate_limit_max_keys,
+                pool,
             ))
         }
     }
@@ -1570,7 +1605,11 @@ mod tests {
         assert!(!cfg.redirect_http_to_https);
         assert!(!cfg.https_allow_cleartext_escape);
         assert!(!cfg.acme.enable, "ACME must default off");
-        assert!(cfg.rate_limiter().is_some());
+        let lim = cfg.rate_limiter().expect("default rate limiter");
+        assert!(
+            lim.is_postgres_backend(),
+            "product rate_limiter must be PostgreSQL ui.rate_limits, not in-memory-only"
+        );
         assert_eq!(cfg.ban.enforcement, BanEnforcement::Off);
         assert!(
             cfg.redirect_allowed_hosts
@@ -1725,6 +1764,16 @@ mod tests {
         set_env("SURMOUNT_RATE_LIMIT_MAX", "0");
         let cfg = AppConfig::from_env().unwrap();
         assert!(cfg.rate_limiter().is_none());
+    }
+
+    #[test]
+    fn rate_limiter_product_is_not_in_memory_backend() {
+        let _g = EnvGuard::acquire();
+        set_env("SURMOUNT_RATE_LIMIT_MAX", "8");
+        let cfg = AppConfig::from_env().unwrap();
+        let lim = cfg.rate_limiter().expect("max=8 builds a limiter");
+        assert!(lim.is_postgres_backend());
+        assert_eq!(lim.max_requests(), 8);
     }
 
     #[test]

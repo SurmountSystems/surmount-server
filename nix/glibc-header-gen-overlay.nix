@@ -35,9 +35,15 @@ let
     // lib.optionalAttrs (hostArch != null && hostArch != "") { gcc.arch = hostArch; };
   };
   glibcPython = upstreamPkgs.python3Minimal;
-  # Separate nixpkgs-rust import (rustc 1.100.0). Not the glibc being built.
+  # Dest leftover 1786q0bk / srq3p946 was a separate nixpkgs-rust import
+  # (mailHostRust git-minimal rustc-wrapper-1.100.1 vendor). prev.rustPlatform
+  # is noHaskell wrapMakeRustPlatform (wrap 1.101.0, overlay gitMinimal).
+  # Not the glibc being built: overlay gitMinimal is prev.gitMinimal.
   genAsConst = import ./packages/glibc-gen-as-const.nix {
     system = prev.stdenv.hostPlatform.system;
+    rustPlatform = prev.rustPlatform;
+    rustc = prev.rustc;
+    cargo = prev.cargo;
   };
   # glibc common.nix lists python3Minimal in nativeBuildInputs.
   # The mail-host overlay sets that attribute to a throw. isAttrs

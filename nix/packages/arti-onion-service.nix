@@ -1,5 +1,6 @@
-# Surmount-owned Arti with onion-service-service (hidden service publish) and
-# hs-pow-full (onion service proof-of-work).
+# Surmount-owned Arti with onion-service-service (hidden service publish),
+# hs-pow-full (onion service proof-of-work), restricted-discovery, onion-service-client,
+# hsc, and keymgr.
 #
 # Why not stock pkgs.arti from the host nixpkgs channel?
 #   Quoted a349d4b3 pkgs.arti.version is 2.9.0 with buildFeatures = [ "full" ].
@@ -10,7 +11,8 @@
 # Why not only overrideAttrs on host pkgs.arti?
 #   Feature-only overrides inherit the channel feature set. This expression
 #   owns the upstream tag (arti-v2.9.0), onion-service-service, hs-pow-full,
-#   and Surmount capability passthru.
+#   restricted-discovery, onion-service-client, hsc, keymgr, and Surmount
+#   capability passthru.
 #
 # Why source build (not binary FOD like Stalwart)?
 #   Tor Project does not publish multi-arch Arti release binaries comparable
@@ -37,14 +39,21 @@
 #   arti-v2.9.0 crates/tor-hsservice/src/config.rs rejects enable_pow = true
 #   with NoCompileTimeSupport, so the module's PoW stanzas need this feature.
 #   Upstream marks hs-pow-full __is_experimental (crates/arti/Cargo.toml).
-#   vanguards is already a default feature of the arti binary and
-#   buildFeatures adds to the default set, so it needs no entry here.
-#   Prefer these lean features over nixpkgs-unstable `full` unless build needs
-#   expand. arti-client's matching feature pulls keymgr as needed for HS
-#   identity. Do not enable the arti binary experimental top-level `keymgr`
-#   unless a future residual proves it is required beyond onion-service-service.
+#   restricted-discovery is the published 2.9.0 feature
+#   ["tor-hsservice/restricted-discovery"] (no longer experimental on this tag).
+#   onion-service-client, hsc, and keymgr are required for restricted-discovery
+#   client daemons and `arti hsc` with `--generate no`. hsc remains
+#   experimental on this tag. keymgr is a no-op flag on 2.9.0 and is still
+#   listed because spec 4.3 names it. vanguards is already a default feature of the
+#   arti binary and buildFeatures adds to the default set, so it needs no
+#   entry here. Prefer these lean features over nixpkgs-unstable `full`.
 #   Counter Galois Onion is always on since 2.6.0, so this package does not pass
 #   that flag and does not use full.
+#
+# Identity: nix/patches/arti-require-existing-identity.patch makes launch fail
+#   closed when SURMOUNT_ARTI_REQUIRE_EXISTING_IDENTITY=1 if KS_hs_id or the
+#   matching KP_hs_id is missing or inconsistent. Units set that variable.
+#   Short-lived descriptor keys still generate. Never mint a missing identity.
 #
 # Never put HS private keys in this expression or the repo.
 # Live Tor publish still requires operator host keys + network verify (residual).
@@ -56,7 +65,9 @@
 #   3. Refresh src hash (nix build until got: hash, or prefetch).
 #   4. Confirm MSRV still met by nixpkgs-rust rustc.
 #   5. Re-read upstream CHANGELOG / example config for TOML shape drift.
-#   6. Keep passthru.surmountOnionServiceCapable = true.
+#   6. Keep passthru.surmountOnionServiceCapable = true and
+#      passthru.surmountRestrictedDiscovery = true.
+#   7. Keep nix/patches/arti-require-existing-identity.patch applied.
 #
 # Modelled on nixpkgs pkgs/by-name/ar/arti/package.nix (2.7.0 shape). Source
 # tag is now arti-v2.9.0.
@@ -86,9 +97,18 @@ let
   version = "2.9.0";
 
   # One list for buildFeatures, checkFeatures and the passthru claim.
+  # Spec 4.3: restricted-discovery, onion-service-client, hsc, and keymgr.
+  # arti-v2.9.0 crates/arti/Cargo.toml: restricted-discovery =
+  # ["tor-hsservice/restricted-discovery"] (stable on this tag).
+  # onion-service-client is also a default feature; hsc stays experimental;
+  # keymgr is a no-op flag kept because the spec names it.
   onionServiceFeatures = [
     "onion-service-service"
     "hs-pow-full"
+    "restricted-discovery"
+    "onion-service-client"
+    "hsc"
+    "keymgr"
   ];
 in
 assert lib.assertMsg (
@@ -108,6 +128,13 @@ rustPlatform.buildRustPackage (finalAttrs: {
     # Fixed-output hash of the arti-v2.9.0 GitLab source (commit 61d1909).
     hash = "sha256-mU4GdpMu1qNf29Ntbii0rXDmOSXtETOji7GPvlKAu0Q=";
   };
+
+  # Fail closed when SURMOUNT_ARTI_REQUIRE_EXISTING_IDENTITY=1 if KS_hs_id
+  # or matching KP_hs_id is missing or inconsistent. Units set that variable.
+  # Short-lived descriptor keys still generate.
+  patches = [
+    ../patches/arti-require-existing-identity.patch
+  ];
 
   # Working around a bug in cargo that appears with cargo-auditable, see
   # https://github.com/rust-secure-code/cargo-auditable/issues/124.
@@ -162,6 +189,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     # Module gate for enable_pow: only a binary built with hs-pow-full accepts
     # it (see Features above).
     surmountHsPowFull = true;
+    # Module gate for restricted services (spec 4.3). Stock pkgs.arti must
+    # not set this. Evaluation fails if a restricted service is enabled and
+    # this passthrough is absent.
+    surmountRestrictedDiscovery = true;
     # Honest packaging provenance for audits.
     surmountArtiPackaging = {
       mode = "gitlab-source-cargoHash-set";
@@ -171,15 +202,19 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
 
   meta = {
-    description = "Arti with onion-service-service and hs-pow-full (Surmount HS publish package)";
+    description = "Arti with onion-service-service, hs-pow-full, and restricted-discovery (Surmount HS publish package)";
     longDescription = ''
       Surmount-owned build of upstream Arti ${finalAttrs.version} from Tor
       Project GitLab (tag arti-v${finalAttrs.version}), with cargo feature
       onion-service-service so `arti proxy` can publish Tor onion/hidden
-      services (tor-hsrproxy path), and hs-pow-full so onion services can
-      require proof-of-work under load. Distinct from stock pkgs.arti (client-
-      default and often channel-lagged). Pair with Surmount module
-      option packageIsOnionServiceCapable (auto when this package is selected
+      services (tor-hsrproxy path), hs-pow-full so onion services can
+      require proof-of-work under load, and restricted-discovery plus
+      onion-service-client, hsc, and keymgr for authorized-client onions
+      and `arti hsc` with `--generate no`. Launch fails closed when
+      SURMOUNT_ARTI_REQUIRE_EXISTING_IDENTITY=1 if the identity is missing.
+      Distinct from stock pkgs.arti (client-default and often
+      channel-lagged). Pair with Surmount module option
+      packageIsOnionServiceCapable (auto when this package is selected
       via passthru.surmountOnionServiceCapable). Never contains HS private keys.
     '';
     mainProgram = "arti";

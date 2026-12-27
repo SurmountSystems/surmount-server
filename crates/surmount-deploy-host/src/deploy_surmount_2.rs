@@ -431,7 +431,7 @@ pub fn run_surmount_2_pipeline(
     script.push_str(&remote_stage);
     let system = nix_system()?;
     script.push_str(&format!(
-        "nix {NIXF} --option builders '' --option max-jobs 0 --option cores 0 build --no-link {graph}\n",
+        "nix {NIXF} --option builders '' build --no-link {graph}\n",
         graph = sh_quote(&format!(
             "path:{REMOTE_STAGE}#checks.{system}.rustc-floor-surmount-2-build-graph"
         )),

@@ -1,0 +1,44 @@
+Arti 2.9.0 (tor-hsservice 0.49.0): SURMOUNT_ARTI_REQUIRE_EXISTING_IDENTITY=1
+fails closed if KS_hs_id or matching KP_hs_id is missing or inconsistent.
+Launch must not mint a new onion identity. Short-lived descriptor keys stay
+on the existing KeyMgr get_or_generate paths.
+
+diff --git a/crates/tor-hsservice/src/lib.rs b/crates/tor-hsservice/src/lib.rs
+--- a/crates/tor-hsservice/src/lib.rs
++++ b/crates/tor-hsservice/src/lib.rs
+@@ -595,6 +595,35 @@ fn maybe_generate_hsid(
+             cause,
+         })?;
+ 
++    /// True when Surmount units set SURMOUNT_ARTI_REQUIRE_EXISTING_IDENTITY=1.
++    /// Launch must not mint KS_hs_id / KP_hs_id. Descriptor keys stay generated.
++    fn require_existing_hsid() -> bool {
++        std::env::var("SURMOUNT_ARTI_REQUIRE_EXISTING_IDENTITY").ok().as_deref() == Some("1")
++    }
++    if require_existing_hsid() {
++        let sk_spec = HsIdKeypairSpecifier::new(nickname.clone());
++        let sk = keymgr
++            .get::<HsIdKeypair>(&sk_spec)
++            .map_err(|cause| StartupError::Keystore {
++                action: "read",
++                cause,
++            })?;
++        return match (sk, kp) {
++            (Some(sk), Some(pk)) => {
++                if HsIdKey::from(&sk).id() != pk.id() {
++                    Err(StartupError::KeystoreCorrupted)
++                } else {
++                    info!(
++                        "Using existing identity for service {nickname}: {}",
++                        pk.id().display_redacted()
++                    );
++                    Ok(pk.id())
++                }
++            }
++            _ => Err(FatalError::MissingHsIdKeypair(nickname.clone()).into()),
++        };
++    }
++
+     let mut rng = tor_llcrypto::rng::CautiousRng;
+     let (hsid, generated) = match kp {
+         Some(kp) => (kp.id(), false),

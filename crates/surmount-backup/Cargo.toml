@@ -1,0 +1,29 @@
+[package]
+name = "surmount-backup"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101.0"
+license = "Unlicense"
+description = "Unified PITR backups. WAL archive, restore, and manifests independent of replication."
+publish = false
+
+# Isolated dest cargo until L2-REG enrolls this crate in the repo workspace.
+# Walk-up from dest-parallel/t11/ would otherwise hit dest-parallel/Cargo.toml.
+[workspace]
+
+[[bin]]
+name = "surmount-backup"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_backup"
+path = "src/lib.rs"
+
+[dependencies]
+# SURMOUNT-COBJ1 wrap. Content keys go to host/recovery PUBLIC keys.
+# Secret keys stay on their own machines. Sibling crate pins Carbonado 0.7.2.
+surmount-carbonado = { path = "../surmount-carbonado" }
+sha2 = "0.11"
+
+[profile.release]
+trim-paths = "object"

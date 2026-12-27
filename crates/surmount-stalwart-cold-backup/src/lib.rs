@@ -368,13 +368,36 @@ fn resolve_program(spec: &str, what: &str) -> Result<PathBuf, ToolError> {
     Err(ToolError::fail(format!("{what} not found on PATH: {spec}")))
 }
 
-fn refuse_backup_dest(dest: &Path) -> Result<(), ToolError> {
-    if trim_slash(dest) == PathBuf::from(REFUSED_HISTORICAL_PARENT) {
+fn refuse_if_historical_path(dest: &Path, label: &str) -> Result<(), ToolError> {
+    let trimmed = trim_slash(dest);
+    if trimmed == PathBuf::from(REFUSED_HISTORICAL_PARENT) {
         return Err(ToolError::fail(format!(
-            "backup dest {} is the historical backups parent {}; refuse before systemctl stop and rsync --delete",
-            dest.display(),
+            "backup dest {label} is the historical backups parent {}; refuse before systemctl stop and rsync --delete",
             REFUSED_HISTORICAL_PARENT
         )));
+    }
+    if let Some(name) = trimmed.file_name().and_then(|n| n.to_str())
+        && is_historical_backup_name(name)
+    {
+        return Err(ToolError::fail(format!(
+            "backup dest {label} is historical snapshot {name}; refuse before systemctl stop and rsync --delete"
+        )));
+    }
+    Ok(())
+}
+
+fn refuse_backup_dest(dest: &Path) -> Result<(), ToolError> {
+    refuse_if_historical_path(dest, &dest.display().to_string())?;
+    if let Ok(target) = fs::read_link(dest) {
+        let joined = if target.is_absolute() {
+            target
+        } else {
+            dest.parent().unwrap_or_else(|| Path::new(".")).join(target)
+        };
+        refuse_if_historical_path(&joined, &dest.display().to_string())?;
+    }
+    if let Ok(canon) = fs::canonicalize(dest) {
+        refuse_if_historical_path(&canon, &dest.display().to_string())?;
     }
     match fs::read_dir(dest) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

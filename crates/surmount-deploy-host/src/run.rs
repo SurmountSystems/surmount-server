@@ -109,6 +109,21 @@ where
     if let Some(done) = crate::update_maintenance::maybe_dispatch(&owned) {
         return done;
     }
+    if let Some(done) = crate::blue_green::maybe_dispatch(&owned) {
+        return done;
+    }
+    if let Some(done) = crate::ha_bootstrap::maybe_dispatch(&owned) {
+        return done.map_err(|e| ToolError {
+            message: e.message,
+            exit_code: e.exit_code,
+        });
+    }
+    if let Some(done) = crate::production_disk::maybe_dispatch(&owned) {
+        return done.map_err(|e| ToolError {
+            message: e.message,
+            exit_code: e.exit_code,
+        });
+    }
     match crate::args::parse_args(owned.iter().map(String::as_str))? {
         Mode::Help => {
             print!("{USAGE}");

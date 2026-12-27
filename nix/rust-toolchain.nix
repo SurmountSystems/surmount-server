@@ -1,19 +1,29 @@
-# Compilers from the package set the caller passes, except cargo.
-# Crane, the dev shell, and Splora pass nixpkgs-rust after
-# nix/horizon-rust-1.101.0-overlay.nix wrapRustcWith.
+# rustc from the package set the caller passes. Cargo, clippy, and
+# rustfmt are official dist 1.101.0 via mail-host-rust callPackage
+# (dest-eval pin identity). Crane, the dev shell, and Splora pass
+# nixpkgs-rust after nix/horizon-rust-1.101.0-overlay.nix wrapRustcWith.
 # Do not pass the mail-host channel.
-# rustc is the caller rustc. Cargo is official dist 1.101.0 from
-# ./official-dist-cargo-1.101.0.nix, not pkgs.cargo.
+# rustc is the caller rustc (official dist 1.101.0 wrapRustcWith when
+# the caller is that overlay). Cargo is official dist 1.101.0 from
+# ./official-dist-cargo-1.101.0.nix, not pkgs.cargo (hydra 4w7i8bjh
+# or host-channel 1.99.1). Keep callPackage of that file.
+# clippy and rustfmt are the same official-dist pins. pkgs.clippy from
+# mkPkgsBare is rustc-wrapper-1.99.1 and must not join surmount-rust.
 # This file does not wrap cargo --version.
 # The derivation name is surmount-rust.
 { pkgs }:
 let
-  cargo = pkgs.callPackage ./official-dist-cargo-1.101.0.nix { };
+  mailHostRust = import ./mail-host-rust.nix {
+    system = pkgs.stdenv.hostPlatform.system;
+  };
+  cargo = mailHostRust.callPackage ./official-dist-cargo-1.101.0.nix { };
+  clippy = mailHostRust.callPackage ./official-dist-clippy-1.101.0.nix { };
+  rustfmt = mailHostRust.callPackage ./official-dist-rustfmt-1.101.0.nix { };
   compilers = [
     pkgs.rustc
     cargo
-    pkgs.clippy
-    pkgs.rustfmt
+    clippy
+    rustfmt
   ];
 in
 pkgs.symlinkJoin {

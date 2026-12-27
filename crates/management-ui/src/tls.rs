@@ -1490,10 +1490,11 @@ pub(crate) mod http3 {
                 rate_limiter: None,
                 ban: surmount_management_ui::ban::BanGuard::with_backend(
                     surmount_management_ui::ban::BanEnforcement::Off,
-                    Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                    Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
                 ),
                 directory: crate::directory::directory_unavailable(),
                 config: state_cfg,
+                pg_pool: None,
             });
 
             let app = Router::new()

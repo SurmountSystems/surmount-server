@@ -3,6 +3,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/fleet-scanner",
   "crates/management-ui",
   "crates/surmount-acme-namecheap",
   "crates/surmount-bus-relay",
@@ -11,6 +12,7 @@ members = [
   "crates/surmount-domain-audit",
   "crates/surmount-diskstation",
   "crates/surmount-e2e",
+  "crates/surmount-ha-contracts",
   "crates/surmount-vendor-store",
   "crates/surmount-host-cutover",
   "crates/surmount-nix-hdd-cutover",
@@ -21,6 +23,7 @@ members = [
   "crates/surmount-rustc-floor-check",
   "crates/surmount-mail-import",
   "crates/surmount-niced-builder",
+  "crates/surmount-onion-keys",
   "crates/surmount-private-data",
   "crates/surmount-rekey",
   "crates/surmount-secrets-install",
@@ -30,6 +33,7 @@ members = [
   "crates/surmount-stalwart-cold-backup",
   "crates/surmount-stalwart-ops",
   "crates/surmount-static-sites",
+  "crates/surmount-uptime-monitor",
 ]
 # lib.cleanSource crates: not workspace members. exclude so isolated
 # cargo --manifest-path does not walk up to this root (glibc-gen-as-const

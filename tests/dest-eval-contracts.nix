@@ -10,9 +10,21 @@
 # tests/surmount-2-nix-store-signing.nix is optionalToken (pathExists).
 # When that file exists, load it. A throw is a red dest-eval (TDD until
 # dest signing product lands). Do not tryEval-swallow.
+# tests/bus-relay-surmount-2.nix is a required toToken load.
+# Named dest dest-eval token:
+# bus-relay-surmount-2-ok webhook-key default HMAC
+# tests/bus-relay-surmount-2-host-local.nix is a required toToken load.
+# Named dest dest-eval token:
+# bus-relay-surmount-2-host-local-ok webhook-key default HMAC
 # tests/bus-relay-admin-socket-dest-eval.nix is optionalToken (pathExists).
 # Named dest dest-eval contract:
 # bus-relay-admin-socket-ok
+# tests/fleet-scanner-timer.nix is optionalToken (pathExists).
+# Named dest dest-eval tokens:
+# fleet-scanner-timer-default-off
+# fleet-scanner-timer-oncalendar-when-enabled
+# fleet-scanner-timer-no-network-listener
+# fleet-scanner-package-attr-present (optional inside that file until CLI overlay)
 # tests/deploy-rs-temp-path.nix is a required toToken load, not optionalToken.
 # tests/yanked-crate-dest-gate.nix is a required toToken load, not optionalToken.
 # tests/rustc-floor-identity-1.101.0.nix is a required toToken load.
@@ -78,6 +90,63 @@
 # yanked_crate_dest_gate_ok_ignore_is_only_rustsec_2024_0436
 # yanked_crate_dest_gate_ok_dest_audit_does_not_disable_yanked
 # yanked_crate_dest_gate_ok_dest_eval_contracts_loads_this
+# tests/mail-vps-rustc-floor-pinned-drv.nix is a required toToken load, not optionalToken.
+# dest-eval-contracts stays instantiate-only and does not nix build the compilers.
+# Named dest dest-eval token: mail-vps-rustc-floor-pinned-drv-ok
+# Named dest dest-eval file: tests/mail-vps-rustc-floor-pinned-drv.nix
+# tests/ha-service-backends.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval tokens (2E CONDITIONAL PASS):
+# backends_blue_green_units_exist
+# backends_inactive_slot_receives_no_ingress
+# web_legacy_unit_disabled_when_ha_enabled
+# backends_ha_enable_without_packages_fails_eval
+# tests/ha-certificates-dns.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval tokens:
+# certs_independent_dns01_per_host
+# certs_private_keys_never_leave_host
+# dkim_selectors_independent
+# dns_update_is_idempotent
+# tests/ha-resources.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval tokens:
+# dest_cpu_quota_and_affinity_applied
+# dest_iouring_sqpoll_and_idle_poll_applied
+# dest_memory_high_and_swap_disabled
+# dest_lake_mounts_and_scheduler
+# tests/arti-isolated.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval tokens:
+# arti_each_service_has_distinct_daemon_user_and_paths
+# arti_catalog_exposes_only_declared_ports
+# arti_private_services_require_restricted_discovery
+# arti_package_enables_restricted_discovery
+# arti_module_contains_no_shell_helpers
+# arti_launch_never_regenerates_missing_identity
+# tests/stalwart-pg-ha.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval token: stalwart_pg_options_render
+# tests/splora-pg-metadata-dest-eval.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval tokens:
+# splora_hosts_independent_chain_sources
+# splora_pg_metadata_ownership_no_secrets
+# tests/management-ui-pg.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval token: management-ui-pg-ok
+# Dest-eval of T7 crate tests (Heartwood 7.3 names; dest cargo owns green):
+# ui_accounts_and_bans_migrate
+# ui_nwc_encrypted_at_rest
+# ui_session_cross_host_verify
+# ui_replay_rejected_across_hosts
+# ui_rate_limit_global
+# Keep start_onion_discovery and start_ha_status.
+# nix/ha/{hosts,witness,packages,checks}.nix are required dest dest-eval loads.
+# Named dest dest-eval tokens:
+# ha-hosts-ok
+# ha-witness-ok
+# ha-packages-ok
+# ha-checks-ok
+# tests/vaultwarden-pg.nix is a required toToken load, not optionalToken.
+# Named dest dest-eval tokens:
+# vaultwarden_enabled_requires_postgres
+# vaultwarden_database_url_not_in_store
+# vaultwarden_per_host_tokens
+# vaultwarden_package_pin
 # A red sibling dest-eval throws. Do not tryEval-swallow.
 #
 #   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.dest-eval-contracts
@@ -85,17 +154,50 @@
 # Instantiate only. Do not just deploy.
 {
   flake ? builtins.getFlake (toString ./..),
+  # flake.nix dest-eval-contracts passes nixpkgs.lib (mail-vps nixosSystem).
+  # Default flake.inputs.nixpkgs.lib can be the unextended tree lib.
+  # pkgs.lib has no nixosSystem.
+  lib ? flake.inputs.nixpkgs.lib,
+  nixosSystem ? null,
 }:
 let
   pkgs = flake.inputs.nixpkgs.legacyPackages.x86_64-linux;
-  lib = pkgs.lib;
+  # Functors (ha-service-backends, ha-resources, arti-isolated, splora-ha)
+  # call lib.nixosSystem. Overlay flake nixosSystem when the passed lib
+  # is pkgs.lib or the unextended nixpkgs tree lib.
+  baseLib = if builtins.isAttrs lib then lib else import (flake.inputs.nixpkgs + "/lib");
+  resolvedNixosSystem =
+    if nixosSystem != null then
+      nixosSystem
+    else if baseLib ? nixosSystem then
+      baseLib.nixosSystem
+    else
+      args:
+      import (flake.inputs.nixpkgs + "/nixos/lib/eval-config.nix") (
+        {
+          lib = baseLib;
+          system = args.system or null;
+        }
+        // args
+      );
+  libWithNixos =
+    if baseLib ? nixosSystem then baseLib else baseLib // { nixosSystem = resolvedNixosSystem; };
+  flakeForLoad = flake // {
+    inputs = flake.inputs // {
+      nixpkgs = flake.inputs.nixpkgs // {
+        lib = libWithNixos;
+      };
+    };
+  };
 
   toToken =
     value:
     if builtins.isString value then
       value
+    else if builtins.isList value then
+      builtins.concatStringsSep " " (map toToken value)
     else if builtins.isAttrs value && value ? ok then
-      value.ok
+      toToken value.ok
     else if builtins.isAttrs value && value ? binaryTarball then
       "nix-pin-ok"
     else if builtins.isAttrs value && value ? destHostAware then
@@ -122,8 +224,10 @@ let
       # scram takes { self, pkgs, lib }. { flake }: files reject extra
       # attrs. Pass only formals from the richer set.
       callArgs = {
-        inherit flake pkgs lib;
-        self = flake;
+        flake = flakeForLoad;
+        inherit pkgs;
+        lib = libWithNixos;
+        self = flakeForLoad;
       };
     in
     if builtins.isFunction raw then
@@ -147,6 +251,7 @@ let
   package = toToken (load ./surmount-2-rustc-floor-check-package.nix);
   lzbt = toToken (load ./lzbt-systemd-rustc-1.101.0.nix);
   busRelay = toToken (load ./bus-relay-surmount-2.nix);
+  busRelayHostLocal = toToken (load ./bus-relay-surmount-2-host-local.nix);
   busRelayAdmin = optionalToken ./bus-relay-admin-socket-dest-eval.nix;
   storeMigrate = toToken (load ./stalwart-store-migrate.nix);
   overlayDest = toToken (load ./horizon-rust-1.101.0-overlay-dest-eval.nix);
@@ -167,6 +272,9 @@ let
   ssdLayout = toToken (load ./surmount-2-ssd-layout.nix);
   headlessZero = toToken (load ./runtime-headless-zero.nix);
   storeSigning = optionalToken ./surmount-2-nix-store-signing.nix;
+  # Named dest dest-eval tokens from tests/fleet-scanner-timer.nix.
+  # optionalToken pathExists so dest-eval does not wait on the CLI overlay.
+  fleetScannerTimer = optionalToken ./fleet-scanner-timer.nix;
   deployRsTempPath = toToken (load ./deploy-rs-temp-path.nix);
   # dest-eval-contracts stays instantiate-only.
   # Named dest dest-eval token: switch-to-configuration-ng-rust-1.101.0-ok
@@ -183,6 +291,108 @@ let
   # dest-eval-contracts stays instantiate-only. This load does not nix
   # build cargo-llvm-cov.
   cargoLlvmCov = toToken (load ./cargo-llvm-cov-check-overlay.nix);
+  # Named dest dest-eval token: mail-vps-rustc-floor-pinned-drv-ok
+  # Named dest dest-eval file: tests/mail-vps-rustc-floor-pinned-drv.nix
+  # dest-eval-contracts stays instantiate-only. This load does not nix
+  # build rustc, cargo, clippy, or rustfmt.
+  mailVpsRustcFloor = toToken (load ./mail-vps-rustc-floor-pinned-drv.nix);
+  # Named dest dest-eval tokens from tests/ha-service-backends.nix.
+  # Functor plus { ok = [ ... ]; }. Do not optionalToken-swallow.
+  haServiceBackends =
+    let
+      raw = load ./ha-service-backends.nix;
+    in
+    toToken (raw {
+      inherit pkgs;
+      lib = libWithNixos;
+    });
+  # Named dest dest-eval tokens from tests/ha-certificates-dns.nix.
+  # Functor plus ok string. Do not optionalToken-swallow.
+  haCertificatesDns =
+    let
+      raw = load ./ha-certificates-dns.nix;
+    in
+    toToken (raw {
+      inherit pkgs;
+      lib = libWithNixos;
+    });
+  # Named dest dest-eval tokens from tests/ha-resources.nix.
+  # Functor plus { ok = [ ... ]; }. Do not optionalToken-swallow.
+  haResources =
+    let
+      raw = load ./ha-resources.nix;
+    in
+    toToken (raw {
+      inherit pkgs;
+      lib = libWithNixos;
+    });
+  # Named dest dest-eval tokens from tests/arti-isolated.nix.
+  # Functor plus { ok = [ ... ]; }. Do not optionalToken-swallow.
+  artiIsolated =
+    let
+      raw = load ./arti-isolated.nix;
+    in
+    toToken (raw {
+      inherit pkgs;
+      lib = libWithNixos;
+    });
+  # Named dest dest-eval token from tests/stalwart-pg-ha.nix.
+  # Function plus { ok = "stalwart_pg_options_render"; }. Do not optionalToken-swallow.
+  # dest-eval-contracts lib is flake.nix nixpkgs.lib (mail-vps nixosSystem).
+  # pkgs.lib has no nixosSystem. Sibling HA functors inherit libWithNixos.
+  # this file is { flake, pkgs, lib }: and load already applies it.
+  stalwartPgHa = toToken (load ./stalwart-pg-ha.nix);
+  # nix/ha manifests are attrsets with no `ok`. Seq named fields, then tokens.
+  haHosts = builtins.seq (import ../nix/ha/hosts.nix).nodes "ha-hosts-ok";
+  haWitness = builtins.seq (import ../nix/ha/witness.nix).node "ha-witness-ok";
+  haPackages = builtins.seq (import ../nix/ha/packages.nix).crates "ha-packages-ok";
+  haChecks = builtins.seq (import ../nix/ha/checks.nix).destEvalFiles "ha-checks-ok";
+  # Named dest dest-eval tokens from tests/splora-ha.nix (T9):
+  # splora_dual_indexers_per_host splora_hosts_independent
+  # splora_rpc_never_published. Functor plus { ok = [ ... ]; }.
+  # pathExists so a dest copy without the file still evals.
+  sploraHa =
+    if !(builtins.pathExists ./splora-ha.nix) then
+      ""
+    else
+      toToken (
+        (load ./splora-ha.nix) {
+          inherit pkgs;
+          lib = libWithNixos;
+        }
+      );
+  # Named dest dest-eval tokens from tests/splora-pg-metadata-dest-eval.nix (T9):
+  # splora_hosts_independent_chain_sources
+  # splora_pg_metadata_ownership_no_secrets. Functor plus { ok = [ ... ]; }.
+  # Do not optionalToken-swallow. Required toToken load. Pass flake so
+  # nixosSystem uses flake.nix nixpkgs.lib (pkgs.lib has no nixosSystem).
+  sploraPgMetadata =
+    let
+      raw = load ./splora-pg-metadata-dest-eval.nix;
+    in
+    toToken (raw {
+      flake = flakeForLoad;
+      inherit pkgs;
+      lib = libWithNixos;
+    });
+  # Named dest dest-eval token from tests/management-ui-pg.nix (T7):
+  # management-ui-pg-ok. Function returns that string. Dest-eval of T7
+  # crate tests in heartwood_t7.rs plus start_ha_status and
+  # start_onion_discovery in main.rs. load already applies { flake, pkgs, lib }.
+  # Do not optionalToken-swallow. Required toToken load. Pass flake so
+  # nixosSystem uses flake.nix nixpkgs.lib (pkgs.lib has no nixosSystem).
+  managementUiPg = toToken (load ./management-ui-pg.nix);
+  # Named dest dest-eval tokens from tests/vaultwarden-pg.nix (T10):
+  # vaultwarden_enabled_requires_postgres
+  # vaultwarden_database_url_not_in_store
+  # vaultwarden_per_host_tokens
+  # vaultwarden_package_pin. Function plus { ok = "..."; }.
+  # Do not optionalToken-swallow. Required toToken load. Pass flake so
+  # nixosSystem uses flake.nix nixpkgs.lib (pkgs.lib has no nixosSystem).
+  # load already applies { flake, pkgs, lib }. Dest-eval imports
+  # nix/packages/vaultwarden.nix with { inherit lib; } (pin, not drv).
+  # This load does not dest cargo and does not copy rsa_key.
+  vaultwardenPg = toToken (load ./vaultwarden-pg.nix);
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -191,6 +401,7 @@ let
     package
     lzbt
     busRelay
+    busRelayHostLocal
     busRelayAdmin
     storeMigrate
     overlayDest
@@ -211,10 +422,25 @@ let
     ssdLayout
     headlessZero
     storeSigning
+    fleetScannerTimer
     deployRsTempPath
     switchToConfigurationNgRust
     surmount1Modernize
     cargoLlvmCov
+    mailVpsRustcFloor
+    haServiceBackends
+    haCertificatesDns
+    haResources
+    artiIsolated
+    stalwartPgHa
+    haHosts
+    haWitness
+    haPackages
+    haChecks
+    sploraHa
+    sploraPgMetadata
+    managementUiPg
+    vaultwardenPg
   ];
 in
 builtins.concatStringsSep " " parts

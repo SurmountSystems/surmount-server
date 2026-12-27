@@ -314,6 +314,22 @@
         surmount-secrets-install = self.packages.${system}.surmount-secrets-install;
         surmount-secrets-prompt = self.packages.${system}.surmount-secrets-prompt;
         surmount-rekey = self.packages.${system}.surmount-rekey;
+        # Isolated crate crane wrap (nix/packages/carbonado.nix). Not a
+        # workspace member until L2-REG Cargo.toml enroll.
+        surmount-carbonado = self.packages.${system}.surmount-carbonado;
+        surmount-uptime-monitor = self.packages.${system}.surmount-uptime-monitor;
+        # Surmount Vaultwarden 1.38.0 PostgreSQL (nix/packages/vaultwarden.nix).
+        # wrapRustcWith 1.101.0 via packages.vaultwarden. Replaces stock
+        # prev.vaultwarden. Default enable stays false. Do not copy rsa_key
+        # between hosts. DATABASE_URL never belongs in the Nix store.
+        vaultwarden = self.packages.${system}.vaultwarden;
+        # Git Bolt verifier from nix/packages/git-bolt.nix. wrapRustcWith
+        # 1.101.0. pkgs.surmount-git is Git 2.54+ (gitFloor). Default
+        # surmount.gitBolt.enable stays false. Do not enroll a bin named
+        # surmount-git-bolt. Host receipt key never in /nix/store.
+        surmount-git-bolt-verifier = self.packages.${system}.surmount-git-bolt-verifier;
+        surmountGitBoltVerifier = self.packages.${system}.surmount-git-bolt-verifier;
+        surmount-git = self.packages.${system}.surmount-git;
         # Official Lean 4.37.1 linux x86_64. Not channel pkgs.lean4.
         surmount-lean4 = self.packages.${system}.surmount-lean4;
         # Crane lzbt-systemd on official dist rustc 1.101.0 wrapRustcWith.
@@ -323,6 +339,11 @@
         # (laptop cargo still uses Menhera). Do not wrap src again here.
         splora = self.packages.${system}.splora;
         splora-liquid = self.packages.${system}.splora-liquid;
+        # Dest remaining rustc-wrapper-1.99.1 via splora-web-trunk was
+        # flake packages.splora-web (mkPkgsBare cargo-auditable byjl37mg).
+        # management-ui uses pkgs.splora-web when present; without this
+        # name, noHaskell overlay wasm-bindgen-cli never reached dest.
+        splora-web = self.packages.${system}.splora-web;
         # Wrapped Ookla CLI. Unfree allowlist is only ookla-speedtest.
         speedtest = self.packages.${system}.speedtest;
         # Package set without the python3 throw. noHaskell wrap copies
@@ -706,6 +727,35 @@
           surmount-rekey = pkgs.callPackage ./nix/packages/surmount-rekey.nix {
             inherit craneLib pkgsRust;
           };
+          # Isolated crate until workspace member enroll. File is
+          # nix/packages/carbonado.nix (not surmount-carbonado.nix).
+          # Call shape from that file: inherit craneLib pkgsRust.
+          surmount-carbonado = pkgs.callPackage ./nix/packages/carbonado.nix {
+            inherit craneLib pkgsRust;
+          };
+          surmount-uptime-monitor = pkgs.callPackage ./nix/packages/surmount-uptime-monitor.nix {
+            inherit craneLib pkgsRust;
+          };
+          # Surmount Vaultwarden 1.38.0+surmount, dbBackend postgresql.
+          # rustPlatform is official dist rustc 1.101.0 wrapRustcWith
+          # (mkArtiRustPlatform). Path src from horizon localFork or dest
+          # destFork; this call does not fetch GitHub. Heavy cargo build,
+          # not in checks.ci. Default enable stays false.
+          vaultwarden = pkgs.callPackage ./nix/packages/vaultwarden.nix {
+            rustPlatform = mkArtiRustPlatform system;
+            dbBackend = "postgresql";
+          };
+          # Git Bolt verifier (crates/surmount-git-bolt-verifier). File is
+          # nix/packages/git-bolt.nix. Call shape from that file and from
+          # docs/GIT-BOLT.md: inherit craneLib pkgsRust. wrapRustcWith
+          # 1.101.0. pkgs.surmount-git is gitFloor of channel Git (2.56.1
+          # on f56b7191, floor 2.54). Heavy cargo build, not in checks.ci.
+          # Default enable stays false. Do not enroll a crate named
+          # surmount-git-bolt.
+          surmount-git-bolt-verifier = pkgs.callPackage ./nix/packages/git-bolt.nix {
+            inherit craneLib pkgsRust;
+          };
+          surmount-git = self.packages.${system}.surmount-git-bolt-verifier.surmount-git;
           # Flake-input splora packages. Upstream crane omits
           # .cargo/config.toml from src and builds --offline --locked.
           # Not in checks.ci: the real package is a rocksdb crane build.
@@ -808,7 +858,11 @@
           # Program is coreutils true so nix run needs no wrap drv at max-jobs 0.
           dest-eval-contracts =
             let
-              result = import ./tests/dest-eval-contracts.nix { flake = self; };
+              result = import ./tests/dest-eval-contracts.nix {
+                flake = self;
+                inherit (nixpkgs) lib;
+                inherit (nixpkgs.lib) nixosSystem;
+              };
             in
             {
               type = "app";
@@ -1311,6 +1365,12 @@
             in
             pkgs.writeText "arti-module-contract" (builtins.toJSON r.ok);
 
+          arti-isolated =
+            let
+              r = import ./tests/arti-isolated.nix { inherit pkgs lib; };
+            in
+            pkgs.writeText "arti-isolated" (lib.concatStringsSep "\n" r.ok);
+
           # Eval-only: packaged SurmountSystems/site files (no network after lock).
           public-site-package-contract =
             let
@@ -1474,7 +1534,11 @@
 
           dest-eval-contracts =
             let
-              result = import ./tests/dest-eval-contracts.nix { flake = self; };
+              result = import ./tests/dest-eval-contracts.nix {
+                flake = self;
+                inherit (nixpkgs) lib;
+                inherit (nixpkgs.lib) nixosSystem;
+              };
             in
             # Eval-time store path so dest-eval can nix build with max-jobs 0
             # (writeText is a local derivation and cannot build at 0 jobs).
@@ -1633,6 +1697,7 @@
               deploy-secrets-contract
               just-recipe-bodies-contract
               arti-module-contract
+              arti-isolated
               arti-onion-package-contract
               public-site-package-contract
               splora-package-contract
@@ -1663,6 +1728,7 @@
             deploy-secrets-contract
             just-recipe-bodies-contract
             arti-module-contract
+            arti-isolated
             arti-onion-package-contract
             public-site-package-contract
             splora-package-contract

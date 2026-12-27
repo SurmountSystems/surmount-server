@@ -5,28 +5,38 @@
 # surmount-bus-ingest validates each line and hands it to surmount-bus-relay
 # over /run/surmount-bus-relay/ingest.sock. The socket unit makes that
 # socket root:surmount-bus-ingest 0660, and nixbuilder is the only member
-# of surmount-bus-ingest. The relay queues each event durably under
-# /var/lib/surmount-bus-relay, dedupes on dedupe_key for 7 days, routes by
-# session_id then session_title (then the optional Chief of Staff
-# fallback, else log and drop), and POSTs the raw event to the elephant's
-# webhook with X-Grok-Oss-Signature (HMAC-SHA256). Horizon runs no daemon
-# and holds no webhook key.
+# of surmount-bus-ingest. The live datastore is PostgreSQL in the shared
+# `surmount` database (schema `bus`: seen, events, dead, dynamic_routes),
+# not a second engine and not Stalwart's data directory. Residual
+# filesystem import of /var/lib/surmount-bus-relay/{queue,seen,dead} is
+# not the live store. The relay dedupes on dedupe_key for 7 days, routes
+# by session_id then session_title (then the optional Chief of Staff
+# fallback, else log and drop), and POSTs the raw event with HMAC-SHA256
+# (X-Grok-Oss-Signature, default LoadCredential webhook-key) for
+# receivers that have not upgraded, plus per-host Ed25519. Horizon runs
+# no daemon and holds no webhook or Ed25519 key.
 #
-# The only secret is the shared signing key: a host-local file, root:root
-# 0400, never in git or /nix/store. Place it with
-# `surmount-bus-relay init-key --path`. No systemd oneshot writes a key
-# on enable. systemd-tmpfiles creates /var/lib/surmount 0755 and
-# /var/lib/surmount/secrets 0700 when enable is true (secrets.nix tmpfiles
-# are 0755 and gated on surmount.enable, so they are not reused). The key
-# reaches the relay only through systemd LoadCredential. It is listed in
-# surmount.secrets.requiredHostPaths, and activation plus ExecStartPre run
-# `surmount-bus-relay check-key-file`, which fails closed on a missing key
-# or a wrong owner, group, or mode. Dry-run uses bus_relay_key_preflight
-# with the same fail-closed gate. Rotation:
+# HMAC default: systemd LoadCredential webhook-key from the host-local
+# file, root:root 0400, never in git or /nix/store. Place it with
+# `surmount-bus-relay init-key --path`. Per-host Ed25519 is
+# /var/lib/surmount/secrets/surmount-bus-relay.ed25519, generated on that
+# host, never copied; place it with
+# `surmount-bus-relay init-ed25519 --path`. No systemd oneshot writes
+# HMAC or Ed25519 on enable. Per-route HMAC secrets are set through the
+# admin socket (`route set-secret` / `--secret-stdin`), never argv and
+# never dynamic-routes.json. systemd-tmpfiles creates /var/lib/surmount
+# 0755 and /var/lib/surmount/secrets 0700 when enable is true
+# (secrets.nix tmpfiles are 0755 and gated on surmount.enable, so they
+# are not reused). Keys reach the relay only through systemd
+# LoadCredential. They are listed in surmount.secrets.requiredHostPaths,
+# and activation plus ExecStartPre run `surmount-bus-relay check-key-file`
+# on each path, which fails closed on a missing file or a wrong owner,
+# group, or mode. Dry-run uses bus_relay_key_preflight with the same
+# fail-closed gate for the HMAC file. Rotation:
 # `surmount-bus-relay rotate-key` (docs/bus-relay.md).
 #
 # Routes hold webhook URLs, not secrets. Default off. Enable from private
-# host-local after the key file is on the host.
+# host-local after the key files are on the host.
 
 {
   config,
@@ -54,17 +64,28 @@ let
   adminSocketPath = "/run/surmount-bus-relay/admin.sock";
   stateDirName = "surmount-bus-relay";
   credentialName = "webhook-key";
+  ed25519CredentialName = "ed25519-key";
   relayBin = "${br.package}/bin/surmount-bus-relay";
   defaultDynamicRouteUrlPrefixes = [ "https://api2.cursor.sh/automations/webhook/" ];
+  defaultPostgresTables = {
+    seen = "bus.seen";
+    events = "bus.events";
+    dead = "bus.dead";
+    dynamic_routes = "bus.dynamic_routes";
+  };
 
   routeIsValid =
     r: (r.sessionId == null) != (r.sessionTitle == null) && lib.hasPrefix "https://" r.url;
   urlIsValid = url: lib.hasPrefix "https://" url && builtins.match ".*[[:space:]].*" url == null;
   keyInStore =
     lib.hasPrefix "${builtins.storeDir}/" br.keyFile || lib.hasPrefix "/nix/store/" br.keyFile;
+  ed25519InStore =
+    lib.hasPrefix "${builtins.storeDir}/" br.ed25519KeyFile
+    || lib.hasPrefix "/nix/store/" br.ed25519KeyFile;
 
   # Plain JSON for `surmount-bus-relay serve --config`. No secret material:
-  # the key is named by its credential, never inlined.
+  # HMAC and Ed25519 are named by credential, never inlined. Per-route
+  # secrets are not in this file.
   generatedConfig = {
     routes = map (r: {
       session_id = r.sessionId;
@@ -72,8 +93,17 @@ let
       inherit (r) url;
     }) br.routes;
     fallback_url = br.fallbackUrl;
+    # Residual import path for old filesystem queue/seen/dead. Not the live store.
     state_dir = "/var/lib/${stateDirName}";
     key_credential = credentialName;
+    ed25519_credential = ed25519CredentialName;
+    datastore = "postgresql";
+    postgres = {
+      socket = br.postgresSocket;
+      database = br.postgresDatabase;
+      schema = br.postgresSchema;
+      tables = defaultPostgresTables;
+    };
     max_retry_ms = br.maxRetrySeconds * 1000;
     retry_base_ms = br.retryBaseSeconds * 1000;
     retry_cap_ms = br.retryCapSeconds * 1000;
@@ -85,6 +115,7 @@ let
 
   # Strict charset (asserted below), so the path needs no quoting.
   keyCheck = "${relayBin} check-key-file --path ${br.keyFile}";
+  ed25519Check = "${relayBin} check-key-file --path ${br.ed25519KeyFile}";
 
   routeType = types.submodule {
     options = {
@@ -111,12 +142,13 @@ in
       type = types.bool;
       default = false;
       description = ''
-        Run surmount-bus-relay (socket-activated, StateDirectory queue) and
+        Run surmount-bus-relay (socket-activated, PostgreSQL live store) and
         install surmount-bus-ingest for the ingest user. Fails closed at
-        activation until keyFile exists as root:root 0400. Place the key with
-        `surmount-bus-relay init-key --path`. No systemd oneshot writes the
-        key. Default false. Enable from private host-local after placing
-        the key.
+        activation until keyFile and ed25519KeyFile exist as root:root 0400.
+        Place HMAC with `surmount-bus-relay init-key --path`. Place Ed25519
+        with `surmount-bus-relay init-ed25519 --path`. No systemd oneshot
+        writes HMAC or Ed25519. Default false. Enable from private host-local
+        after placing both keys on that host.
       '';
     };
 
@@ -135,8 +167,42 @@ in
         Host-local signing key file, root:root 0400. A string, never a Nix
         path (a path literal would be copied into /nix/store). Strict
         charset /[A-Za-z0-9._/-]+. Store paths are refused at eval time.
-        Delivered to the unit only through LoadCredential.
+        Delivered to the unit only through LoadCredential webhook-key
+        (the default HMAC credential for receivers that have not upgraded).
       '';
+    };
+
+    ed25519KeyFile = mkOption {
+      type = types.str;
+      default = "${cfg.secrets.durableMaterialDir}/surmount-bus-relay.ed25519";
+      defaultText = literalExpression ''"''${config.surmount.secrets.durableMaterialDir}/surmount-bus-relay.ed25519"'';
+      description = ''
+        Per-host Ed25519 signing key, root:root 0400. Generate it on that
+        host with `surmount-bus-relay init-ed25519 --path`. Never copy it
+        between hosts. A string, never a Nix path. Store paths are refused
+        at eval time. Delivered only through LoadCredential ed25519-key.
+      '';
+    };
+
+    postgresSocket = mkOption {
+      type = types.str;
+      default = "/run/postgresql";
+      description = ''
+        PostgreSQL Unix socket directory for the live bus datastore (peer
+        auth). Strict host path. Not a password and not a second engine.
+      '';
+    };
+
+    postgresDatabase = mkOption {
+      type = types.str;
+      default = "surmount";
+      description = "Shared Surmount PostgreSQL database. Schema bus holds the live relay tables.";
+    };
+
+    postgresSchema = mkOption {
+      type = types.str;
+      default = "bus";
+      description = "Schema for bus.seen, bus.events, bus.dead, and bus.dynamic_routes.";
     };
 
     ingestUser = mkOption {
@@ -241,6 +307,36 @@ in
           '';
         }
         {
+          assertion = hostPaths.strictHostPath br.ed25519KeyFile;
+          message = ''
+            surmount.busRelay.ed25519KeyFile must be a strict absolute host path
+            (charset /[A-Za-z0-9._/-]+, no ".." or "//").
+          '';
+        }
+        {
+          assertion = !ed25519InStore;
+          message = ''
+            surmount.busRelay.ed25519KeyFile must not be a /nix/store path: the
+            per-host Ed25519 key is generated on that host and never copied.
+          '';
+        }
+        {
+          assertion = hostPaths.strictHostPath br.postgresSocket;
+          message = ''
+            surmount.busRelay.postgresSocket must be a strict absolute host path
+            (charset /[A-Za-z0-9._/-]+, no ".." or "//").
+          '';
+        }
+        {
+          assertion =
+            builtins.match "[A-Za-z_][A-Za-z0-9_]*" br.postgresDatabase != null
+            && builtins.match "[A-Za-z_][A-Za-z0-9_]*" br.postgresSchema != null;
+          message = ''
+            surmount.busRelay.postgresDatabase and postgresSchema must be
+            PostgreSQL identifiers ([A-Za-z_][A-Za-z0-9_]*).
+          '';
+        }
+        {
           assertion = builtins.all routeIsValid br.routes && builtins.all (r: urlIsValid r.url) br.routes;
           message = ''
             surmount.busRelay.routes: each route sets exactly one of sessionId
@@ -282,12 +378,17 @@ in
           path = br.keyFile;
           kind = "file";
         }
+        {
+          path = br.ed25519KeyFile;
+          kind = "file";
+        }
       ];
 
-      # Parent dirs only. The key is placed with
-      # `surmount-bus-relay init-key --path`. No systemd oneshot writes it.
-      # check-key-file and bus_relay_key_preflight stay fail-closed until
-      # the file exists root:root 0400.
+      # Parent dirs only. HMAC is placed with
+      # `surmount-bus-relay init-key --path`. Ed25519 is placed with
+      # `surmount-bus-relay init-ed25519 --path`. No systemd oneshot writes
+      # HMAC or Ed25519. check-key-file and bus_relay_key_preflight stay
+      # fail-closed until each file exists root:root 0400.
       systemd.tmpfiles.rules = [
         "d /var/lib/surmount 0755 root root - -"
         "d /var/lib/surmount/secrets 0700 root root - -"
@@ -305,13 +406,19 @@ in
       };
 
       # surmount-bus-ingest on the ingest user's ssh PATH; root runs
-      # check-key-file, init-key, and rotate-key from the same package.
+      # check-key-file, init-key, init-ed25519, and rotate-key from the
+      # same package. init-ed25519 writes the host Ed25519 seed as
+      # root:root 0400.
       environment.systemPackages = [ br.package ];
 
       # Fail closed on every switch: missing key or wrong owner, group, mode.
       system.activationScripts.surmountBusRelayKey = {
         deps = [ "specialfs" ];
         text = keyCheck;
+      };
+      system.activationScripts.surmountBusRelayEd25519 = {
+        deps = [ "specialfs" ];
+        text = ed25519Check;
       };
 
       systemd.sockets.${user} = {
@@ -354,11 +461,15 @@ in
           "${user}.socket"
           "${user}-admin.socket"
         ];
-        wants = [ "network-online.target" ];
+        wants = [
+          "network-online.target"
+          "postgresql.service"
+        ];
         after = [
           "${user}.socket"
           "${user}-admin.socket"
           "network-online.target"
+          "postgresql.service"
         ];
         serviceConfig = {
           Type = "simple";
@@ -366,9 +477,16 @@ in
           Group = user;
           # "+" runs the gate as root: the service user cannot read a 0400
           # root file, and the gate must see the real owner and mode.
-          ExecStartPre = "+${keyCheck}";
+          # webhook-key stays the default HMAC credential (first).
+          ExecStartPre = [
+            "+${keyCheck}"
+            "+${ed25519Check}"
+          ];
           ExecStart = "${relayBin} serve --config ${configFile}";
-          LoadCredential = [ "${credentialName}:${br.keyFile}" ];
+          LoadCredential = [
+            "${credentialName}:${br.keyFile}"
+            "${ed25519CredentialName}:${br.ed25519KeyFile}"
+          ];
           StateDirectory = stateDirName;
           StateDirectoryMode = "0700";
           Restart = "on-failure";

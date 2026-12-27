@@ -14,16 +14,21 @@
 //!   `ingest_group_member_uids` at hermetic fixtures.
 
 use std::fs;
-use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::io::{self, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::thread;
 use std::time::Duration;
 
+use postgres::{Client, NoTls};
 use serde_json::{Value, json};
 use surmount_bus_relay::config::{RelayConfig, check_url};
 use surmount_bus_relay::dynamic::DynamicTable;
+use surmount_bus_relay::ed25519::HostSigningKey;
 use surmount_bus_relay::keyfile::{MAX_KEY_FILE_BYTES, MIN_ROTATED_KEY_BYTES};
 use surmount_bus_relay::relay::Relay;
 use surmount_bus_relay::signature::{SIGNATURE_HEADER, SigningKey, verify_signature_header};
@@ -44,11 +49,16 @@ const WAIT: Duration = Duration::from_secs(10);
 const CURSOR_PREFIX: &str = "https://api2.cursor.sh/automations/webhook/";
 /// Synthetic per-route secret. Length is the rotated-key floor (32 bytes).
 const PER_ROUTE_SECRET: &str = "per-route-test-secret-32b-min-ok";
+/// Replacement secret for `route set-secret`. Distinct from `PER_ROUTE_SECRET`.
+const SET_SECRET: &str = "per-route-set-secret-32b-min-ok!";
 /// One byte under `MIN_ROTATED_KEY_BYTES` after trailing-whitespace trim.
 const SHORT_PER_ROUTE_SECRET: &str = "per-route-test-secret-32b-min!!";
 const INGEST_GROUP: &str = "surmount-bus-ingest";
+static CLI_PG_SOCK_SEQ: AtomicU32 = AtomicU32::new(0);
+static CLI_PG_DATA_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const _: () = assert!(PER_ROUTE_SECRET.len() >= MIN_ROTATED_KEY_BYTES);
+const _: () = assert!(SET_SECRET.len() >= MIN_ROTATED_KEY_BYTES);
 const _: () = assert!(SHORT_PER_ROUTE_SECRET.len() == MIN_ROTATED_KEY_BYTES - 1);
 
 struct AdminRelay {
@@ -473,22 +483,61 @@ async fn serve_with_only_ingest_socket_keeps_serving() {
     assert_eq!(replies, vec!["ok sess-1:turn-1:idle"]);
     assert!(wait_until(WAIT, || receiver.requests().len() == 1).await);
 
+    let cluster = thread::spawn(|| PgCluster::start("ingest-cli"))
+        .join()
+        .unwrap_or_else(|_| panic!("pg cluster thread panicked"));
     let creds = dir.path().join("creds");
     fs::create_dir_all(&creds).expect("creds");
+    fs::set_permissions(&creds, fs::Permissions::from_mode(0o700)).expect("creds 0700");
     fs::write(
         creds.join("webhook-key"),
         surmount_bus_relay::testing::TEST_KEY_FILE,
     )
     .expect("key file");
+    HostSigningKey::init_at(&creds.join("ed25519-key"), false, None).expect("ed25519 credential");
     let cfg_path = dir.path().join("relay.json");
     let listen = dir.path().join("cli-ingest.sock");
     let cli_state = dir.path().join("cli-state");
+    fs::create_dir_all(&cli_state).expect("cli state");
     let cli_url = receiver.url("/cli");
-    let cli_json = format!(
-        "{{\"routes\":[{{\"session_id\":null,\"session_title\":\"Server\",\"url\":\"{cli_url}\"}}],\"fallback_url\":null,\"state_dir\":\"{}\",\"key_credential\":\"webhook-key\",\"max_retry_ms\":60000,\"retry_base_ms\":50,\"retry_cap_ms\":200,\"max_parallel_deliveries\":4,\"request_timeout_ms\":5000,\"dynamic_url_prefixes\":[\"http://127.0.0.1:\"]}}",
-        cli_state.display()
-    );
-    fs::write(&cfg_path, cli_json).expect("write config");
+    let cli_json = json!({
+        "routes": [{
+            "session_id": null,
+            "session_title": "Server",
+            "url": cli_url,
+        }],
+        "fallback_url": null,
+        "state_dir": cli_state,
+        "key_credential": "webhook-key",
+        "ed25519_credential": "ed25519-key",
+        "datastore": "postgresql",
+        "postgres": {
+            "socket": cluster.sock,
+            "database": cluster.dbname,
+            "schema": "bus",
+            "tables": {
+                "seen": "bus.seen",
+                "events": "bus.events",
+                "dead": "bus.dead",
+                "dynamic_routes": "bus.dynamic_routes",
+            },
+            "user": cluster.user,
+            "port": cluster.port,
+        },
+        "max_retry_ms": 60_000,
+        "retry_base_ms": 50,
+        "retry_cap_ms": 200,
+        "max_parallel_deliveries": 4,
+        "request_timeout_ms": 5_000,
+        "dynamic_url_prefixes": ["http://127.0.0.1:"],
+    });
+    fs::write(
+        &cfg_path,
+        serde_json::to_string(&cli_json).expect("config json"),
+    )
+    .expect("write config");
+    let err_path = dir.path().join("serve.err");
+    let err_file = fs::File::create(&err_path).expect("serve stderr");
     let mut child = Command::new(bin())
         .args([
             "serve",
@@ -502,15 +551,16 @@ async fn serve_with_only_ingest_socket_keeps_serving() {
         .env_remove("LISTEN_FDNAMES")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(err_file)
         .spawn()
         .expect("serve");
     let ready = wait_until(WAIT, || listen.exists()).await;
     let _ = child.kill();
     let _ = child.wait();
+    let log = fs::read_to_string(&err_path).unwrap_or_default();
     assert!(
         ready,
-        "LISTEN_FDS=1 with no admin name, and --listen without --admin-listen, must keep ingest serving"
+        "LISTEN_FDS=1 with no admin name, and --listen without --admin-listen, must keep ingest serving; stderr={log}"
     );
 }
 
@@ -984,6 +1034,151 @@ async fn absent_per_route_secret_uses_shared_key() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn route_set_secret_replaces_hmac_without_url_rewrite() {
+    let dir = TempDir::new("set-secret").expect("temp dir");
+    let receiver = MockReceiver::start(Vec::new(), 200).expect("receiver");
+    let state = dir.path().join("state");
+    let url = receiver.url("/hook");
+    let config = with_prefixes(relay_config(&state, Vec::new(), None), loopback_prefixes());
+    let running = start_admin_relay(
+        config,
+        dir.path().join("ingest.sock"),
+        dir.path().join("admin.sock"),
+        None,
+        None,
+    )
+    .await;
+    admin_rpc(
+        &running.admin,
+        &add_title_secret_json("Grok OSS", &url, PER_ROUTE_SECRET),
+    )
+    .await
+    .expect("add");
+
+    let first = event_line("sess-1", "Grok OSS", "turn-1", "idle", unix_now_secs());
+    ingest_lines(&running.ingest, format!("{first}\n"))
+        .await
+        .expect("ingest");
+    assert!(wait_until(WAIT, || receiver.requests().len() == 1).await);
+    let old_key = SigningKey::from_file_contents(PER_ROUTE_SECRET.as_bytes()).expect("old key");
+    assert_signed_with(&receiver.requests()[0], &old_key);
+
+    let admin = running.admin.to_str().expect("utf8");
+    let argv = [
+        "route",
+        "set-secret",
+        "--session-title",
+        "Grok OSS",
+        "--secret-stdin",
+        "--admin-socket",
+        admin,
+    ];
+    for arg in argv {
+        assert!(
+            !arg.contains(SET_SECRET) && !arg.contains(PER_ROUTE_SECRET),
+            "secret must not appear on argv"
+        );
+    }
+    let mut child = Command::new(bin())
+        .args(argv)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("cli set-secret");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(SET_SECRET.as_bytes())
+        .expect("write secret");
+    let out = child.wait_with_output().expect("wait set-secret");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "set-secret must succeed: stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        !stdout.contains(SET_SECRET)
+            && !stderr.contains(SET_SECRET)
+            && !stdout.contains(PER_ROUTE_SECRET)
+            && !stderr.contains(PER_ROUTE_SECRET),
+        "CLI set-secret must not print secrets"
+    );
+
+    let listed = admin_rpc(&running.admin, &json!({"op": "list"}).to_string())
+        .await
+        .expect("list");
+    assert_ok_op(&listed, "list");
+    let dump = listed.to_string();
+    assert!(
+        !dump.contains(SET_SECRET) && !dump.contains(PER_ROUTE_SECRET),
+        "list JSON must not print secrets"
+    );
+    let routes = listed
+        .get("routes")
+        .and_then(Value::as_array)
+        .expect("routes array");
+    assert_eq!(routes.len(), 1);
+    assert_eq!(
+        routes[0].get("url").and_then(Value::as_str),
+        Some(url.as_str()),
+        "set-secret must not rewrite the URL"
+    );
+    assert_eq!(routes[0].get("has_secret"), Some(&Value::Bool(true)));
+    assert!(routes[0].get("secret").is_none());
+
+    let persisted = fs::read_to_string(dynamic_json(&state)).expect("json");
+    assert!(
+        !persisted.contains(SET_SECRET)
+            && !persisted.contains(PER_ROUTE_SECRET)
+            && !persisted.contains("\"secret\""),
+        "durable JSON must not store a secret field"
+    );
+
+    let list_cli = Command::new(bin())
+        .args(["route", "list", "--admin-socket", admin])
+        .output()
+        .expect("cli list");
+    let list_out = String::from_utf8_lossy(&list_cli.stdout);
+    let list_err = String::from_utf8_lossy(&list_cli.stderr);
+    assert!(
+        !list_out.contains(SET_SECRET)
+            && !list_err.contains(SET_SECRET)
+            && !list_out.contains(PER_ROUTE_SECRET)
+            && !list_err.contains(PER_ROUTE_SECRET),
+        "CLI list must omit secrets after set-secret"
+    );
+
+    let second = event_line("sess-1", "Grok OSS", "turn-2", "idle", unix_now_secs());
+    ingest_lines(&running.ingest, format!("{second}\n"))
+        .await
+        .expect("ingest");
+    assert!(wait_until(WAIT, || receiver.requests().len() == 2).await);
+    let request = &receiver.requests()[1];
+    assert_eq!(request.path, "/hook");
+    let new_key = SigningKey::from_file_contents(SET_SECRET.as_bytes()).expect("new key");
+    assert_signed_with(request, &new_key);
+    let header = request.header(SIGNATURE_HEADER).expect("header");
+    let now = u64::try_from(unix_now_secs()).expect("clock");
+    assert!(!verify_signature_header(
+        &old_key,
+        header,
+        &request.body,
+        now,
+        300
+    ));
+    assert!(!verify_signature_header(
+        &test_key().expect("shared"),
+        header,
+        &request.body,
+        now,
+        300
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn route_list_omits_secrets() {
     let dir = TempDir::new("list").expect("temp dir");
     let receiver = MockReceiver::start(Vec::new(), 200).expect("receiver");
@@ -1132,4 +1327,155 @@ async fn corrupt_dynamic_state_keeps_static_and_refuses_writes() {
     .expect("rpc");
     assert_err(&add, "corrupt-state");
     assert_eq!(fs::read(&bad).expect("still there"), original);
+}
+
+struct PgCluster {
+    dir: PathBuf,
+    sock: PathBuf,
+    port: u16,
+    user: String,
+    dbname: String,
+    child: Option<Child>,
+}
+
+impl PgCluster {
+    fn start(label: &str) -> Self {
+        let dir = pg_temp_dir(label);
+        let data = dir.join("data");
+        let sock = pg_short_sock_dir();
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("LOGNAME"))
+            .unwrap_or_else(|_| "nixbuilder".into());
+        let initdb = pg_which("initdb").expect("initdb must be on PATH (PostgreSQL 18)");
+        let postgres = pg_which("postgres").expect("postgres must be on PATH (PostgreSQL 18)");
+        let initdb_log_path = dir.join("initdb.log");
+        let initdb_log = fs::File::create(&initdb_log_path).unwrap();
+        let status = Command::new(&initdb)
+            .arg("-D")
+            .arg(&data)
+            .arg("--auth=trust")
+            .arg("--auth-local=trust")
+            .arg("--encoding=UTF8")
+            .arg("--locale=C")
+            .arg("--no-sync")
+            .stdout(Stdio::from(initdb_log.try_clone().unwrap()))
+            .stderr(Stdio::from(initdb_log))
+            .status()
+            .unwrap();
+        if !status.success() {
+            let body = fs::read_to_string(&initdb_log_path).unwrap_or_default();
+            panic!("initdb failed: {status}\nlog:\n{body}");
+        }
+        let port = pg_free_port();
+        let log_path = dir.join("postgres.log");
+        let log = fs::File::create(&log_path).unwrap();
+        let child = Command::new(&postgres)
+            .arg("-D")
+            .arg(&data)
+            .arg("-k")
+            .arg(&sock)
+            .arg("-p")
+            .arg(port.to_string())
+            .arg("-c")
+            .arg("listen_addresses=")
+            .arg("-c")
+            .arg("fsync=off")
+            .arg("-c")
+            .arg("full_page_writes=off")
+            .arg("-c")
+            .arg("max_connections=20")
+            .arg("-c")
+            .arg("shared_buffers=16MB")
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(log))
+            .spawn()
+            .expect("spawn postgres");
+        let dbname = "surmount_bus".to_string();
+        let cluster = Self {
+            dir: dir.clone(),
+            sock,
+            port,
+            user: user.clone(),
+            dbname: dbname.clone(),
+            child: Some(child),
+        };
+        let mut last_err = String::new();
+        for _ in 0..200 {
+            match cluster.connect_admin() {
+                Ok(mut admin) => {
+                    admin
+                        .batch_execute(&format!("CREATE DATABASE {dbname}"))
+                        .unwrap();
+                    return cluster;
+                }
+                Err(e) => {
+                    last_err = format!("{e:?}");
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+        let log_body = fs::read_to_string(&log_path).unwrap_or_default();
+        panic!("postgres did not become ready: {last_err}\nlog:\n{log_body}");
+    }
+
+    fn connect_admin(&self) -> Result<Client, postgres::Error> {
+        let mut cfg = postgres::Config::new();
+        cfg.host(self.sock.to_str().unwrap());
+        cfg.port(self.port);
+        cfg.user(&self.user);
+        cfg.dbname("template1");
+        cfg.connect(NoTls)
+    }
+}
+
+impl Drop for PgCluster {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = fs::remove_dir_all(&self.dir);
+        let _ = fs::remove_dir_all(&self.sock);
+    }
+}
+
+fn pg_temp_dir(label: &str) -> PathBuf {
+    let seq = CLI_PG_DATA_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut p = std::env::temp_dir();
+    p.push(format!(
+        "bus-cli-pg-{}-{}-{}",
+        label,
+        std::process::id(),
+        seq
+    ));
+    fs::create_dir_all(&p).unwrap();
+    p
+}
+
+fn pg_short_sock_dir() -> PathBuf {
+    let n = CLI_PG_SOCK_SEQ.fetch_add(1, Ordering::Relaxed);
+    let p = PathBuf::from(format!("/tmp/dr{}s{}", std::process::id(), n));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
+    p
+}
+
+fn pg_free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn pg_which(bin: &str) -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("PATH") {
+        for dir in path.split(':') {
+            let p = Path::new(dir).join(bin);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
 }

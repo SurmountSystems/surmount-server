@@ -396,3 +396,73 @@ fn cold_backup_succeeds_on_fresh_scoped_dest() {
         "scoped dest must not grow a generation 85 path"
     );
 }
+
+#[test]
+fn cold_backup_refuses_historical_dated_subdirectory_without_deleting() {
+    let fx = setup("refuse-dated");
+    fs::remove_dir_all(&fx.dest).unwrap();
+    let dated = fx.dest.join("2026-12-12");
+    fs::create_dir_all(&dated).unwrap();
+    let keep_file = dated.join("keep");
+    fs::write(&keep_file, b"historical-keep\n").unwrap();
+
+    let out = run_cli_dest(&fx, &dated);
+    assert!(
+        !out.status.success(),
+        "dated historical dest must EXIT non-zero; status={:?} stdout={} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        keep_file.is_file(),
+        "2026-12-12 keep file must still be present at {}",
+        keep_file.display()
+    );
+    assert_eq!(
+        fs::read(&keep_file).unwrap(),
+        b"historical-keep\n",
+        "2026-12-12 keep file must not be deleted"
+    );
+    let rsync_log = log_text(&fx.rsync_log);
+    assert!(
+        rsync_log.is_empty(),
+        "rsync must not run when dest is a historical dated subdirectory: {rsync_log}"
+    );
+    let ctl = log_text(&fx.systemctl_log);
+    assert!(
+        ctl.is_empty(),
+        "systemctl must not run when dest is a historical dated subdirectory: {ctl}"
+    );
+}
+
+#[test]
+fn cold_backup_refuses_symlink_to_historical_dated_subdirectory() {
+    let fx = setup("refuse-symlink");
+    fs::remove_dir_all(&fx.dest).unwrap();
+    let dated = fx.dest.join("2026-12-12");
+    fs::create_dir_all(&dated).unwrap();
+    let keep_file = dated.join("keep");
+    fs::write(&keep_file, b"historical-keep\n").unwrap();
+    let link = fx.root.join("alias-to-2026-12-12");
+    std::os::unix::fs::symlink(&dated, &link).unwrap();
+
+    let out = run_cli_dest(&fx, &link);
+    assert!(
+        !out.status.success(),
+        "symlink to dated historical dest must EXIT non-zero; status={:?} stdout={} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read(&keep_file).unwrap(),
+        b"historical-keep\n",
+        "2026-12-12 keep file must not be deleted"
+    );
+    let rsync_log = log_text(&fx.rsync_log);
+    assert!(
+        rsync_log.is_empty(),
+        "rsync must not run when dest is a symlink to a historical dated subdirectory: {rsync_log}"
+    );
+}

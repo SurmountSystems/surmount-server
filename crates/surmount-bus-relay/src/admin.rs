@@ -211,6 +211,7 @@ impl Relay {
             "add" => self.admin_add(request).await,
             "remove" => self.admin_remove(request).await,
             "list" => self.admin_list().await,
+            "set-secret" => self.admin_set_secret(request).await,
             _ => err_json("schema"),
         }
     }
@@ -264,6 +265,37 @@ impl Relay {
             Ok(label) => {
                 eprintln!("surmount-bus-relay: admin op=remove label={label}");
                 json!({"ok": true, "op": "remove", "label": label})
+            }
+            Err(e) => err_json(e.as_str()),
+        }
+    }
+
+    async fn admin_set_secret(&self, request: AdminRequest) -> Value {
+        let key = match exclusive_key(
+            request.session_id.as_deref(),
+            request.session_title.as_deref(),
+        ) {
+            Ok(key) => key,
+            Err(e) => return err_json(e.as_str()),
+        };
+        if request.clear_secret
+            || request
+                .url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some()
+        {
+            return err_json("schema");
+        }
+        let Some(secret) = request.secret.as_deref().filter(|s| !s.is_empty()) else {
+            return err_json("schema");
+        };
+        let mut table = self.dynamic.write().await;
+        match table.set_secret(key, secret.as_bytes()) {
+            Ok(label) => {
+                eprintln!("surmount-bus-relay: admin op=set-secret label={label}");
+                json!({"ok": true, "op": "set-secret", "label": label})
             }
             Err(e) => err_json(e.as_str()),
         }

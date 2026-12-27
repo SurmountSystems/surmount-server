@@ -11,14 +11,19 @@ use std::net::IpAddr;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::AppConfig;
 use crate::mta_sts::{MtaStsMode, mta_sts_policy_hostname};
 use crate::redirect::{host_for_url_authority, status_hostname};
+
+#[path = "fleet_scanner_row.rs"]
+mod fleet_scanner_row;
 
 /// One named systems row the dashboard emits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -42,6 +47,24 @@ pub struct SystemsStatusPayload {
     /// Observed `SURMOUNT_SPLORA_REV`, or `absent` when the unit did not set it.
     pub splora_rev: String,
     pub systems: Vec<SystemsComponent>,
+    /// Public aggregate HA health only. Topology lives on the admin payload.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ha: Option<HaPublicHealth>,
+}
+
+/// Public aggregate health. No node, slot, epoch, lag, onions, or private services.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct HaPublicHealth {
+    pub healthy: bool,
+    pub stale: bool,
+}
+
+/// Admin HA JSON. Full topology, not the public dashboard payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminHaStatusPayload {
+    pub surface: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ha: Option<HaStatusSnapshot>,
 }
 
 /// Live or injected sample for one unit / HTTP check.
@@ -75,12 +98,400 @@ pub const DASHBOARD_UNITS: &[&str] = &[
     "surmount-arti-hidden-service.service",
     "sshd.service",
     "surmount-scram.service",
+    "surmount-fleet-scanner.service",
     "fail2ban.service",
     "splora-testnet3.service",
     "splora-testnet4.service",
     "splora-mutinynet.service",
     "splora-liquid.service",
 ];
+
+/// Shared Arti unit. Dropped from probes when HA is enabled (spec 6).
+pub const LEGACY_ARTI_UNIT: &str = "surmount-arti-hidden-service.service";
+
+/// Isolated public catalog Arti units (spec 4.2). Restricted services and
+/// Splora mainnet stay off the public dashboard.
+pub const HA_ARTI_DASHBOARD_UNITS: &[&str] = &[
+    "surmount-arti-mail-smtp.service",
+    "surmount-arti-mail-client.service",
+    "surmount-arti-mail-jmap.service",
+    "surmount-arti-heartwood-peer.service",
+    "surmount-arti-heartwood-http.service",
+    "surmount-arti-git-bolt.service",
+    "surmount-arti-splora-testnet3.service",
+    "surmount-arti-splora-testnet4.service",
+    "surmount-arti-splora-mutinynet.service",
+    "surmount-arti-splora-liquid.service",
+    "surmount-arti-directory.service",
+];
+
+/// Seconds after `generated_at` before a snapshot is marked stale.
+pub const HA_STALE_AFTER_SECS: i64 = 30;
+
+/// Default topology JSON. Tests may override with `SURMOUNT_HA_STATUS_SNAPSHOT`.
+pub const DEFAULT_HA_STATUS_SNAPSHOT: &str = "/run/surmount-ha/status.json";
+
+/// Default probe-sample JSON. Tests may override with `SURMOUNT_HA_PROBE_SAMPLES`.
+pub const DEFAULT_HA_PROBE_SAMPLES: &str = "/run/surmount-ha/probe-samples.json";
+
+/// Duplicated spec probe sample (status crate has no uptime-monitor dep).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ProbeSample {
+    #[serde(default)]
+    pub observer: String,
+    #[serde(default)]
+    pub node: String,
+    #[serde(default)]
+    pub service: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub observed_at: i64,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub latency_ms: u32,
+    #[serde(default)]
+    pub epoch: Option<u64>,
+    #[serde(default)]
+    pub slot: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub replication_lag_bytes: Option<u64>,
+    #[serde(default)]
+    pub replication_lag_ms: Option<u64>,
+    #[serde(default)]
+    pub uptime_seconds: Option<u64>,
+    #[serde(default)]
+    pub phase: Option<String>,
+    #[serde(default)]
+    pub availability_24h_ppm: Option<u32>,
+}
+
+/// One HA service row. Private topology stays on the admin surface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct HaServiceStatus {
+    pub service: String,
+    pub node: String,
+    pub role: String,
+    pub slot: String,
+    pub epoch: u64,
+    pub phase: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replication_lag_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replication_lag_ms: Option<u64>,
+    pub uptime_seconds: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub availability_24h_ppm: Option<u32>,
+    pub healthy: bool,
+    pub stale: bool,
+}
+
+/// Cached HA view for HTML and JSON. T7 refreshes this in the background.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct HaStatusSnapshot {
+    pub generated_at: i64,
+    pub active_node: String,
+    pub epoch: u64,
+    pub phase: String,
+    /// Active blue/green slot (spec SlotColor snake_case).
+    pub slot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replication_lag_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replication_lag_ms: Option<u64>,
+    pub uptime_seconds: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub availability_24h_ppm: Option<u32>,
+    pub stale: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<HaServiceStatus>,
+}
+
+fn ha_snapshot_cache() -> &'static Mutex<Option<HaStatusSnapshot>> {
+    static CACHE: Mutex<Option<HaStatusSnapshot>> = Mutex::new(None);
+    &CACHE
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// `SURMOUNT_HA_ENABLED=1` or `true`. Default off so existing rows stay shared.
+pub fn ha_enabled() -> bool {
+    match std::env::var("SURMOUNT_HA_ENABLED") {
+        Ok(v) => {
+            let t = v.trim();
+            t == "1" || t.eq_ignore_ascii_case("true")
+        }
+        Err(_) => false,
+    }
+}
+
+/// Probe list. When HA is enabled, drop the shared Arti unit and add isolated
+/// per-service units. Does not send public writes to an inactive slot.
+pub fn dashboard_units(ha_enabled: bool) -> Vec<&'static str> {
+    if !ha_enabled {
+        return DASHBOARD_UNITS.to_vec();
+    }
+    DASHBOARD_UNITS
+        .iter()
+        .copied()
+        .filter(|u| *u != LEGACY_ARTI_UNIT)
+        .chain(HA_ARTI_DASHBOARD_UNITS.iter().copied())
+        .collect()
+}
+
+/// Mark a snapshot stale after 30 seconds. Stale rows are not healthy.
+pub fn mark_ha_snapshot_stale(mut snap: HaStatusSnapshot, now_unix: i64) -> HaStatusSnapshot {
+    snap.stale = now_unix.saturating_sub(snap.generated_at) > HA_STALE_AFTER_SECS;
+    if snap.stale {
+        for s in &mut snap.services {
+            s.healthy = false;
+            s.stale = true;
+        }
+    }
+    snap
+}
+
+/// Install or clear the cached snapshot. Status requests never hit PostgreSQL.
+pub fn install_ha_snapshot(snap: Option<HaStatusSnapshot>) {
+    *ha_snapshot_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = snap;
+}
+
+/// Cached snapshot with stale bit applied. None when HA status is off.
+pub fn cached_ha_snapshot() -> Option<HaStatusSnapshot> {
+    ha_snapshot_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .map(|s| mark_ha_snapshot_stale(s, unix_now()))
+}
+
+fn probe_path_is_private(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    p.contains("onion")
+        || p.contains("restricted")
+        || p.contains("admin")
+        || p.contains("replication")
+}
+
+fn service_is_private(service: &str) -> bool {
+    let s = service.to_ascii_lowercase();
+    s.contains(".onion")
+        || s.contains("restricted")
+        || s.contains("admin")
+        || s.contains("replication")
+}
+
+fn ha_service_is_public(s: &HaServiceStatus) -> bool {
+    !service_is_private(&s.service) && !s.role.eq_ignore_ascii_case("private")
+}
+
+/// Public aggregate from a cached snapshot. No topology fields.
+pub fn public_ha_health(snap: &HaStatusSnapshot) -> HaPublicHealth {
+    let public: Vec<&HaServiceStatus> = snap
+        .services
+        .iter()
+        .filter(|s| ha_service_is_public(s))
+        .collect();
+    let healthy = if snap.stale {
+        false
+    } else if public.is_empty() {
+        true
+    } else {
+        public.iter().all(|s| s.healthy)
+    };
+    HaPublicHealth {
+        healthy,
+        stale: snap.stale,
+    }
+}
+
+/// Derive a cached snapshot from probe samples. Never queries PostgreSQL.
+pub fn ha_snapshot_from_probe_samples(
+    samples: &[ProbeSample],
+    now: i64,
+) -> Option<HaStatusSnapshot> {
+    if samples.is_empty() {
+        return None;
+    }
+    let mut ordered: Vec<&ProbeSample> = samples.iter().collect();
+    ordered.sort_by_key(|s| s.observed_at);
+    let latest = *ordered.last()?;
+    let generated_at = latest.observed_at;
+
+    let mut epoch = 0u64;
+    let mut slot = String::new();
+    let mut active_node = String::new();
+    let mut phase = String::from("stable_primary");
+    let mut replication_lag_bytes = None;
+    let mut replication_lag_ms = None;
+    let mut uptime_seconds = 0u64;
+    let mut availability_24h_ppm = None;
+    for s in &ordered {
+        if !s.node.is_empty() {
+            active_node = s.node.clone();
+        }
+        if let Some(e) = s.epoch {
+            epoch = e;
+        }
+        if let Some(ref sl) = s.slot {
+            slot = sl.clone();
+        }
+        if let Some(ref p) = s.phase {
+            phase = p.clone();
+        }
+        if s.replication_lag_bytes.is_some() {
+            replication_lag_bytes = s.replication_lag_bytes;
+        }
+        if s.replication_lag_ms.is_some() {
+            replication_lag_ms = s.replication_lag_ms;
+        } else if s.service == "replication" || s.path.contains("replication") {
+            replication_lag_ms = Some(s.latency_ms as u64);
+        }
+        if let Some(u) = s.uptime_seconds {
+            uptime_seconds = u;
+        }
+        if s.availability_24h_ppm.is_some() {
+            availability_24h_ppm = s.availability_24h_ppm;
+        }
+    }
+    if availability_24h_ppm.is_none() {
+        let window_start = now.saturating_sub(86_400);
+        let in_window: Vec<&ProbeSample> = samples
+            .iter()
+            .filter(|s| s.observed_at >= window_start)
+            .collect();
+        if !in_window.is_empty() {
+            let ok = in_window.iter().filter(|s| s.ok).count() as u64;
+            availability_24h_ppm = Some(((ok * 1_000_000) / in_window.len() as u64) as u32);
+        }
+    }
+
+    let services = ordered
+        .iter()
+        .map(|s| HaServiceStatus {
+            service: s.service.clone(),
+            node: s.node.clone(),
+            role: if probe_path_is_private(&s.path) || service_is_private(&s.service) {
+                "private".into()
+            } else {
+                "public".into()
+            },
+            slot: s.slot.clone().unwrap_or_else(|| slot.clone()),
+            epoch: s.epoch.unwrap_or(epoch),
+            phase: s.phase.clone().unwrap_or_else(|| phase.clone()),
+            replication_lag_bytes: s.replication_lag_bytes.or(replication_lag_bytes),
+            replication_lag_ms: s.replication_lag_ms.or(replication_lag_ms),
+            uptime_seconds: s.uptime_seconds.unwrap_or(uptime_seconds),
+            availability_24h_ppm,
+            healthy: s.ok && now.saturating_sub(s.observed_at) <= HA_STALE_AFTER_SECS,
+            stale: now.saturating_sub(s.observed_at) > HA_STALE_AFTER_SECS,
+        })
+        .collect();
+
+    Some(HaStatusSnapshot {
+        generated_at,
+        active_node,
+        epoch,
+        phase,
+        slot,
+        replication_lag_bytes,
+        replication_lag_ms,
+        uptime_seconds,
+        availability_24h_ppm,
+        stale: false,
+        services,
+    })
+}
+
+fn read_probe_samples_from_disk() -> Option<Vec<ProbeSample>> {
+    let path = std::env::var("SURMOUNT_HA_PROBE_SAMPLES")
+        .unwrap_or_else(|_| DEFAULT_HA_PROBE_SAMPLES.to_string());
+    let text = std::fs::read_to_string(&path).ok()?;
+    serde_json::from_str::<Vec<ProbeSample>>(&text).ok()
+}
+
+fn refresh_ha_snapshot_from_disk() {
+    let path = std::env::var("SURMOUNT_HA_STATUS_SNAPSHOT")
+        .unwrap_or_else(|_| DEFAULT_HA_STATUS_SNAPSHOT.to_string());
+    let Some(text) = std::fs::read_to_string(&path).ok() else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_str::<HaStatusSnapshot>(&text) else {
+        return;
+    };
+    install_ha_snapshot(Some(mark_ha_snapshot_stale(parsed, unix_now())));
+}
+
+/// Probe samples win when present. Topology JSON is the fallback. Never PG.
+fn refresh_ha_snapshot() {
+    let now = unix_now();
+    if let Some(samples) = read_probe_samples_from_disk() {
+        if let Some(derived) = ha_snapshot_from_probe_samples(&samples, now) {
+            install_ha_snapshot(Some(mark_ha_snapshot_stale(derived, now)));
+            return;
+        }
+    }
+    refresh_ha_snapshot_from_disk();
+}
+
+/// Background HA snapshot refresh. T7 calls this from `main.rs`.
+/// Never queries the database on a status page request.
+pub fn start_ha_status(config: &crate::config::AppConfig) -> tokio::task::JoinHandle<()> {
+    let _primary = config.primary_domain.clone();
+    tokio::spawn(async move {
+        let _ = _primary;
+        loop {
+            refresh_ha_snapshot();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    })
+}
+
+/// Cached admin payload. Status requests never hit PostgreSQL.
+pub fn admin_ha_status_payload() -> AdminHaStatusPayload {
+    AdminHaStatusPayload {
+        surface: "ha_admin",
+        ha: cached_ha_snapshot(),
+    }
+}
+
+fn ha_arti_inventory_rows() -> Vec<SystemsInventoryItem> {
+    HA_ARTI_DASHBOARD_UNITS
+        .iter()
+        .map(|unit| {
+            let id: &'static str = match *unit {
+                "surmount-arti-mail-smtp.service" => "arti-mail-smtp",
+                "surmount-arti-mail-client.service" => "arti-mail-client",
+                "surmount-arti-mail-jmap.service" => "arti-mail-jmap",
+                "surmount-arti-heartwood-peer.service" => "arti-heartwood-peer",
+                "surmount-arti-heartwood-http.service" => "arti-heartwood-http",
+                "surmount-arti-git-bolt.service" => "arti-git-bolt",
+                "surmount-arti-splora-testnet3.service" => "arti-splora-testnet3",
+                "surmount-arti-splora-testnet4.service" => "arti-splora-testnet4",
+                "surmount-arti-splora-mutinynet.service" => "arti-splora-mutinynet",
+                "surmount-arti-splora-liquid.service" => "arti-splora-liquid",
+                "surmount-arti-directory.service" => "arti-directory",
+                _ => "arti",
+            };
+            SystemsInventoryItem {
+                id,
+                role: "hidden service",
+                unit: Some(*unit),
+                href: None,
+            }
+        })
+        .collect()
+}
 
 /// Ordinary English status from listen result, ActiveState / SubState, or HTTP.
 ///
@@ -358,7 +769,7 @@ pub fn systems_status_inventory(config: &AppConfig) -> Vec<SystemsInventoryItem>
     let splora_testnet4 = https_public_href(&portal, "/testnet4/");
     let splora_mutinynet = https_public_href(&portal, "/mutinynet/");
     let splora_liquid = https_public_href(&portal, "/liquid/");
-    vec![
+    let mut items = vec![
         SystemsInventoryItem {
             id: "mail",
             role: "mail",
@@ -404,7 +815,7 @@ pub fn systems_status_inventory(config: &AppConfig) -> Vec<SystemsInventoryItem>
         SystemsInventoryItem {
             id: "arti",
             role: "hidden service",
-            unit: Some("surmount-arti-hidden-service.service"),
+            unit: Some(LEGACY_ARTI_UNIT),
             href: None,
         },
         SystemsInventoryItem {
@@ -450,12 +861,23 @@ pub fn systems_status_inventory(config: &AppConfig) -> Vec<SystemsInventoryItem>
             href: None,
         },
         SystemsInventoryItem {
+            id: "fleet-scanner",
+            role: "fleet-probe ingest",
+            unit: Some("surmount-fleet-scanner.service"),
+            href: None,
+        },
+        SystemsInventoryItem {
             id: "fail2ban",
             role: "intrusion prevention",
             unit: Some("fail2ban.service"),
             href: None,
         },
-    ]
+    ];
+    if ha_enabled() {
+        items.retain(|i| i.unit != Some(LEGACY_ARTI_UNIT));
+        items.extend(ha_arti_inventory_rows());
+    }
+    items
 }
 
 /// Build the payload from config, formatted uptime, and unit/HTTP samples.
@@ -501,6 +923,7 @@ pub fn systems_status_from_probes(
         uptime: uptime.to_string(),
         splora_rev,
         systems,
+        ha: cached_ha_snapshot().as_ref().map(public_ha_health),
     }
 }
 
@@ -544,7 +967,7 @@ fn live_unit_probes() -> BTreeMap<String, ComponentProbe> {
         "LoadState",
         "--no-pager",
     ]);
-    cmd.args(DASHBOARD_UNITS);
+    cmd.args(dashboard_units(ha_enabled()));
     match cmd.output() {
         Ok(out) => parse_systemctl_show(&String::from_utf8_lossy(&out.stdout)),
         Err(_) => BTreeMap::new(),
@@ -553,14 +976,37 @@ fn live_unit_probes() -> BTreeMap<String, ComponentProbe> {
 
 /// Build the payload the status Host handler actually emits.
 pub fn systems_status_from_config(config: &AppConfig) -> SystemsStatusPayload {
+    // Keep `start_ha_status` live until T7 wires it from main.rs. Do not spawn
+    // here: this function is sync and tests call it without a Tokio runtime.
+    let _ha_status_entry: fn(&AppConfig) -> tokio::task::JoinHandle<()> = start_ha_status;
+    let _ = _ha_status_entry;
     let mut probes = live_unit_probes();
     annotate_splora_listen(config, &mut probes);
     systems_status_from_probes(config, &read_host_uptime(), &probes)
 }
 
 /// Serve HTML dashboard, JSON (`/status.json` or Accept), or closed 404.
+/// `/admin` and `/admin.json` are the admin HA surface (topology).
 pub fn serve_systems_status(config: &AppConfig, path: &str, accept: Option<&str>) -> Response {
     let path_only = path.split('?').next().unwrap_or(path);
+    if path_only == "/admin.json" {
+        let body = serde_json::to_string(&admin_ha_status_payload())
+            .unwrap_or_else(|_| r#"{"surface":"ha_admin"}"#.into());
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+            body,
+        )
+            .into_response();
+    }
+    if path_only == "/admin" {
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            render_admin_ha_status_html(cached_ha_snapshot().as_ref()),
+        )
+            .into_response();
+    }
     let payload = systems_status_from_config(config);
     let want_json = path_only == "/status.json"
         || (path_only == "/"
@@ -602,6 +1048,77 @@ fn linked_text(text: &str, href: Option<&str>) -> String {
     }
 }
 
+/// Public HA line: aggregate health only. No node, slot, epoch, lag, or onions.
+fn render_public_ha_status_fragment(ha: Option<&HaPublicHealth>) -> String {
+    let Some(ha) = ha else {
+        return String::new();
+    };
+    let stale = if ha.stale { "true" } else { "false" };
+    let healthy = if ha.healthy { "true" } else { "false" };
+    let body = if ha.stale {
+        "Public services: status data is stale."
+    } else if ha.healthy {
+        "Public services are healthy."
+    } else {
+        "Public services are degraded."
+    };
+    format!(
+        "<p class=\"ha-status\" data-ha-healthy=\"{healthy}\" data-ha-stale=\"{stale}\">{body}</p>\n"
+    )
+}
+
+/// Admin HA line: node, slot, epoch, lag, process uptime, 24-hour availability.
+fn render_admin_ha_status_fragment(ha: Option<&HaStatusSnapshot>) -> String {
+    let Some(ha) = ha else {
+        return String::new();
+    };
+    let slot = html_escape(&ha.slot);
+    let epoch = ha.epoch;
+    let node = html_escape(&ha.active_node);
+    let phase = html_escape(&ha.phase);
+    let stale = if ha.stale { "true" } else { "false" };
+    let lag = match (ha.replication_lag_bytes, ha.replication_lag_ms) {
+        (Some(b), Some(ms)) => format!(" Replication lag {b} bytes, {ms} ms."),
+        (Some(b), None) => format!(" Replication lag {b} bytes."),
+        (None, Some(ms)) => format!(" Replication lag {ms} ms."),
+        (None, None) => String::new(),
+    };
+    let avail = ha
+        .availability_24h_ppm
+        .map(|p| format!(" 24-hour availability {p} ppm."))
+        .unwrap_or_default();
+    let proc_up = html_escape(&format_uptime_seconds(ha.uptime_seconds as f64));
+    let stale_note = if ha.stale {
+        " Status data is stale."
+    } else {
+        ""
+    };
+    format!(
+        "<p class=\"ha-status\" data-ha-slot=\"{slot}\" data-ha-epoch=\"{epoch}\" \
+data-ha-node=\"{node}\" data-ha-phase=\"{phase}\" data-ha-stale=\"{stale}\">\
+Active slot {slot}. Epoch {epoch}. Node {node}.{lag} Process uptime {proc_up}.{avail}{stale_note}</p>\n"
+    )
+}
+
+/// Admin HTML page. Topology stays off the public dashboard.
+pub fn render_admin_ha_status_html(ha: Option<&HaStatusSnapshot>) -> String {
+    let fragment = render_admin_ha_status_fragment(ha);
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en" data-surface="ha-admin">
+<head>
+<meta charset="utf-8"/>
+<meta name="robots" content="noindex"/>
+<title>Surmount HA admin</title>
+</head>
+<body data-surface="ha-admin">
+<h1>HA admin</h1>
+{fragment}</body>
+</html>
+"#
+    )
+}
+
 /// Public HTML dashboard. Named systems fields appear in the body.
 pub fn render_systems_status_html(payload: &SystemsStatusPayload) -> String {
     let host = html_escape(&payload.host);
@@ -618,6 +1135,7 @@ pub fn render_systems_status_html(payload: &SystemsStatusPayload) -> String {
     let splora_rev = html_escape(&payload.splora_rev);
     let splora_state = html_escape(crate::splora_pin::classify(&payload.splora_rev));
     let splora_line = html_escape(&crate::splora_pin::status_line(&payload.splora_rev));
+    let ha_line = render_public_ha_status_fragment(payload.ha.as_ref());
     let mut rows = String::new();
     for c in &payload.systems {
         let name = html_escape(&c.name);
@@ -683,7 +1201,7 @@ footer {{ padding: 1rem; color: var(--muted); font-size: 0.75rem; }}
 <p class="host">{host_link}</p>
 <p>Primary domain {primary_link}. Public systems dashboard on the Axum HTTPS edge. Not the operator console.</p>
 <p class="uptime">Host uptime {uptime}.</p>
-<p class="splora-pin" data-splora-rev="{splora_rev}" data-splora-pin="{splora_state}">{splora_line}</p>
+{ha_line}<p class="splora-pin" data-splora-rev="{splora_rev}" data-splora-pin="{splora_state}">{splora_line}</p>
 <table>
 <thead><tr><th>system</th><th>role</th><th>status</th></tr></thead>
 <tbody>
@@ -994,6 +1512,18 @@ Id=sshd.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\n",
         assert_eq!(show["sshd.service"].active_state, "failed");
     }
 
+    /// Named contract: inventory names the fleet-scanner row.
+    #[test]
+    fn systems_status_inventory_lists_fleet_scanner() {
+        let cfg = AppConfig::example_test();
+        let items = systems_status_inventory(&cfg);
+        let ids: Vec<&str> = items.iter().map(|i| i.id).collect();
+        assert!(
+            ids.contains(&"fleet-scanner"),
+            "inventory must name fleet-scanner; got {ids:?}"
+        );
+    }
+
     /// Named contract: unit active and socket absent is not Up.
     ///
     /// The page's up word is "running". The existing not-up word for a
@@ -1263,5 +1793,337 @@ Id=sshd.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\n",
 
         let _ = join.join();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn sample_ha_snapshot(generated_at: i64) -> HaStatusSnapshot {
+        HaStatusSnapshot {
+            generated_at,
+            active_node: "surmount-1".into(),
+            epoch: 7,
+            phase: "stable_primary".into(),
+            slot: "blue".into(),
+            replication_lag_bytes: Some(128),
+            replication_lag_ms: Some(12),
+            uptime_seconds: 45,
+            availability_24h_ppm: Some(999_000),
+            stale: false,
+            services: vec![
+                HaServiceStatus {
+                    service: "mail".into(),
+                    node: "surmount-1".into(),
+                    role: "public".into(),
+                    slot: "blue".into(),
+                    epoch: 7,
+                    phase: "stable_primary".into(),
+                    replication_lag_bytes: Some(128),
+                    replication_lag_ms: Some(12),
+                    uptime_seconds: 45,
+                    availability_24h_ppm: Some(999_000),
+                    healthy: true,
+                    stale: false,
+                },
+                HaServiceStatus {
+                    service: "restricted-admin".into(),
+                    node: "surmount-2".into(),
+                    role: "private".into(),
+                    slot: "green".into(),
+                    epoch: 7,
+                    phase: "stable_primary".into(),
+                    replication_lag_bytes: Some(128),
+                    replication_lag_ms: Some(12),
+                    uptime_seconds: 45,
+                    availability_24h_ppm: Some(999_000),
+                    healthy: true,
+                    stale: false,
+                },
+            ],
+        }
+    }
+
+    async fn response_text(resp: Response) -> String {
+        let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    /// Named dest alias: admin HTML/JSON render the active slot and epoch.
+    /// Public HTML hides topology; HA fields stay on the admin surface.
+    #[tokio::test]
+    async fn status_renders_active_slot_and_epoch() {
+        let cfg = AppConfig::example_test();
+        let handle = start_ha_status(&cfg);
+        handle.abort();
+        let _ = handle.await;
+
+        install_ha_snapshot(Some(sample_ha_snapshot(unix_now())));
+
+        let cached = cached_ha_snapshot().expect("ha snapshot in cache");
+        assert_eq!(cached.slot, "blue");
+        assert_eq!(cached.epoch, 7);
+        assert!(!cached.stale, "fresh snapshot must not be stale");
+
+        let admin_html_resp = serve_systems_status(&cfg, "/admin", None);
+        assert_eq!(admin_html_resp.status(), StatusCode::OK);
+        let html = response_text(admin_html_resp).await;
+        assert!(
+            html.contains("data-ha-slot=\"blue\""),
+            "admin HTML must render active slot: {html}"
+        );
+        assert!(
+            html.contains("data-ha-epoch=\"7\""),
+            "admin HTML must render epoch: {html}"
+        );
+        assert!(
+            html.contains("Active slot blue."),
+            "admin HTML must show slot in English: {html}"
+        );
+        assert!(
+            html.contains("Epoch 7."),
+            "admin HTML must show epoch in English: {html}"
+        );
+
+        let admin_json_resp = serve_systems_status(&cfg, "/admin.json", None);
+        assert_eq!(admin_json_resp.status(), StatusCode::OK);
+        let json: serde_json::Value =
+            serde_json::from_str(&response_text(admin_json_resp).await).expect("admin json");
+        assert_eq!(json["ha"]["slot"], "blue");
+        assert_eq!(json["ha"]["epoch"], 7);
+
+        let ha_units = dashboard_units(true);
+        assert!(
+            !ha_units.contains(&LEGACY_ARTI_UNIT),
+            "HA probes must drop the shared Arti unit: {ha_units:?}"
+        );
+        assert!(
+            ha_units
+                .iter()
+                .any(|u| *u == "surmount-arti-mail-smtp.service"),
+            "HA probes must include isolated catalog units: {ha_units:?}"
+        );
+        assert!(
+            dashboard_units(false).contains(&LEGACY_ARTI_UNIT),
+            "non-HA probes keep the shared Arti unit"
+        );
+
+        install_ha_snapshot(None);
+    }
+
+    /// Spec 10: admin JSON and HTML contain node, slot, epoch, lag, uptime, 24h availability.
+    #[tokio::test]
+    async fn status_reports_node_slot_epoch_lag_uptime() {
+        let cfg = AppConfig::example_test();
+        let now = unix_now();
+        let samples = vec![ProbeSample {
+            observer: "surmount-witness".into(),
+            node: "surmount-1".into(),
+            service: "mail".into(),
+            path: "external-clearnet".into(),
+            observed_at: now,
+            ok: true,
+            latency_ms: 12,
+            epoch: Some(7),
+            slot: Some("blue".into()),
+            detail: None,
+            replication_lag_bytes: Some(128),
+            replication_lag_ms: Some(12),
+            uptime_seconds: Some(45),
+            phase: Some("stable_primary".into()),
+            availability_24h_ppm: Some(999_000),
+        }];
+        let derived = ha_snapshot_from_probe_samples(&samples, now).expect("derive from samples");
+        assert_eq!(derived.active_node, "surmount-1");
+        assert_eq!(derived.slot, "blue");
+        assert_eq!(derived.epoch, 7);
+        assert_eq!(derived.replication_lag_bytes, Some(128));
+        assert_eq!(derived.replication_lag_ms, Some(12));
+        assert_eq!(derived.uptime_seconds, 45);
+        assert_eq!(derived.availability_24h_ppm, Some(999_000));
+
+        let samples_path = std::env::temp_dir().join(format!(
+            "surmount-ha-probe-samples-{}-{now}.json",
+            std::process::id()
+        ));
+        std::fs::write(
+            &samples_path,
+            serde_json::to_vec(&samples).expect("samples json"),
+        )
+        .expect("write probe samples");
+        // SAFETY: dest `--exact` runs this test alone; env is restored below.
+        unsafe {
+            std::env::set_var("SURMOUNT_HA_PROBE_SAMPLES", &samples_path);
+        }
+        refresh_ha_snapshot();
+        unsafe {
+            std::env::remove_var("SURMOUNT_HA_PROBE_SAMPLES");
+        }
+        let _ = std::fs::remove_file(&samples_path);
+
+        let html = response_text(serve_systems_status(&cfg, "/admin", None)).await;
+        assert!(html.contains("data-ha-node=\"surmount-1\""), "{html}");
+        assert!(html.contains("data-ha-slot=\"blue\""), "{html}");
+        assert!(html.contains("data-ha-epoch=\"7\""), "{html}");
+        assert!(html.contains("Node surmount-1."), "{html}");
+        assert!(html.contains("Active slot blue."), "{html}");
+        assert!(html.contains("Epoch 7."), "{html}");
+        assert!(html.contains("Replication lag 128 bytes, 12 ms."), "{html}");
+        assert!(html.contains("Process uptime"), "{html}");
+        assert!(html.contains("24-hour availability 999000 ppm."), "{html}");
+
+        let json: serde_json::Value = serde_json::from_str(
+            &response_text(serve_systems_status(&cfg, "/admin.json", None)).await,
+        )
+        .expect("admin json");
+        assert_eq!(json["ha"]["active_node"], "surmount-1");
+        assert_eq!(json["ha"]["slot"], "blue");
+        assert_eq!(json["ha"]["epoch"], 7);
+        assert_eq!(json["ha"]["replication_lag_bytes"], 128);
+        assert_eq!(json["ha"]["replication_lag_ms"], 12);
+        assert_eq!(json["ha"]["uptime_seconds"], 45);
+        assert_eq!(json["ha"]["availability_24h_ppm"], 999_000);
+        assert_eq!(json["ha"]["stale"], false);
+
+        install_ha_snapshot(None);
+    }
+
+    /// Spec 10: public HTML/JSON omit private onions, nodes, epochs, lag, private services.
+    #[tokio::test]
+    async fn status_public_surface_hides_private_topology() {
+        let cfg = AppConfig::example_test();
+        let mut snap = sample_ha_snapshot(unix_now());
+        snap.services.push(HaServiceStatus {
+            service: "privatenodeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion".into(),
+            node: "surmount-2".into(),
+            role: "private".into(),
+            slot: "green".into(),
+            epoch: 7,
+            phase: "stable_primary".into(),
+            replication_lag_bytes: Some(128),
+            replication_lag_ms: Some(12),
+            uptime_seconds: 45,
+            availability_24h_ppm: Some(999_000),
+            healthy: true,
+            stale: false,
+        });
+        install_ha_snapshot(Some(snap));
+
+        let public_html = response_text(serve_systems_status(&cfg, "/", None)).await;
+        assert!(
+            !public_html.contains("surmount-1"),
+            "public HTML must hide node: {public_html}"
+        );
+        assert!(
+            !public_html.contains("surmount-2"),
+            "public HTML must hide peer node: {public_html}"
+        );
+        assert!(
+            !public_html.contains("data-ha-slot"),
+            "public HTML must hide slot: {public_html}"
+        );
+        assert!(
+            !public_html.contains("data-ha-epoch"),
+            "public HTML must hide epoch: {public_html}"
+        );
+        assert!(
+            !public_html.contains("Active slot"),
+            "public HTML must hide slot English: {public_html}"
+        );
+        assert!(
+            !public_html.contains("Epoch 7"),
+            "public HTML must hide epoch English: {public_html}"
+        );
+        assert!(
+            !public_html.contains("Replication lag"),
+            "public HTML must hide lag: {public_html}"
+        );
+        assert!(
+            !public_html.contains(".onion"),
+            "public HTML must hide onions: {public_html}"
+        );
+        assert!(
+            !public_html.contains("restricted-admin"),
+            "public HTML must hide private services: {public_html}"
+        );
+
+        let public_json: serde_json::Value = serde_json::from_str(
+            &response_text(serve_systems_status(&cfg, "/status.json", None)).await,
+        )
+        .expect("public json");
+        assert!(public_json["ha"]["active_node"].is_null());
+        assert!(public_json["ha"]["slot"].is_null());
+        assert!(public_json["ha"]["epoch"].is_null());
+        assert!(public_json["ha"]["replication_lag_bytes"].is_null());
+        assert!(public_json["ha"]["replication_lag_ms"].is_null());
+        assert!(
+            public_json["ha"].get("services").is_none(),
+            "public JSON must omit HA services: {}",
+            public_json["ha"]
+        );
+        let public_text = public_json.to_string();
+        assert!(
+            !public_text.contains(".onion"),
+            "public JSON must hide onions: {public_text}"
+        );
+        assert!(
+            !public_text.contains("restricted-admin"),
+            "public JSON must hide private services: {public_text}"
+        );
+        assert!(
+            !public_text.contains("surmount-1"),
+            "public JSON must hide node: {public_text}"
+        );
+
+        install_ha_snapshot(None);
+    }
+
+    /// Spec 10: data older than 30 seconds is marked stale, not healthy.
+    #[tokio::test]
+    async fn status_marks_stale_snapshot() {
+        let cfg = AppConfig::example_test();
+        let now = unix_now();
+        let mut snap = sample_ha_snapshot(now.saturating_sub(HA_STALE_AFTER_SECS + 1));
+        snap.stale = false;
+        for s in &mut snap.services {
+            s.healthy = true;
+            s.stale = false;
+        }
+        install_ha_snapshot(Some(snap));
+
+        let cached = cached_ha_snapshot().expect("stale snapshot");
+        assert!(cached.stale, "snapshot older than 30s must be stale");
+        assert!(
+            cached.services.iter().all(|s| !s.healthy && s.stale),
+            "stale rows must not report healthy: {:?}",
+            cached.services
+        );
+
+        let public_html = response_text(serve_systems_status(&cfg, "/", None)).await;
+        assert!(
+            public_html.to_ascii_lowercase().contains("stale"),
+            "public HTML must show stale: {public_html}"
+        );
+        let public_json: serde_json::Value = serde_json::from_str(
+            &response_text(serve_systems_status(&cfg, "/status.json", None)).await,
+        )
+        .expect("public json");
+        assert_eq!(public_json["ha"]["stale"], true);
+        assert_ne!(public_json["ha"]["healthy"], true);
+
+        let admin_html = response_text(serve_systems_status(&cfg, "/admin", None)).await;
+        assert!(
+            admin_html.to_ascii_lowercase().contains("stale"),
+            "admin HTML must show stale: {admin_html}"
+        );
+        let admin_json: serde_json::Value = serde_json::from_str(
+            &response_text(serve_systems_status(&cfg, "/admin.json", None)).await,
+        )
+        .expect("admin json");
+        assert_eq!(admin_json["ha"]["stale"], true);
+
+        install_ha_snapshot(Some(sample_ha_snapshot(now)));
+        let fresh = cached_ha_snapshot().expect("fresh snapshot");
+        assert!(!fresh.stale, "fresh snapshot must not be stale");
+
+        install_ha_snapshot(None);
     }
 }

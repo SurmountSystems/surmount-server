@@ -8,6 +8,8 @@ pub const USAGE: &str = r#"Usage:
   surmount-deploy-host --help
   surmount-deploy-host --target HOST [options]
   surmount-deploy-host --dry-run --target HOST [options]
+  surmount-deploy-host ha-bootstrap --config FILE [--dry-run]
+  surmount-deploy-host production-disk provision|preflight|admit [--image PATH] [--mount PATH] [--size-gib N] [--dry-run]
 
 Operator-driven deploy for flake attr #mail-vps (alias #surmount-mail).
 Never commits host-local material. Never embeds real host IPs or keys.
@@ -289,4 +291,85 @@ pub fn validate_secrets_kind(kind: &str) -> Result<(), ToolError> {
             "unknown or unsupported secrets-require-kind={kind}"
         )))
     }
+}
+
+pub const BLUE_GREEN_USAGE: &str = r#"Usage:
+  surmount-deploy-host blue-green --commit <id> --services <list> [--dry-run]
+                                  [--host-arch x86-64-v3|x86-64-v4]
+                                  [--artifact-arch x86-64-v3|x86-64-v4]
+
+Stage the inactive slot, probe readiness, then switch. A failed candidate
+never replaces the active slot. Dry run verifies and prints a plan; it does
+not activate, mint keys, or change DNS.
+"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlueGreenOpts {
+    pub commit: String,
+    pub services: Vec<String>,
+    pub dry_run: bool,
+    pub host_arch: Option<String>,
+    pub artifact_arch: Option<String>,
+}
+
+pub fn parse_blue_green_args(args: &[String]) -> Result<BlueGreenOpts, ToolError> {
+    let mut commit = None;
+    let mut services = Vec::new();
+    let mut dry_run = false;
+    let mut host_arch = None;
+    let mut artifact_arch = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-h" | "--help" => {
+                return Err(ToolError::fail(BLUE_GREEN_USAGE.trim().to_string()));
+            }
+            "--dry-run" => {
+                dry_run = true;
+                i += 1;
+            }
+            "--commit" => {
+                commit = Some(take_value(args, &mut i, "--commit")?);
+            }
+            "--services" => {
+                let v = take_value(args, &mut i, "--services")?;
+                for part in v.split(',') {
+                    let name = part.trim();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    crate::paths::assert_safe_token("blue-green service", name)?;
+                    services.push(name.to_string());
+                }
+            }
+            "--host-arch" => {
+                host_arch = Some(take_value(args, &mut i, "--host-arch")?);
+            }
+            "--artifact-arch" => {
+                artifact_arch = Some(take_value(args, &mut i, "--artifact-arch")?);
+            }
+            other => {
+                return Err(ToolError::fail(format!(
+                    "blue-green: unknown argument {other} (try --help)"
+                )));
+            }
+        }
+    }
+    let Some(commit) = commit else {
+        return Err(ToolError::fail(
+            "blue-green: --commit <40-character git object id> is required",
+        ));
+    };
+    if services.is_empty() {
+        return Err(ToolError::fail(
+            "blue-green: --services needs at least one service name",
+        ));
+    }
+    Ok(BlueGreenOpts {
+        commit,
+        services,
+        dry_run,
+        host_arch,
+        artifact_arch,
+    })
 }

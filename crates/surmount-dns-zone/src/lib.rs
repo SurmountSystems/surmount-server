@@ -5,8 +5,11 @@
 
 pub mod cred;
 pub mod dnssec;
+pub mod ha;
 pub mod hostname;
+pub mod namecheap_switcher;
 pub mod run;
 pub mod zone;
 
+pub use namecheap_switcher::NamecheapDnsSwitcher;
 pub use run::{USAGE, run};

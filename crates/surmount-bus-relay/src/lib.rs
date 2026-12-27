@@ -7,14 +7,19 @@
 //! `dedupe_key` for seven days, routes it by `session_id` then
 //! `session_title`, and POSTs the raw event to the elephant webhook with an
 //! `X-Grok-Oss-Signature` HMAC-SHA256 header. Only the relay reads the
-//! signing key, and only from its systemd credential.
+//! signing key, and only from its systemd credential. Per-host Ed25519 lives
+//! at `/var/lib/surmount/secrets/surmount-bus-relay.ed25519` and is never
+//! copied between hosts. Product durable state is PostgreSQL 18
+//! (`bus.seen`, `bus.events`, `bus.dead`, `bus.dynamic_routes`).
 
 pub mod admin;
 pub mod config;
 pub mod dynamic;
+pub mod ed25519;
 pub mod event;
 pub mod ingest;
 pub mod keyfile;
+pub mod pg;
 pub mod relay;
 pub mod route_cli;
 pub mod signature;

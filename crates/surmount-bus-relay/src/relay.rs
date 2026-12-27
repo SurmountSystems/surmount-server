@@ -2,10 +2,14 @@
 //! delivery with exponential backoff. Journald gets one line per delivery
 //! attempt: dedupe key, route label, attempt number, HTTP status or error
 //! class, and result. Never the key, the body, or the webhook URL.
+//!
+//! `serve` uses PostgreSQL (`datastore: postgresql`). Filesystem
+//! `{queue,seen,dead}` is tests and import only.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -14,7 +18,9 @@ use tokio::sync::{RwLock, Semaphore};
 
 use crate::config::RelayConfig;
 use crate::dynamic::{DynamicTable, resolve_merged};
-use crate::event::{self, MAX_LINE_BYTES};
+use crate::ed25519::HostSigningKey;
+use crate::event::{self, Event, MAX_LINE_BYTES};
+use crate::pg::PgStore;
 use crate::signature::{SIGNATURE_HEADER, SigningKey, signature_header};
 use crate::store::{Admission, QueuedRecord, Store};
 use crate::time::{unix_now_millis, unix_now_secs};
@@ -49,10 +55,122 @@ impl AttemptOutcome {
     }
 }
 
+/// Live event store. PostgreSQL on `serve`. Filesystem is tests/import.
+enum DurableStore {
+    Filesystem(Store),
+    Postgres(Mutex<PgStore>),
+}
+
+impl DurableStore {
+    fn open(config: &RelayConfig) -> io::Result<Self> {
+        match config.datastore.as_deref() {
+            None => Ok(Self::Filesystem(Store::open(&config.state_dir)?)),
+            Some("postgresql") => {
+                let pg = config.postgres.as_ref().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "postgres connection fields are required when datastore is postgresql",
+                    )
+                })?;
+                let conninfo = pg.conninfo();
+                // postgres 0.19 current-thread Runtime panics inside tokio.
+                let store = thread::spawn(move || PgStore::connect(&conninfo))
+                    .join()
+                    .unwrap_or_else(|_| {
+                        Err(io::Error::other("postgres connect thread panicked"))
+                    })?;
+                Ok(Self::Postgres(Mutex::new(store)))
+            }
+            Some(other) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("datastore must be postgresql (got {other})"),
+            )),
+        }
+    }
+
+    fn with_pg<T, F>(pg: &Mutex<PgStore>, f: F) -> io::Result<T>
+    where
+        F: FnOnce(&mut PgStore) -> io::Result<T> + Send,
+        T: Send,
+    {
+        // spawn_blocking can still hold a tokio Handle; postgres 0.19
+        // Runtime::block_on panics if one is current.
+        thread::scope(|s| {
+            s.spawn(|| {
+                let mut guard = pg
+                    .lock()
+                    .map_err(|_| io::Error::other("postgres store lock poisoned"))?;
+                f(&mut guard)
+            })
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("postgres worker thread panicked")))
+        })
+    }
+
+    fn admit(&self, event: &Event, now_ms: i64) -> io::Result<Admission> {
+        match self {
+            Self::Filesystem(store) => store.admit(event, now_ms),
+            Self::Postgres(pg) => Self::with_pg(pg, |store| store.admit(event, now_ms)),
+        }
+    }
+
+    fn load_pending(&self) -> io::Result<Vec<QueuedRecord>> {
+        match self {
+            Self::Filesystem(store) => store.load_pending(),
+            Self::Postgres(pg) => Self::with_pg(pg, PgStore::load_pending),
+        }
+    }
+
+    fn prune_seen(&self, now_ms: i64) -> io::Result<usize> {
+        match self {
+            Self::Filesystem(store) => store.prune_seen(now_ms),
+            Self::Postgres(pg) => Self::with_pg(pg, |store| store.prune_seen(now_ms)),
+        }
+    }
+
+    fn complete(&self, dedupe_key: &str) -> io::Result<()> {
+        match self {
+            Self::Filesystem(store) => store.complete(dedupe_key),
+            Self::Postgres(pg) => Self::with_pg(pg, |store| store.complete(dedupe_key)),
+        }
+    }
+
+    fn update(&self, record: &QueuedRecord) -> io::Result<()> {
+        match self {
+            Self::Filesystem(store) => store.update(record),
+            Self::Postgres(pg) => Self::with_pg(pg, |store| store.update_record(record)),
+        }
+    }
+
+    fn mark_dead(&self, record: &QueuedRecord) -> io::Result<()> {
+        match self {
+            Self::Filesystem(store) => store.mark_dead(record),
+            Self::Postgres(pg) => Self::with_pg(pg, |store| {
+                let Some(mut event) = store.get_event(&record.dedupe_key)? else {
+                    return Ok(());
+                };
+                event.record = record.clone();
+                store.mark_dead(&event, "retry-window-exhausted")
+            }),
+        }
+    }
+
+    /// Filesystem JSON, or leftover JSON import plus `bus.dynamic_routes`.
+    fn load_dynamic(&self, state_dir: &Path) -> io::Result<DynamicTable> {
+        match self {
+            Self::Filesystem(_) => DynamicTable::load(state_dir),
+            Self::Postgres(pg) => {
+                Self::with_pg(pg, |store| DynamicTable::load_postgres(state_dir, store))
+            }
+        }
+    }
+}
+
 pub struct Relay {
     pub(crate) config: RelayConfig,
     key: SigningKey,
-    store: Store,
+    ed25519: Option<HostSigningKey>,
+    durable: DurableStore,
     client: reqwest::Client,
     permits: Semaphore,
     pub(crate) dynamic: RwLock<DynamicTable>,
@@ -62,21 +180,31 @@ pub struct Relay {
 
 impl Relay {
     pub fn new(config: RelayConfig, key: SigningKey) -> io::Result<Arc<Self>> {
+        Self::with_host_key(config, key, None)
+    }
+
+    /// HMAC plus optional per-host Ed25519. `serve` always passes the host key.
+    pub fn with_host_key(
+        config: RelayConfig,
+        key: SigningKey,
+        ed25519: Option<HostSigningKey>,
+    ) -> io::Result<Arc<Self>> {
         config
             .validate()
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        let store = Store::open(&config.state_dir)?;
+        let durable = DurableStore::open(&config)?;
         let client = reqwest::Client::builder()
             .timeout(Duration::from_millis(config.request_timeout_ms))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| io::Error::other(format!("http client: {}", e.without_url())))?;
         let permits = Semaphore::new(config.max_parallel_deliveries);
-        let dynamic = RwLock::new(DynamicTable::load(&config.state_dir)?);
+        let dynamic = RwLock::new(durable.load_dynamic(&config.state_dir)?);
         Ok(Arc::new(Self {
             config,
             key,
-            store,
+            ed25519,
+            durable,
             client,
             permits,
             dynamic,
@@ -85,8 +213,19 @@ impl Relay {
         }))
     }
 
+    /// Filesystem `{queue,seen,dead}` for tests. Panics if this relay is PostgreSQL.
     pub fn store(&self) -> &Store {
-        &self.store
+        match &self.durable {
+            DurableStore::Filesystem(store) => store,
+            DurableStore::Postgres(_) => {
+                panic!("filesystem Store is tests and import only; serve uses PostgreSQL")
+            }
+        }
+    }
+
+    /// True when `serve --config` opened PostgreSQL (`datastore: postgresql`).
+    pub fn uses_postgres(&self) -> bool {
+        matches!(self.durable, DurableStore::Postgres(_))
     }
 
     /// Resume queued records, start the dedupe pruner, then serve ingest.
@@ -121,7 +260,7 @@ impl Relay {
 
     pub async fn resume_pending(self: &Arc<Self>) -> io::Result<()> {
         let relay = Arc::clone(self);
-        let pending = tokio::task::spawn_blocking(move || relay.store.load_pending())
+        let pending = tokio::task::spawn_blocking(move || relay.durable.load_pending())
             .await
             .map_err(io::Error::other)??;
         eprintln!("surmount-bus-relay: resume pending={}", pending.len());
@@ -141,7 +280,7 @@ impl Relay {
         loop {
             ticker.tick().await;
             let relay = Arc::clone(&self);
-            match tokio::task::spawn_blocking(move || relay.store.prune_seen(unix_now_millis()))
+            match tokio::task::spawn_blocking(move || relay.durable.prune_seen(unix_now_millis()))
                 .await
             {
                 Ok(Ok(0)) => {}
@@ -209,7 +348,8 @@ impl Relay {
         let key = event.dedupe_key.clone();
         let relay = Arc::clone(self);
         let admitted =
-            tokio::task::spawn_blocking(move || relay.store.admit(&event, unix_now_millis())).await;
+            tokio::task::spawn_blocking(move || relay.durable.admit(&event, unix_now_millis()))
+                .await;
         match admitted {
             Ok(Ok(Admission::Queued(record))) => {
                 eprintln!("surmount-bus-relay: queued dedupe_key={key}");
@@ -328,10 +468,10 @@ impl Relay {
 
     async fn store_op<F>(self: &Arc<Self>, what: &'static str, dedupe_key: &str, op: F)
     where
-        F: FnOnce(&Store) -> io::Result<()> + Send + 'static,
+        F: FnOnce(&DurableStore) -> io::Result<()> + Send + 'static,
     {
         let relay = Arc::clone(self);
-        match tokio::task::spawn_blocking(move || op(&relay.store)).await {
+        match tokio::task::spawn_blocking(move || op(&relay.durable)).await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
                 eprintln!("surmount-bus-relay: store {what} failed dedupe_key={dedupe_key}: {e}");
@@ -347,14 +487,17 @@ impl Relay {
     async fn post(&self, url: &str, body: &str, key: &SigningKey) -> Result<u16, &'static str> {
         let t = u64::try_from(unix_now_secs()).unwrap_or(0);
         let signature = signature_header(key, t, body.as_bytes());
-        let sent = self
+        let mut req = self
             .client
             .post(url)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .header(SIGNATURE_HEADER, signature)
-            .body(body.to_owned())
-            .send()
-            .await;
+            .header(SIGNATURE_HEADER, signature);
+        if let Some(ed) = &self.ed25519 {
+            for (name, value) in ed.sign(t, body.as_bytes()).as_pairs() {
+                req = req.header(name, value);
+            }
+        }
+        let sent = req.body(body.to_owned()).send().await;
         match sent {
             Ok(response) => Ok(response.status().as_u16()),
             Err(e) if e.is_timeout() => Err("timeout"),

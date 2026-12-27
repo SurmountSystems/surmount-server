@@ -997,12 +997,10 @@ mod tests {
         Arc::new(AppState {
             http,
             rate_limiter: None,
-            ban: BanGuard::with_backend(
-                BanEnforcement::Off,
-                Box::new(MemoryBanBackend::new(vec![])),
-            ),
+            ban: BanGuard::with_backend(BanEnforcement::Off, Box::new(MemoryBanBackend::new())),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         })
     }
 }
@@ -3263,12 +3261,10 @@ pub(crate) mod splora {
             Arc::new(AppState {
                 http,
                 rate_limiter: None,
-                ban: BanGuard::with_backend(
-                    BanEnforcement::Off,
-                    Box::new(MemoryBanBackend::new(vec![])),
-                ),
+                ban: BanGuard::with_backend(BanEnforcement::Off, Box::new(MemoryBanBackend::new())),
                 directory: crate::directory::directory_unavailable(),
                 config,
+                pg_pool: None,
             })
         }
 

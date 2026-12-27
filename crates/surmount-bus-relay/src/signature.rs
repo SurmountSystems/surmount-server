@@ -1,6 +1,8 @@
 //! `X-Grok-Oss-Signature: t=<unix seconds>,v1=<lowercase hex HMAC-SHA256>`
-//! over `"<t>.<raw body>"`. The key is the key file contents with trailing
-//! whitespace trimmed. Key bytes never reach Debug output or logs.
+//! over `"<t>.<raw body>"` (RFC 2104 HMAC, RFC 4231 SHA-256 vectors).
+//! The key is the per-route secret when present, else the shared
+//! webhook-key file contents with trailing whitespace trimmed. Key bytes
+//! never reach Debug output or logs.
 
 use std::fmt;
 use std::fmt::Write as _;

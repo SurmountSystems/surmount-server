@@ -9,10 +9,10 @@
 # wrapRustcWith comes from nixpkgs-rust 90fcc98 (mail-host-rust.nix)
 # for non-compiler attrs only. rustc-unwrapped is official dist, not
 # pkgsRust.rustc 1.100.1.
-# cargo-auditable and cargo-auditable-cargo-wrapper are rebuilt on the
-# overlay cargo. The top-level and rustPackages wrapper otherwise comes
-# from the host-channel rust scope and closes over cargo-1.99.1
-# (librsvg nativeBuildInputs).
+# cargo-auditable is overlaid onto wrapRustcWith 1.101.0. Unoverlaid
+# pkgsRust.cargo-auditable uses buildPackages.rustc 1.100.1
+# (cargo-auditable-0.7.7). cargo-auditable-cargo-wrapper is rebuilt on
+# overlay cargo plus that overlaid cargo-auditable.
 # mdbook builds with overlay rustc 1.101.0. Do not set doCheck=false.
 # Mail-host overlay (overlays.nix noHaskell) is separate.
 #
@@ -31,21 +31,34 @@ let
   rustc-unwrapped = officialOrThrow "rustc" (
     pkgsRust.callPackage ./official-dist-rustc-1.101.0.nix { }
   );
-  rustc = pkgsRust.wrapRustcWith { inherit rustc-unwrapped; };
-  cargo = officialOrThrow "cargo" (prev.callPackage ./official-dist-cargo-1.101.0.nix { });
-  clippy = officialOrThrow "clippy" (prev.callPackage ./official-dist-clippy-1.101.0.nix { });
-  rustfmt = officialOrThrow "rustfmt" (prev.callPackage ./official-dist-rustfmt-1.101.0.nix { });
+  rustc = pkgsRust.callPackage ./official-dist-rustc-1.101.0-cmake-path.nix {
+    rustc = pkgsRust.wrapRustcWith { inherit rustc-unwrapped; };
+  };
+  # pkgsRust.callPackage, not prev.callPackage: dest-eval pin identity is
+  # mail-host-rust wrapRustcWith. prev is the caller set (host channel on
+  # mail-vps) and would mint unpinned 1.101.0 .drv hashes.
+  cargo = officialOrThrow "cargo" (pkgsRust.callPackage ./official-dist-cargo-1.101.0.nix { });
+  clippy = officialOrThrow "clippy" (pkgsRust.callPackage ./official-dist-clippy-1.101.0.nix { });
+  rustfmt = officialOrThrow "rustfmt" (pkgsRust.callPackage ./official-dist-rustfmt-1.101.0.nix { });
   rustc-wrapper = rustc;
-  # by-name cargo-auditable is called from the final package set, so it
-  # builds on the buildPackages rustc/cargo below (1.101.0). Name it so
-  # rustPlatform and the wrapper take the same object.
-  inherit (prev) cargo-auditable;
-  # prev.rustPackages, not prev.cargo-auditable-cargo-wrapper: the top-level
-  # attr inherits from final.rustPackages (this overlay) and would recurse.
-  cargo-auditable-cargo-wrapper = prev.rustPackages.cargo-auditable-cargo-wrapper.override {
+  # Overlay cargo-auditable onto wrapRustcWith 1.101.0. Unoverlaid
+  # pkgsRust.cargo-auditable closes over buildPackages.rustc 1.100.1.
+  # Do not inherit (pkgsRust) cargo-auditable. prev on mail-vps is the
+  # host channel and would close over rustc-wrapper-1.99.1.
+  cargo-auditable = pkgsRust.cargo-auditable.override {
+    inherit (pkgsRust) makeRustPlatform;
+    buildPackages = pkgsRust.buildPackages // {
+      inherit rustc cargo rustc-unwrapped;
+      rustc-wrapper = rustc;
+    };
+  };
+  # pkgsRust.rustPackages, not prev.cargo-auditable-cargo-wrapper: the
+  # top-level attr inherits from final.rustPackages (this overlay) and
+  # would recurse. Overlay cargo is official dist 1.101.0.
+  cargo-auditable-cargo-wrapper = pkgsRust.rustPackages.cargo-auditable-cargo-wrapper.override {
     inherit cargo cargo-auditable;
   };
-  rustPlatform = prev.makeRustPlatform {
+  rustPlatform = pkgsRust.makeRustPlatform {
     inherit rustc cargo cargo-auditable;
   };
   rustPackages = prev.rustPackages // {

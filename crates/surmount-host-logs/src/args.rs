@@ -14,9 +14,9 @@ This binary only reads (follow or a --status snapshot). It does not use sudo.
 nixbuilder can read when it is in group systemd-journal.
 
 Default follow: journalctl --no-pager -f -n 80 for stalwart-mail,
-surmount-management-ui, sshd, ssh, surmount-arti-hidden-service, fail2ban,
-nix-daemon, and vaultwarden. Extra args after -- (or a leading - flag)
-replace that unit list and are passed to journalctl.
+surmount-management-ui, sshd, ssh, isolated surmount-arti-<name>.service
+catalog units, fail2ban, nix-daemon, and vaultwarden. Extra args after --
+(or a leading - flag) replace that unit list and are passed to journalctl.
 
 --status is a one-shot diagnose snapshot: journalctl --disk-usage,
 journald knobs (Storage / MaxUse / RateLimit), systemctl --failed,
@@ -37,6 +37,25 @@ Environment:
   SURMOUNT_HOST_LOGS_JOURNALD_CONF  journald.conf path override (tests)
 ";
 
+/// Isolated catalog Arti units (spec 4.2). Not one generic arti unit.
+pub const ARTI_UNITS: &[&str] = &[
+    "surmount-arti-mail-smtp.service",
+    "surmount-arti-mail-client.service",
+    "surmount-arti-mail-jmap.service",
+    "surmount-arti-heartwood-peer.service",
+    "surmount-arti-heartwood-http.service",
+    "surmount-arti-git-bolt.service",
+    "surmount-arti-splora-mainnet.service",
+    "surmount-arti-splora-testnet3.service",
+    "surmount-arti-splora-testnet4.service",
+    "surmount-arti-splora-mutinynet.service",
+    "surmount-arti-splora-liquid.service",
+    "surmount-arti-management-admin.service",
+    "surmount-arti-replication.service",
+    "surmount-arti-probes.service",
+    "surmount-arti-directory.service",
+];
+
 /// Units shown in `--status` is-active / is-enabled.
 pub const STATUS_UNITS: &[&str] = &[
     "stalwart-mail",
@@ -45,7 +64,21 @@ pub const STATUS_UNITS: &[&str] = &[
     "fail2ban",
     "nix-daemon",
     "qemu-guest-agent",
-    "surmount-arti-hidden-service",
+    "surmount-arti-mail-smtp.service",
+    "surmount-arti-mail-client.service",
+    "surmount-arti-mail-jmap.service",
+    "surmount-arti-heartwood-peer.service",
+    "surmount-arti-heartwood-http.service",
+    "surmount-arti-git-bolt.service",
+    "surmount-arti-splora-mainnet.service",
+    "surmount-arti-splora-testnet3.service",
+    "surmount-arti-splora-testnet4.service",
+    "surmount-arti-splora-mutinynet.service",
+    "surmount-arti-splora-liquid.service",
+    "surmount-arti-management-admin.service",
+    "surmount-arti-replication.service",
+    "surmount-arti-probes.service",
+    "surmount-arti-directory.service",
     "vaultwarden",
     "systemd-journald",
 ];
@@ -56,7 +89,21 @@ pub const FOLLOW_UNITS: &[&str] = &[
     "surmount-management-ui",
     "sshd",
     "ssh",
-    "surmount-arti-hidden-service",
+    "surmount-arti-mail-smtp.service",
+    "surmount-arti-mail-client.service",
+    "surmount-arti-mail-jmap.service",
+    "surmount-arti-heartwood-peer.service",
+    "surmount-arti-heartwood-http.service",
+    "surmount-arti-git-bolt.service",
+    "surmount-arti-splora-mainnet.service",
+    "surmount-arti-splora-testnet3.service",
+    "surmount-arti-splora-testnet4.service",
+    "surmount-arti-splora-mutinynet.service",
+    "surmount-arti-splora-liquid.service",
+    "surmount-arti-management-admin.service",
+    "surmount-arti-replication.service",
+    "surmount-arti-probes.service",
+    "surmount-arti-directory.service",
     "fail2ban",
     "nix-daemon",
     "vaultwarden",
@@ -69,7 +116,21 @@ pub const TAIL_UNITS: &[&str] = &[
     "sshd",
     "fail2ban",
     "nix-daemon",
-    "surmount-arti-hidden-service",
+    "surmount-arti-mail-smtp.service",
+    "surmount-arti-mail-client.service",
+    "surmount-arti-mail-jmap.service",
+    "surmount-arti-heartwood-peer.service",
+    "surmount-arti-heartwood-http.service",
+    "surmount-arti-git-bolt.service",
+    "surmount-arti-splora-mainnet.service",
+    "surmount-arti-splora-testnet3.service",
+    "surmount-arti-splora-testnet4.service",
+    "surmount-arti-splora-mutinynet.service",
+    "surmount-arti-splora-liquid.service",
+    "surmount-arti-management-admin.service",
+    "surmount-arti-replication.service",
+    "surmount-arti-probes.service",
+    "surmount-arti-directory.service",
     "vaultwarden",
 ];
 

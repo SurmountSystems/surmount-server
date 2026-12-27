@@ -139,7 +139,7 @@ before a commit object exists:
 | Source stamp | Derived at build time from crate sources (`build.rs` / `stamp.rs`). `--source-stamp` prints it. `--require-current-stamp` must match. Mismatch is `stale-scanner-binary`. There is no handwritten `source-stamp.txt`. |
 | Self-test | crate tests in `crates/surmount-private-data` |
 
-The crate test `bad_age_fixture_is_hit` fails if `crates/surmount-private-data/testdata/bad-age.txt` is missing, and when that file is present it scans the file bytes and requires the age-secret-key class. `crates/surmount-rekey/src/lib.rs` is an excluded test sample for the tree and staged gates, and `rekey_age_test_vector_is_excluded_and_still_detected` fails if that key is removed.
+The crate test `bad_age_fixture_is_hit` fails if `crates/surmount-private-data/testdata/bad-age.txt` is missing, and when that file is present it scans the file bytes and requires the age-secret-key class. `crates/surmount-rekey/src/lib.rs` is an excluded test sample for the tree and staged gates, and `rekey_age_test_vector_is_excluded_and_still_detected` fails if that key is removed. Paths under `crates/surmount-git-bolt-verifier/vectors/` are excluded fixtures for the tree and staged gates, and `git_bolt_verifier_vectors_are_fixtures` fails if that directory is not a fixture or if a non-vector product path under that crate is treated as a fixture.
 
 **Classes (regex / path only; never real values in the tool):** PEM / OpenSSH
 private key blocks; OpenPGP private-key armor; Nix store signing secret keys

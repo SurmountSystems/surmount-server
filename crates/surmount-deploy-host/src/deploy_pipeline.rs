@@ -1316,6 +1316,7 @@ pub fn run_pipeline(
     cfg: &PipelineConfig,
     mode: DeployMode,
 ) -> Result<(), ToolError> {
+    crate::blue_green::hook_pipeline(exec, cfg, mode)?;
     if cfg.deploy_target == DeployTarget::Surmount2 {
         return crate::deploy_surmount_2::run_surmount_2_pipeline(exec, cfg, mode);
     }

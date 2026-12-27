@@ -1,6 +1,7 @@
-//! Operator CLI for the admin socket: add, list, remove. Talks JSON over
-//! the Unix socket. Secrets come from `--secret-stdin`, never argv. List
-//! prints the server JSON (no secret field).
+//! Operator CLI for the admin socket: add, list, remove, set-secret.
+//! Talks JSON over the Unix socket. Secrets come from `--secret-stdin`,
+//! never argv. List prints the server JSON (no secret field). `set-secret`
+//! replaces the HMAC key for an existing route and does not take `--url`.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -13,6 +14,8 @@ use crate::keyfile::MAX_KEY_FILE_BYTES;
 const USAGE: &str = "usage:
   surmount-bus-relay route add --session-title <title> --url <url> [--secret-stdin] [--admin-socket <path>]
   surmount-bus-relay route add --session-id <id> --url <url> [--secret-stdin] [--admin-socket <path>]
+  surmount-bus-relay route set-secret --session-title <title> --secret-stdin [--admin-socket <path>]
+  surmount-bus-relay route set-secret --session-id <id> --secret-stdin [--admin-socket <path>]
   surmount-bus-relay route list [--admin-socket <path>]
   surmount-bus-relay route remove --session-title <title> [--admin-socket <path>]
   surmount-bus-relay route remove --session-id <id> [--admin-socket <path>]";
@@ -23,6 +26,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     match sub.as_str() {
         "add" => add(rest),
+        "set-secret" => set_secret(rest),
         "list" => list(rest),
         "remove" => remove(rest),
         other => Err(format!("unknown route subcommand {other}\n{USAGE}")),
@@ -54,6 +58,34 @@ fn add(rest: &[String]) -> Result<(), String> {
         req["secret"] = Value::String(read_secret_stdin()?);
     }
     let reply = rpc(admin_socket(&flags), &req)?;
+    print_reply(&reply)?;
+    Ok(())
+}
+
+fn set_secret(rest: &[String]) -> Result<(), String> {
+    let flags = parse_route_flags(
+        rest,
+        &[
+            "--session-title",
+            "--session-id",
+            "--secret-stdin",
+            "--admin-socket",
+        ],
+    )?;
+    let (session_id, session_title) = exclusive_session(&flags)?;
+    if !flags.contains_key("--secret-stdin") {
+        return Err(format!("missing --secret-stdin\n{USAGE}"));
+    }
+    let secret = read_secret_stdin()?;
+    let reply = rpc(
+        admin_socket(&flags),
+        &json!({
+            "op": "set-secret",
+            "session_id": session_id,
+            "session_title": session_title,
+            "secret": secret,
+        }),
+    )?;
     print_reply(&reply)?;
     Ok(())
 }
@@ -160,6 +192,7 @@ fn parse_route_flags(
         // --secret-stdin is a boolean switch so both
         // `route add --secret-stdin --url u --session-title t`
         // and `route add --url u --session-title t --secret-stdin` work.
+        // `route set-secret` uses the same switch and never takes `--url`.
         let value = if flag == "--secret-stdin" {
             String::new()
         } else {

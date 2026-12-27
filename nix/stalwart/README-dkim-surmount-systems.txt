@@ -14,7 +14,18 @@ Product truth (Stalwart 0.16+):
   - Neither Ed25519 nor RSA-4096 is post-quantum. Larger RSA does not buy
     meaningful quantum resistance (Shor). See docs/DNS.md hardness note.
 
-Selectors and Domain B durable private keys:
+Heartwood 7.2 per-host selectors (generated plans; same PEM path per
+algorithm on both hosts, different local contents):
+
+  surmount-1-ed25519-202612._domainkey.<domain>
+  surmount-1-rsa-202612._domainkey.<domain>
+  surmount-2-ed25519-202612._domainkey.<domain>
+  surmount-2-rsa-202612._domainkey.<domain>
+  Ed25519 path: /var/lib/surmount/secrets/mail/dkim/ed25519-202612.pem
+  RSA path:     /var/lib/surmount/secrets/mail/dkim/rsa-202612.pem
+  Plans:        dkim-signature-surmount-{1,2}-{ed25519,rsa}-202612.ndjson
+
+Day-1 example selectors and Domain B durable private keys (pre-HA):
 
   Selector:   stalwart
   Algorithm:  Ed25519-SHA256 (Dkim1Ed25519Sha256)

@@ -4,6 +4,7 @@
 
 mod args;
 mod audit_remote_nix;
+pub mod blue_green;
 mod bus_relay_key_preflight;
 mod cap_stream;
 mod child_nix;
@@ -11,6 +12,7 @@ pub mod deploy_pipeline;
 mod deploy_surmount_2;
 mod error;
 mod flake_system;
+mod ha_bootstrap;
 mod keys;
 mod local_on_target;
 mod mail_host_nix_pin;
@@ -22,6 +24,7 @@ mod path_flake_staging;
 mod paths;
 mod pinned_nix;
 mod pinned_nix_version;
+mod production_disk;
 mod recipe_batch_01;
 mod recipe_batch_02;
 mod recipe_batch_03;

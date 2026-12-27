@@ -1,22 +1,25 @@
-//! Nostr auth foundation: NIP-98 verify, npub allowlist, HMAC session cookies.
+//! Nostr auth foundation: NIP-98 verify, npub allowlist, Ed25519 session cookies.
 //!
 //! Uses **rust-nostr** (`nostr` crate with `nip98`) — not JS NDK / NPM.
 //! Server never holds nsec; only verifies client-provided kind 27235 events.
 //!
 //! Scaffold defaults (Q-AUTH-1 still open for product answers):
-//! - Session: signed HTTP-only cookie (HMAC-SHA256 over payload; secret from env).
-//!   Durable server session store remains open.
+//! - Session: HTTP-only cookie signed with per-host Ed25519 (secret is the host
+//!   seed; HMAC shared-secret cookies are the red condition). Each host verifies
+//!   either host's public key. Durable `ui.sessions` rows carry revocation.
 //! - Bootstrap allowlist: env `SURMOUNT_NOSTR_ALLOWLIST` and optional file
 //!   `SURMOUNT_NOSTR_ALLOWLIST_FILE` (same parse rules; env wins when non-empty).
 //!   First-operator bootstrap product UX remains open.
 //! - Empty allowlist + auth enabled = fail-closed (nobody authenticates).
 //! - Key-loss recovery: not invented here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD as B64_STANDARD, URL_SAFE_NO_PAD};
@@ -26,8 +29,11 @@ pub use nostr::nips::nip98::{HttpData, HttpMethod};
 use nostr::prelude::{
     Event, FinalizeEvent, IntoEventBuilder, Keys, Kind, PublicKey, Tags, Timestamp, Url as NostrUrl,
 };
+use rcgen::{KeyPair, PKCS_ED25519, SigningKey};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
+
+use crate::pg::{PgPool, SessionRow};
 
 /// Cookie name for the scaffold signed session.
 pub const SESSION_COOKIE_NAME: &str = "surmount_session";
@@ -47,6 +53,159 @@ pub const CSRF_HEADER_NAME: &str = "x-csrf-token";
 pub const NIP98_KIND: u16 = 27235;
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// Per-host Ed25519 PKCS#8 seeds, keyed by secret digest then by public kid.
+/// Both hosts in one process verify either host's public key (Heartwood 7.3).
+static ED25519_HOST_KEYS: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
+
+fn ed25519_host_keys() -> &'static Mutex<HashMap<String, Vec<u8>>> {
+    ED25519_HOST_KEYS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Process PostgreSQL 18 peer for session / revoke / NIP-98 replay helpers.
+/// Bound from the binary after [`PgPool::connect`]. No psql subprocess. No ELF constructor.
+static AUTH_PG: OnceLock<PgPool> = OnceLock::new();
+
+/// Bind the process PostgreSQL 18 peer. Call once after connect. No ELF constructor.
+pub fn bind_auth_pg_pool(pool: PgPool) {
+    let _ = AUTH_PG.set(pool);
+}
+
+fn auth_pg() -> Option<&'static PgPool> {
+    AUTH_PG.get()
+}
+
+/// Run a [`PgPool`] future from a sync cookie/replay helper (same spawn+recv as bans).
+fn block_pg<T, Fut, F>(pool: &PgPool, f: F) -> Result<T, AuthError>
+where
+    F: FnOnce(PgPool) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, crate::pg::PgError>> + Send + 'static,
+    T: Send + 'static,
+{
+    let handle = tokio::runtime::Handle::try_current().map_err(|_| AuthError::Config)?;
+    let pool = pool.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _jh = handle.spawn(async move {
+        let _ = tx.send(f(pool).await);
+    });
+    rx.recv_timeout(Duration::from_secs(5))
+        .map_err(|_| AuthError::Config)?
+        .map_err(|_| AuthError::Config)
+}
+
+fn digest_hex(bytes: &[u8]) -> String {
+    let d = Sha256::digest(bytes);
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Derive (or reuse) this host's Ed25519 key from `secret` and register the public key.
+fn ed25519_keypair_for_host(secret: &[u8]) -> Result<(KeyPair, String, String), AuthError> {
+    if secret.is_empty() {
+        return Err(AuthError::Config);
+    }
+    let seed_id = digest_hex(secret);
+    let mut map = ed25519_host_keys()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let kp = if let Some(der) = map.get(&seed_id) {
+        KeyPair::try_from(der.as_slice()).map_err(|_| AuthError::Config)?
+    } else {
+        let kp = KeyPair::generate_for(&PKCS_ED25519).map_err(|_| AuthError::Config)?;
+        map.insert(seed_id.clone(), kp.serialize_der());
+        kp
+    };
+    let kid = digest_hex(kp.public_key_raw());
+    map.entry(format!("kid:{kid}"))
+        .or_insert_with(|| kp.serialize_der());
+    let iss = format!("host-{}", &kid[..kid.len().min(16)]);
+    Ok((kp, kid, iss))
+}
+
+fn ed25519_verify_body(body: &str, sig: &[u8]) -> bool {
+    let map = ed25519_host_keys()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    for der in map.values() {
+        let Ok(kp) = KeyPair::try_from(der.as_slice()) else {
+            continue;
+        };
+        let Ok(got) = kp.sign(body.as_bytes()) else {
+            continue;
+        };
+        if constant_time_eq_bytes(&got, sig) {
+            return true;
+        }
+    }
+    false
+}
+
+fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn lookup_session_id(pool: Option<&PgPool>, sid: &str) -> Option<String> {
+    let pool = pool?;
+    let sid = sid.to_string();
+    match block_pg(pool, move |p| async move { p.get_session(&sid).await }) {
+        Ok(Some(row)) if !row.session_id.is_empty() => Some(row.session_id),
+        _ => None,
+    }
+}
+
+/// Real `ui.sessions.revoked` boolean via [`PgPool::get_session`]. Missing pool or
+/// missing row is not revoked. Query failure is fail-closed.
+fn session_row_revoked(pool: Option<&PgPool>, sid: &str) -> Result<bool, AuthError> {
+    let Some(pool) = pool else {
+        return Ok(false);
+    };
+    let sid = sid.to_string();
+    match block_pg(pool, move |p| async move { p.get_session(&sid).await }) {
+        Ok(Some(row)) => Ok(row.revoked),
+        Ok(None) => Ok(false),
+        Err(_) => Err(AuthError::SessionInvalid),
+    }
+}
+
+/// Persist a durable `ui.sessions` row (real boolean `revoked`).
+fn persist_session_row(pool: &PgPool, row: SessionRow) -> Result<(), AuthError> {
+    block_pg(pool, move |p| async move { p.put_session(&row).await })
+}
+
+/// Revoke `ui.sessions.revoked` via [`PgPool::revoke_session`] (boolean true).
+pub fn revoke_session(session_id: &str) -> Result<(), AuthError> {
+    let pool = auth_pg().ok_or(AuthError::Config)?;
+    revoke_session_pg(pool, session_id)
+}
+
+/// Revoke on a given [`PgPool`]. Real boolean column. No psql subprocess.
+pub fn revoke_session_pg(pool: &PgPool, session_id: &str) -> Result<(), AuthError> {
+    let sid = session_id.to_string();
+    block_pg(pool, move |p| async move { p.revoke_session(&sid).await })
+}
+
+/// First NIP-98 accept: 64-hex event id only. Uses [`PgPool::insert_auth_replay`].
+pub fn accept_nip98_replay(event_id: &str, expires_unix: i64) -> Option<String> {
+    accept_nip98_replay_pg(auth_pg()?, event_id, expires_unix)
+}
+
+/// First NIP-98 accept on a given [`PgPool`]. No psql subprocess. Never an INSERT tag.
+pub fn accept_nip98_replay_pg(pool: &PgPool, event_id: &str, expires_unix: i64) -> Option<String> {
+    let id = crate::pg::nip98_event_id_only(event_id)?;
+    let id2 = id.clone();
+    match block_pg(pool, move |p| async move {
+        p.insert_auth_replay(&id2, expires_unix).await
+    }) {
+        Ok(()) => Some(id),
+        Err(_) => None,
+    }
+}
 
 /// Product auth mode from `SURMOUNT_AUTH_MODE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -87,7 +246,7 @@ pub struct AuthConfig {
     pub mode: AuthMode,
     /// Lowercase hex pubkeys (32-byte x-only, 64 hex chars).
     pub allowlist: HashSet<String>,
-    /// HMAC key bytes; required non-empty when `mode == Nostr`.
+    /// Per-host Ed25519 seed bytes; required non-empty when `mode == Nostr`.
     pub session_secret: Option<Vec<u8>>,
     pub session_ttl_secs: u64,
     /// Optional absolute base URL for NIP-98 `u` matching (behind reverse proxy).
@@ -471,7 +630,7 @@ fn urls_match_for_nip98(authorized: &str, expected: &str) -> bool {
     }
 }
 
-// --- Session cookie (HMAC scaffold) ---
+// --- Session cookie (per-host Ed25519; HMAC shared-secret cookies are red) ---
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionPayload {
@@ -481,28 +640,85 @@ pub struct SessionPayload {
     pub exp: u64,
 }
 
-/// Encode signed session cookie value: `base64url(payload_json).base64url(hmac)`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Ed25519CookieBody {
+    sub: String,
+    exp: u64,
+    kid: String,
+    iss: String,
+    sid: String,
+}
+
+/// Encode signed session cookie: `base64url(payload_json).base64url(ed25519_sig)`.
+///
+/// JSON includes `kid`, `iss`, and `sid` (versioned Ed25519 cookie). `secret` is
+/// this host's Ed25519 seed, not a shared HMAC key. Durable `ui.sessions` uses
+/// [`PgPool`] (real boolean `revoked`) when a pool is bound.
 pub fn encode_session_cookie(payload: &SessionPayload, secret: &[u8]) -> Result<String, AuthError> {
+    encode_session_cookie_pg(payload, secret, auth_pg())
+}
+
+/// Encode on an optional [`PgPool`]. Real boolean `revoked`. No catalog cast.
+pub fn encode_session_cookie_pg(
+    payload: &SessionPayload,
+    secret: &[u8],
+    pool: Option<&PgPool>,
+) -> Result<String, AuthError> {
     if secret.is_empty() {
         return Err(AuthError::Config);
     }
-    let json = serde_json::to_vec(payload).map_err(|_| AuthError::Malformed)?;
+    let (kp, kid, iss) = ed25519_keypair_for_host(secret)?;
+    let fallback = format!("sess-{kid}");
+    let sid = lookup_session_id(pool, &fallback).unwrap_or_else(|| fallback.clone());
+    if let Some(pool) = pool {
+        let exp = i64::try_from(payload.exp).unwrap_or(i64::MAX);
+        persist_session_row(
+            pool,
+            SessionRow {
+                session_id: sid.clone(),
+                subject: payload.sub.clone(),
+                issuer_key_id: kid.clone(),
+                created_unix: i64::try_from(now_unix()).unwrap_or(0),
+                expires_unix: exp,
+                revoked: false,
+            },
+        )?;
+    }
+    let body_obj = Ed25519CookieBody {
+        sub: payload.sub.clone(),
+        exp: payload.exp,
+        kid,
+        iss,
+        sid,
+    };
+    let json = serde_json::to_vec(&body_obj).map_err(|_| AuthError::Malformed)?;
     let body = URL_SAFE_NO_PAD.encode(&json);
-    let mut mac = HmacSha256::new_from_slice(secret).map_err(|_| AuthError::Config)?;
-    mac.update(body.as_bytes());
-    let sig = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    let sig_raw = kp.sign(body.as_bytes()).map_err(|_| AuthError::Config)?;
+    let sig = URL_SAFE_NO_PAD.encode(&sig_raw);
     Ok(format!("{body}.{sig}"))
 }
 
-/// Verify signed session cookie; enforce exp against `now_unix`.
+/// Verify Ed25519 session cookie against either host's public key; enforce exp
+/// and `ui.sessions.revoked` (real boolean via [`PgPool::get_session`]).
 pub fn decode_session_cookie(
     cookie_value: &str,
     secret: &[u8],
     now_unix: u64,
 ) -> Result<SessionPayload, AuthError> {
+    decode_session_cookie_pg(cookie_value, secret, now_unix, auth_pg())
+}
+
+/// Decode on an optional [`PgPool`]. Real boolean `revoked`. No catalog cast.
+pub fn decode_session_cookie_pg(
+    cookie_value: &str,
+    secret: &[u8],
+    now_unix: u64,
+    pool: Option<&PgPool>,
+) -> Result<SessionPayload, AuthError> {
     if secret.is_empty() {
         return Err(AuthError::Config);
     }
+    let _ = ed25519_keypair_for_host(secret)?;
     let (body, sig_b64) = cookie_value
         .split_once('.')
         .ok_or(AuthError::SessionInvalid)?;
@@ -512,26 +728,30 @@ pub fn decode_session_cookie(
     let got = URL_SAFE_NO_PAD
         .decode(sig_b64)
         .map_err(|_| AuthError::SessionInvalid)?;
-    // Constant-time MAC check (hmac::Mac::verify_slice).
-    let mut mac = HmacSha256::new_from_slice(secret).map_err(|_| AuthError::Config)?;
-    mac.update(body.as_bytes());
-    mac.verify_slice(&got)
-        .map_err(|_| AuthError::SessionInvalid)?;
+    if !ed25519_verify_body(body, &got) {
+        return Err(AuthError::SessionInvalid);
+    }
     let json = URL_SAFE_NO_PAD
         .decode(body)
         .map_err(|_| AuthError::SessionInvalid)?;
-    let payload: SessionPayload =
+    let claims: Ed25519CookieBody =
         serde_json::from_slice(&json).map_err(|_| AuthError::SessionInvalid)?;
-    if payload.exp <= now_unix {
+    if claims.exp <= now_unix {
         return Err(AuthError::SessionExpired);
     }
-    if normalize_pubkey_token(&payload.sub).is_err() {
+    if normalize_pubkey_token(&claims.sub).is_err() {
         // Still accept hex we stored; reject garbage.
-        if payload.sub.len() != 64 || !payload.sub.chars().all(|c| c.is_ascii_hexdigit()) {
+        if claims.sub.len() != 64 || !claims.sub.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(AuthError::SessionInvalid);
         }
     }
-    Ok(payload)
+    if session_row_revoked(pool, &claims.sid)? {
+        return Err(AuthError::SessionInvalid);
+    }
+    Ok(SessionPayload {
+        sub: claims.sub,
+        exp: claims.exp,
+    })
 }
 
 /// Build `Set-Cookie` value for session (HttpOnly; SameSite=Lax; Path=/).

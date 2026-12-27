@@ -298,8 +298,21 @@ fn config_validation_refuses_bad_routes_and_tuning() {
 
 #[test]
 fn config_json_from_nix_shape_parses() {
-    let json = r#"{"routes":[{"session_id":null,"session_title":"Server","url":"https://example.invalid/hook"}],"fallback_url":null,"state_dir":"/var/lib/surmount-bus-relay","key_credential":"webhook-key","max_retry_ms":86400000,"retry_base_ms":5000,"retry_cap_ms":3600000,"max_parallel_deliveries":8,"request_timeout_ms":30000}"#;
-    let config = RelayConfig::from_json(json).expect("parses");
+    let json = r#"{"routes":[{"session_id":null,"session_title":"Server","url":"https://example.invalid/hook"}],"fallback_url":null,"state_dir":"/var/lib/surmount-bus-relay","key_credential":"webhook-key","ed25519_credential":"ed25519-key","datastore":"postgresql","postgres":{"socket":"/run/postgresql","database":"surmount","schema":"bus","tables":{"seen":"bus.seen","events":"bus.events","dead":"bus.dead","dynamic_routes":"bus.dynamic_routes"}},"max_retry_ms":86400000,"retry_base_ms":5000,"retry_cap_ms":3600000,"max_parallel_deliveries":8,"request_timeout_ms":30000,"dynamic_url_prefixes":["https://api2.cursor.sh/automations/webhook/"]}"#;
+    let config = RelayConfig::from_json(json).expect("Nix unit JSON parses");
+    assert_eq!(config.datastore.as_deref(), Some("postgresql"));
+    assert_eq!(config.ed25519_credential.as_deref(), Some("ed25519-key"));
+    assert_eq!(config.key_credential, "webhook-key");
+    let pg = config.postgres.as_ref().expect("postgres");
+    assert_eq!(pg.socket, "/run/postgresql");
+    assert_eq!(pg.database, "surmount");
+    assert_eq!(pg.schema, "bus");
+    assert_eq!(pg.tables.seen, "bus.seen");
+    assert_eq!(pg.tables.events, "bus.events");
+    assert_eq!(pg.tables.dead, "bus.dead");
+    assert_eq!(pg.tables.dynamic_routes, "bus.dynamic_routes");
+    assert!(pg.user.is_none());
+    assert!(pg.port.is_none());
     let route = config
         .resolve("any-session", "Server")
         .expect("title route");

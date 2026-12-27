@@ -54,14 +54,20 @@ let
     assert builtins.elem "onion-service-service" checkFeatures;
     "t1-onion-service-feature-ok";
 
-  # Onion service PoW: arti-v2.9.0 rejects enable_pow = true without hs-pow-full.
+  # Match nix/packages/arti-onion-service.nix onionServiceFeatures (spec 4.3).
   expectedFeatures = [
     "onion-service-service"
     "hs-pow-full"
+    "restricted-discovery"
+    "onion-service-client"
+    "hsc"
+    "keymgr"
   ];
   t1b =
     assert builtins.elem "hs-pow-full" buildFeatures;
     assert builtins.elem "hs-pow-full" checkFeatures;
+    assert builtins.elem "restricted-discovery" buildFeatures;
+    assert builtins.elem "restricted-discovery" checkFeatures;
     assert buildFeatures == expectedFeatures;
     assert checkFeatures == expectedFeatures;
     "t1b-hs-pow-full-feature-ok";

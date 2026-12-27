@@ -6,22 +6,34 @@
 #   rev 90fcc98f209dfeaaa598e945beb07f767fb5a383
 #   narHash sha256-GX20KCOqG+ND/9/2bdv8V1WHUKvD4FX9knImQbZkUWE=
 # Compilers are official dist 1.101.0 wrapRustcWith from
-# nix/horizon-rust-1.101.0-overlay.nix. This file imports that pinned
-# set so glibc's native build does not depend on the glibc derivation
-# that is being built.
+# nix/horizon-rust-1.101.0-overlay.nix. Dest leftover 1786q0bk /
+# srq3p946 was this file's pkgsRust.rustPlatform (mailHostRust
+# git-minimal rustc-wrapper-1.100.1 vendor). glibc-header-gen-overlay
+# passes overlay rustPlatform (wrapMakeRustPlatform, overlay gitMinimal,
+# wrap 1.101.0). The fallback import stays a separate set so glibc's
+# native build does not depend on the glibc derivation that is being
+# built when rustPlatform is omitted.
 #
 # The default checkPhase is cargoCheckHook (`cargo test`). doCheck
 # stays true. fake-cc is a test double and is removed from $out.
 #
 # makerulesEdit is the postPatch fragment both glibc overlays append.
 # It does not contain a Python program or a C program.
-{ system }:
+{
+  system,
+  rustPlatform ? null,
+  rustc ? null,
+  cargo ? null,
+}:
 let
   pkgsRust0 = import ../mail-host-rust.nix { inherit system; };
   pkgsRust = pkgsRust0.appendOverlays [ (import ../horizon-rust-1.101.0-overlay.nix) ];
   lib = pkgsRust.lib;
+  rp = if rustPlatform != null then rustPlatform else pkgsRust.rustPlatform;
+  rustcBin = if rustc != null then rustc else pkgsRust.rustc;
+  cargoBin = if cargo != null then cargo else pkgsRust.cargo;
   crate = ../../crates/surmount-glibc-gen-as-const;
-  pkg = pkgsRust.rustPlatform.buildRustPackage {
+  pkg = rp.buildRustPackage {
     pname = "surmount-glibc-gen-as-const";
     version = "0.1.0";
     src = lib.cleanSource crate;
@@ -32,14 +44,14 @@ let
     # pin is an input. rustPlatform already runs cargo and rustc from this
     # same set.
     nativeBuildInputs = [
-      pkgsRust.rustc
-      pkgsRust.cargo
+      rustcBin
+      cargoBin
     ];
     postInstall = ''
       rm -f "$out/bin/fake-cc"
     '';
     meta = {
-      description = "glibc 2.44 gen-as-const replacement (rustc ${pkgsRust.rustc.name})";
+      description = "glibc 2.44 gen-as-const replacement (rustc ${rustcBin.name})";
       mainProgram = "surmount-glibc-gen-as-const";
       license = lib.licenses.unlicense;
       platforms = lib.platforms.linux;

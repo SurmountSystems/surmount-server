@@ -933,7 +933,7 @@ mod tests {
             std::fs::set_permissions(&bad_bin, perms).unwrap();
         }
 
-        let memory = MemoryBanBackend::new(vec![]);
+        let memory = MemoryBanBackend::new();
         let client = HelperNftClient::new(&bad_bin);
         let backend = NftBanBackend::new(memory, client, true);
         let ip = ip4(198, 51, 100, 99);

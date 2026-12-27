@@ -1,8 +1,9 @@
 //! surmount-bus-relay commands:
-//! - `serve`: the systemd unit (socket activation, key from LoadCredential)
+//! - `serve`: the systemd unit (socket activation, keys from LoadCredential)
 //! - `check-key-file`: activation and ExecStartPre gate (root:root 0400)
-//! - `init-key`: generate a 32-byte kernel CSPRNG key (64 lowercase hex)
-//! - `rotate-key`: operator key install or rotation (new key on stdin)
+//! - `init-key`: generate a 32-byte kernel CSPRNG HMAC key (64 lowercase hex)
+//! - `init-ed25519`: generate a 32-byte per-host Ed25519 seed (root:root 0400)
+//! - `rotate-key`: operator HMAC key install or rotation (new key on stdin)
 
 use std::collections::HashMap;
 use std::env;
@@ -13,6 +14,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use surmount_bus_relay::config::RelayConfig;
+use surmount_bus_relay::ed25519::{DEFAULT_ED25519_PATH, HostSigningKey};
 use surmount_bus_relay::keyfile;
 use surmount_bus_relay::relay::Relay;
 
@@ -20,12 +22,15 @@ const USAGE: &str = "usage:
   surmount-bus-relay serve --config <relay.json> [--listen <socket path>] [--admin-listen <socket path>]
   surmount-bus-relay route add --session-title <title> --url <url> [--secret-stdin] [--admin-socket <path>]
   surmount-bus-relay route add --session-id <id> --url <url> [--secret-stdin] [--admin-socket <path>]
+  surmount-bus-relay route set-secret --session-title <title> --secret-stdin [--admin-socket <path>]
+  surmount-bus-relay route set-secret --session-id <id> --secret-stdin [--admin-socket <path>]
   surmount-bus-relay route list [--admin-socket <path>]
   surmount-bus-relay route remove --session-title <title> [--admin-socket <path>]
   surmount-bus-relay route remove --session-id <id> [--admin-socket <path>]
   surmount-bus-relay check-key-file --path <key file>
-  surmount-bus-relay init-key --path <key file> [--force]   (generate a new key; run as root)
-  surmount-bus-relay rotate-key --path <key file>   (new key on stdin; run as root)";
+  surmount-bus-relay init-key --path <key file> [--force]   (generate a new HMAC key; run as root)
+  surmount-bus-relay init-ed25519 [--path <key file>] [--force]   (default /var/lib/surmount/secrets/surmount-bus-relay.ed25519; run as root)
+  surmount-bus-relay rotate-key --path <key file>   (new HMAC key on stdin; run as root)";
 
 /// First fd systemd passes for socket activation (sd_listen_fds).
 const SD_LISTEN_FDS_START: i32 = 3;
@@ -41,6 +46,7 @@ fn main() -> ExitCode {
         "route" => surmount_bus_relay::route_cli::run(rest),
         "check-key-file" => check_key_file(rest),
         "init-key" => init_key(rest),
+        "init-ed25519" => init_ed25519(rest),
         "rotate-key" => rotate_key(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -65,7 +71,7 @@ fn parse_flags(rest: &[String], allowed: &[&str]) -> Result<HashMap<String, Stri
             return Err(format!("unknown argument {flag}\n{USAGE}"));
         }
         // --force is a boolean switch so both `init-key --force --path p`
-        // and `init-key --path p --force` work. Other flags take a value.
+        // and `init-ed25519 --path p --force` work. Other flags take a value.
         let value = if flag == "--force" {
             String::new()
         } else {
@@ -92,19 +98,37 @@ fn serve(rest: &[String]) -> Result<(), String> {
     let config_path = required(&flags, "--config")?;
     let text = fs::read_to_string(config_path).map_err(|e| format!("{config_path}: {e}"))?;
     let config = RelayConfig::from_json(&text)?;
-    let credentials = env::var_os("CREDENTIALS_DIRECTORY").ok_or_else(|| {
-        "CREDENTIALS_DIRECTORY is unset: the signing key comes only from systemd LoadCredential"
-            .to_string()
-    })?;
-    let key = keyfile::read_credential(Path::new(&credentials), &config.key_credential)
-        .map_err(|e| format!("credential {}: {e}", config.key_credential))?;
+    if config.datastore.as_deref() != Some("postgresql") {
+        return Err("serve requires datastore postgresql".to_string());
+    }
     let listen = flags.get("--listen").cloned();
     let admin_listen = flags.get("--admin-listen").cloned();
+    let credentials = env::var_os("CREDENTIALS_DIRECTORY").ok_or_else(|| {
+        "CREDENTIALS_DIRECTORY is unset: signing keys come only from systemd LoadCredential"
+            .to_string()
+    })?;
+    let credentials_dir = Path::new(&credentials);
+    let key = keyfile::read_credential(credentials_dir, &config.key_credential)
+        .map_err(|e| format!("credential {}: {e}", config.key_credential))?;
+    let ed25519 = match config.ed25519_credential.as_deref() {
+        Some(name) => HostSigningKey::load_credential(credentials_dir, name)
+            .map_err(|e| format!("credential {name}: {e}"))?,
+        None => {
+            return Err(
+                "serve requires ed25519_credential (LoadCredential ed25519-key)".to_string(),
+            );
+        }
+    };
+    // postgres 0.19 current-thread Runtime panics inside tokio. Open PgStore
+    // before this process's runtime.
+    let relay =
+        Relay::with_host_key(config, key, Some(ed25519)).map_err(|e| format!("relay: {e}"))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("tokio runtime: {e}"))?;
     runtime.block_on(async move {
+        // `--listen` wins over LISTEN_FDS so LISTEN_FDS=1 does not take fd 3.
         let (ingest, admin) = match listen {
             Some(path) => {
                 let ingest = tokio::net::UnixListener::bind(&path)
@@ -114,13 +138,15 @@ fn serve(rest: &[String]) -> Result<(), String> {
                         tokio::net::UnixListener::bind(&admin_path)
                             .map_err(|e| format!("bind {admin_path}: {e}"))?,
                     ),
-                    None => None,
+                    None => {
+                        eprintln!("surmount-bus-relay: admin socket absent; ingest-only");
+                        None
+                    }
                 };
                 (ingest, admin)
             }
             None => systemd_listeners()?,
         };
-        let relay = Relay::new(config, key).map_err(|e| format!("relay: {e}"))?;
         eprintln!("surmount-bus-relay: serving");
         relay
             .run(ingest, admin)
@@ -205,6 +231,23 @@ fn init_key(rest: &[String]) -> Result<(), String> {
     keyfile::check_key_file(path)?;
     eprintln!(
         "surmount-bus-relay: initialized {} (root:root 0400). Restart surmount-bus-relay.service so LoadCredential picks it up.",
+        path.display()
+    );
+    Ok(())
+}
+
+fn init_ed25519(rest: &[String]) -> Result<(), String> {
+    let flags = parse_flags(rest, &["--path", "--force"])?;
+    let path = flags
+        .get("--path")
+        .map(Path::new)
+        .unwrap_or(Path::new(DEFAULT_ED25519_PATH));
+    let force = flags.contains_key("--force");
+    HostSigningKey::init_at(path, force, Some((0, 0)))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    keyfile::check_key_file(path)?;
+    eprintln!(
+        "surmount-bus-relay: initialized Ed25519 {} (root:root 0400). Restart surmount-bus-relay.service so LoadCredential picks it up.",
         path.display()
     );
     Ok(())

@@ -103,6 +103,8 @@ let
 
 in
 {
+  imports = [ ./stalwart-keep.nix ];
+
   # nixos/modules/system/activation/pre-switch-check.nix
   # Replacement lives in modules/options.nix: empty map uses coreutils true.
   disabledModules = [
@@ -117,9 +119,13 @@ in
         # openFirewall never includes product :443 (mail-plane only if forced).
         openFirewall = lib.mkDefault false;
         dataDir = cfg.mailDataDir;
-        storeType = "RocksDb";
+        # mkDefault so postgresCutover (Heartwood 7.2) can select PostgreSql.
+        # Live host stays RocksDb until postgresCutover is true. Do not flip
+        # surmount.stalwartStoreMigrate.cutover here.
+        storeType = lib.mkDefault "RocksDb";
         # mkDefault: surmount.stalwartStoreMigrate.cutover retargets this to the
-        # migrated v1 store (modules/stalwart-store-migrate.nix).
+        # migrated v1 store (modules/stalwart-store-migrate.nix) unless
+        # postgresCutover is set (that switch must not reset storePath).
         storePath = lib.mkDefault "${cfg.mailDataDir}/db";
 
         # Hostname for logs / defaults. Public URL can be set later.
@@ -185,13 +191,20 @@ in
           # 1.x Application resourceUrl must stay on the Nix-managed zip.
           "surmount/stalwart/webui-resource.ndjson".source = ../nix/stalwart/webui-resource.ndjson;
           "surmount/stalwart/README-free-public-443.txt".source = ../nix/stalwart/README-free-public-443.txt;
-          # DKIM Day-1: Ed25519 example apply plan + host runbook (operator
-          # applies after valid stalwart-token). Private key is Domain B path,
-          # never in git.
+          # DKIM Day-1 examples (selector stalwart) plus Heartwood 7.2
+          # per-host plans. Private key is Domain B path, never in git.
           "surmount/stalwart/dkim-signature-ed25519-stalwart.example.ndjson".source =
             ../nix/stalwart/dkim-signature-ed25519-stalwart.example.ndjson;
           "surmount/stalwart/dkim-signature-rsa-stalwart.example.ndjson".source =
             ../nix/stalwart/dkim-signature-rsa-stalwart.example.ndjson;
+          "surmount/stalwart/dkim-signature-surmount-1-ed25519-202612.ndjson".source =
+            ../nix/stalwart/dkim-signature-surmount-1-ed25519-202612.ndjson;
+          "surmount/stalwart/dkim-signature-surmount-1-rsa-202612.ndjson".source =
+            ../nix/stalwart/dkim-signature-surmount-1-rsa-202612.ndjson;
+          "surmount/stalwart/dkim-signature-surmount-2-ed25519-202612.ndjson".source =
+            ../nix/stalwart/dkim-signature-surmount-2-ed25519-202612.ndjson;
+          "surmount/stalwart/dkim-signature-surmount-2-rsa-202612.ndjson".source =
+            ../nix/stalwart/dkim-signature-surmount-2-rsa-202612.ndjson;
           "surmount/stalwart/README-dkim-surmount-systems.txt".source =
             ../nix/stalwart/README-dkim-surmount-systems.txt;
           "surmount/stalwart/mail-plane-tls-le-pems.example.ndjson".source =

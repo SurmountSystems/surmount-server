@@ -2,6 +2,11 @@
 # new v1 store (prepare, run, verify, report, status, rollback).
 # https://github.com/stalwartlabs/stalwart-migrate
 #
+# Heartwood 7.2 PostgreSQL import: the fork command
+# `surmount-stalwart-ops pg-migrate sanitize` strips inline DKIM/TLS private
+# keys from an export before import. This package is the 0.16-to-1.x copy
+# tool, not that sanitizer. Do not open the live 0.16 db with the 1.x engine.
+#
 # Packaging mode: pinned upstream release binary FODs, same as
 # nix/packages/stalwart-mail.nix. This is the standard build. The README says
 # it is the right one for the official Stalwart release binaries, whether or

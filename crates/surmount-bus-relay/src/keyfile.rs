@@ -169,7 +169,7 @@ pub fn init_key(path: &Path, force: bool, owner: Option<(u32, u32)>) -> io::Resu
     check_installed(path, owner)
 }
 
-fn path_exists_nofollow(path: &Path) -> io::Result<bool> {
+pub(crate) fn path_exists_nofollow(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -177,7 +177,7 @@ fn path_exists_nofollow(path: &Path) -> io::Result<bool> {
     }
 }
 
-fn ensure_key_parent_dirs(path: &Path) -> io::Result<()> {
+pub(crate) fn ensure_key_parent_dirs(path: &Path) -> io::Result<()> {
     let secrets = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "key path has no parent"))?;
@@ -235,7 +235,7 @@ fn ensure_key_parent_dirs(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn check_installed(path: &Path, owner: Option<(u32, u32)>) -> io::Result<()> {
+pub(crate) fn check_installed(path: &Path, owner: Option<(u32, u32)>) -> io::Result<()> {
     let (uid, gid) = match owner {
         Some(pair) => pair,
         None => {

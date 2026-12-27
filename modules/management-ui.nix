@@ -9,6 +9,13 @@
 #
 # listenMode=https uses in-process rustls (TLS 1.3) with host PEM paths.
 # allowCleartextHttpsEscape is emergency-only (cleartext under https).
+#
+# Datastore (Heartwood 7.3 T7): PostgreSQL 18, schema ui in the shared
+# surmount database. SURMOUNT_DATABASE_SOCKET plus a passwordless
+# DATABASE_URL (peer auth). SQLite is not the product store. This module
+# does not provision PostgreSQL users (nixpkgs runs a Python SQL checker
+# when that list is non-empty). T2 owns HA; this is the same engine, not
+# a second database product.
 
 {
   config,
@@ -34,7 +41,7 @@ let
         inherit lib;
         sploraRev = flakeSelf.inputs.splora.rev or "";
       };
-  inherit (lib) mkIf optional;
+  inherit (lib) mkIf mkOption mkDefault optional types;
   hostPaths = import ./lib/host-paths.nix { inherit lib; };
   localCleartext = import ./lib/local-cleartext.nix { inherit lib; };
   pkg =
@@ -176,6 +183,11 @@ let
       && builtins.match "https?://[A-Za-z0-9._~:/%@&=+?#\\[\\-]+" s != null
     );
 
+  # PostgreSQL database and schema names in DATABASE_URL / Environment=.
+  sqlIdentOk = name: builtins.match "[A-Za-z_][A-Za-z0-9_]*" name != null;
+  storageSocketInStore =
+    p: lib.hasPrefix "${builtins.storeDir}/" p || lib.hasPrefix "/nix/store/" p;
+
   redirectListenActive = ui.redirectHttpToHttps && ui.httpRedirectListen != "";
 
   # Loopback cleartext full API for Arti (or explicit localCleartextListen).
@@ -214,6 +226,12 @@ let
     "SURMOUNT_MTA_STS_MODE=${ui.mtaStsMode}"
     "SURMOUNT_MTA_STS_MAX_AGE=${toString ui.mtaStsMaxAge}"
     "RUST_LOG=info,surmount_management_ui=debug"
+    # Heartwood 7.3: storage.backend + SURMOUNT_DATABASE_SOCKET.
+    # DATABASE_URL is peer auth over the Unix socket (no password).
+    "SURMOUNT_STORAGE_BACKEND=${ui.storage.backend}"
+    "SURMOUNT_DATABASE_SOCKET=${ui.storage.databaseSocket}"
+    "SURMOUNT_DATABASE_SCHEMA=${ui.storage.schema}"
+    "DATABASE_URL=postgresql:///${ui.storage.database}?host=${ui.storage.databaseSocket}"
   ]
   ++ optional (
     ui.apexPublicRoot != null && ui.apexPublicRoot != ""
@@ -394,6 +412,7 @@ let
     ++ lib.optionals (sploraWebRoot != "") [
       sploraWebRoot
     ]
+    ++ [ ui.storage.databaseSocket ]
   );
 
   # EnvironmentFile expects KEY=value lines (e.g. SURMOUNT_SESSION_SECRET=...).
@@ -640,6 +659,65 @@ let
   '';
 in
 {
+  # Heartwood 7.3 T7: declare storage.backend and SURMOUNT_DATABASE_SOCKET
+  # here (not options.nix). T2 owns HA enable/dataDir. SQLite is not an
+  # enum value. This module does not provision PostgreSQL users.
+  options.surmount.managementUi.storage = {
+    backend = mkOption {
+      type = types.enum [ "postgresql" ];
+      default = "postgresql";
+      apply =
+        v:
+        if v != "postgresql" then
+          throw "surmount.managementUi.storage.backend sqlite is not a product store"
+        else
+          v;
+      description = ''
+        Management UI datastore backend. PostgreSQL 18 in the shared
+        surmount database (schema ui). SQLite is not the product store.
+        Emitted as SURMOUNT_STORAGE_BACKEND.
+      '';
+    };
+
+    databaseSocket = mkOption {
+      type = types.str;
+      default = "/run/postgresql";
+      apply =
+        p:
+        if storageSocketInStore p then
+          throw "surmount.managementUi.storage.databaseSocket must not be a /nix/store path"
+        else if !(hostPaths.strictHostPath p) then
+          throw "surmount.managementUi.storage.databaseSocket must be a strict absolute host path"
+        else
+          p;
+      description = ''
+        PostgreSQL Unix socket directory for peer auth (no password).
+        Strict host path. Emitted as SURMOUNT_DATABASE_SOCKET and as
+        DATABASE_URL host=. T2 may point this at
+        /run/surmount-pg/primary.sock when the forwarder is live.
+      '';
+    };
+
+    database = mkOption {
+      type = types.str;
+      default = "surmount";
+      description = ''
+        Shared Surmount PostgreSQL database. Schema ui holds accounts,
+        bans, sessions, replays, rate limits, and NWC. T2 owns HA.
+      '';
+    };
+
+    schema = mkOption {
+      type = types.str;
+      default = "ui";
+      description = ''
+        Schema for ui.accounts, ui.bans, ui.whitelist_last_used,
+        ui.sessions, ui.auth_replays, ui.rate_limits, and
+        ui.nwc_connections. Emitted as SURMOUNT_DATABASE_SCHEMA.
+      '';
+    };
+  };
+
   config = mkIf (cfg.enable && ui.enable) {
     # Prefer store-path hook when external-hook is on (overridable).
     surmount.managementUi.acme.dnsHookPath = lib.mkIf (
@@ -959,6 +1037,31 @@ in
           (not comments only), regular file, mode not group/world readable.
         '';
       }
+      {
+        assertion = ui.storage.backend == "postgresql";
+        message = ''
+          surmount.managementUi.storage.backend must be postgresql. SQLite is
+          not the product store (Heartwood 7.3 T7).
+        '';
+      }
+      {
+        assertion =
+          hostPaths.strictHostPath ui.storage.databaseSocket && !storageSocketInStore ui.storage.databaseSocket;
+        message = ''
+          surmount.managementUi.storage.databaseSocket must be a strict
+          absolute host path (peer-auth Unix socket directory, no .., not
+          /nix/store). Got:
+          ${ui.storage.databaseSocket}
+        '';
+      }
+      {
+        assertion = sqlIdentOk ui.storage.database && sqlIdentOk ui.storage.schema;
+        message = ''
+          surmount.managementUi.storage.database and storage.schema must be
+          SQL identifiers ([A-Za-z_][A-Za-z0-9_]*). Got database=${ui.storage.database}
+          schema=${ui.storage.schema}
+        '';
+      }
     ];
 
     warnings = lib.optional (ui.stalwartTokenEnv != "" && ui.allowLabInlineStalwartToken) ''
@@ -994,8 +1097,18 @@ in
       surmount-management-ui = {
         description = "Surmount management UI (Axum edge foundation)";
         wantedBy = [ "multi-user.target" ];
-        after = [ "network.target" ] ++ lib.optionals ac.nftHelper [ "surmount-nft-ban-helper.socket" ];
-        wants = lib.optionals ac.nftHelper [ "surmount-nft-ban-helper.socket" ];
+        # postgresql.service is T2's engine (PostgreSQL 18). wants, not
+        # requires: the unit is defined before pg-ha enable. Do not start
+        # a second database product from this module.
+        after = [
+          "network.target"
+          "postgresql.service"
+        ]
+        ++ lib.optionals ac.nftHelper [ "surmount-nft-ban-helper.socket" ];
+        wants = [
+          "postgresql.service"
+        ]
+        ++ lib.optionals ac.nftHelper [ "surmount-nft-ban-helper.socket" ];
         unitConfig = unitConfig;
         serviceConfig = serviceConfig;
         # Both files are read at process start through env paths under /etc.

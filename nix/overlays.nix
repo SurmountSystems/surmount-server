@@ -419,14 +419,71 @@ let
       };
 
       # std-only replacement for generate-builtin-units.py.
-      # Same nixpkgs-rust pin as surmount-glibc-gen-as-const.
+      # Horizon overlay rustPlatform vendor-staging closed over
+      # mailHostRust.gitMinimal (rustc-wrapper-1.100.1 / srq3p946).
+      # Rebuild on overlay rustPlatform so auditable-cargo vendor-staging
+      # inherits overlay gitMinimal (y5a851df) and wrap rustc 1.101.0.
+      # cargo-auditable package.nix uses cargoHash (fetchCargoVendor).
+      # importCargoLock uses fetchgit, not nix-prefetch-git. The crate
+      # has no crates.io deps. final.rustPlatform is noHaskell.
       # Does not bind python, python3, or python3Minimal.
-      builtinUnitsGen = import ./packages/systemd-builtin-units.nix {
-        system = prev.stdenv.hostPlatform.system;
-      };
-      dlopenRunpath = import ./packages/systemd-dlopen-runpath.nix {
-        system = prev.stdenv.hostPlatform.system;
-      };
+      builtinUnitsGen =
+        let
+          crate = ../crates/surmount-systemd-builtin-units;
+        in
+        final.rustPlatform.buildRustPackage {
+          pname = "surmount-systemd-builtin-units";
+          version = "0.1.0";
+          src = prev.lib.cleanSource crate;
+          cargoLock.lockFile = crate + "/Cargo.lock";
+          strictDeps = true;
+          doCheck = true;
+          nativeBuildInputs = [
+            final.rustc
+            final.cargo
+          ];
+          meta = {
+            description = "systemd 262.2 generate-builtin-units replacement (rustc ${final.rustc.name})";
+            mainProgram = "surmount-systemd-builtin-units";
+            license = prev.lib.licenses.unlicense;
+            platforms = prev.lib.platforms.linux;
+          };
+        };
+      # Horizon overlay rustPlatform vendor-staging closed over
+      # mailHostRust.gitMinimal (rustc-wrapper-1.100.1). Rebuild on
+      # overlay rustPlatform so vendor uses overlay gitMinimal (y5a851df)
+      # and wrap rustc 1.101.0. final.rustPlatform is noHaskell.
+      dlopenRunpath =
+        let
+          crate = ../crates/surmount-systemd-dlopen-runpath;
+        in
+        final.rustPlatform.buildRustPackage {
+          pname = "surmount-systemd-dlopen-runpath";
+          version = "0.1.0";
+          src = prev.lib.cleanSource crate;
+          cargoLock.lockFile = crate + "/Cargo.lock";
+          strictDeps = true;
+          doCheck = true;
+          nativeBuildInputs = [
+            final.rustc
+            final.cargo
+            final.clippy
+            prev.patchelf
+          ];
+          nativeCheckInputs = [ prev.patchelf ];
+          checkPhase = ''
+            runHook preCheck
+            cargo test
+            cargo clippy -- -D warnings
+            runHook postCheck
+          '';
+          meta = {
+            description = "systemd FDO dlopen RUNPATH helper (rustc ${final.rustc.name})";
+            mainProgram = "surmount-systemd-dlopen-runpath";
+            license = prev.lib.licenses.unlicense;
+            platforms = prev.lib.platforms.linux;
+          };
+        };
 
       # The ukify target still runs the jinja renderer. Drop that target.
       # Keep subdir('man') and the xsltproc pages.
@@ -1660,7 +1717,14 @@ let
       # The release tarball already contains the generated headers.
       # The meson file still looks up an interpreter to regenerate them.
       # Copy the headers and compile those files.
-      "p11-kit" = prev."p11-kit".overrideAttrs (old: {
+      # p11-kit source is fetchFromGitHub (source.drv). This overlay sits
+      # earlier than the rust wrap. final.fetchFromGitHub uses overlay
+      # fetchgit.git = final.gitMinimal (rustSupport off, rustc 1.101.0).
+      # Do not src.override { git } (fetchgit result has no git formal).
+      # Do not add a second gitMinimal =.
+      "p11-kit" = (prev."p11-kit".override {
+        fetchFromGitHub = final.fetchFromGitHub;
+      }).overrideAttrs (old: {
         postPatch = (old.postPatch or "") + ''
           tar -xJf ${
             prev.fetchurl {
@@ -1826,25 +1890,266 @@ let
       };
       rustc-unwrapped = mailHostRust.callPackage ./official-dist-rustc-1.101.0.nix { };
       rustc = mailHostRust.wrapRustcWith { inherit rustc-unwrapped; };
-      cargo = prev.callPackage ./official-dist-cargo-1.101.0.nix { };
-      clippy = prev.callPackage ./official-dist-clippy-1.101.0.nix { };
-      rustfmt = prev.callPackage ./official-dist-rustfmt-1.101.0.nix { };
+      # mailHostRust.callPackage, not prev.callPackage: dest-eval pin
+      # identity is mail-host-rust plus horizon wrapRustcWith. prev is
+      # the host channel and would mint unpinned 1.101.0 .drv hashes.
+      cargo = mailHostRust.callPackage ./official-dist-cargo-1.101.0.nix { };
+      # switch-to-configuration-ng takes this clippy. Nested callPackage of
+      # official-dist rustc minted a separate rustc-1.101.0 .drv. Redirect
+      # that lookup to wrap rustc-unwrapped so clippy rustlib is wrap 1.101.0.
+      # wrapRustcWith has no lib/rustlib; rustc-unwrapped does.
+      clippy = mailHostRust.callPackage ./official-dist-clippy-1.101.0.nix {
+        callPackage =
+          path: args:
+          if builtins.baseNameOf (toString path) == "official-dist-rustc-1.101.0.nix" then
+            rustc-unwrapped
+          else
+            mailHostRust.callPackage path args;
+      };
+      rustfmt = mailHostRust.callPackage ./official-dist-rustfmt-1.101.0.nix { };
       rustc-wrapper = rustc;
-      # Horizon-rust overlay inherit (prev) cargo-auditable: on that overlay
-      # prev is nixpkgs-rust 90fcc98f. This overlay's prev is the host
-      # channel. Inherit cargo-auditable from mailHostRust so the package
-      # stays nixpkgs-rust 90fcc98f and wrapRustcWith 1.101.0 does not
-      # rebuild it through fetch-cargo-vendor python3 (the throw).
-      # Compilers stay official dist 1.101.0 wrapRustcWith.
-      inherit (mailHostRust) cargo-auditable;
+      # git-minimal (nix-prefetch-git / cargo-auditable vendor) closed over
+      # rustc-wrapper-1.100.1. Same rust pin as overlay git.
+      gitMinimal = prev.gitMinimal.override {
+        pythonSupport = false;
+        rustSupport = false;
+        inherit rustc cargo;
+      };
+      # Hyphen attr if present. Vendor-staging / nix-prefetch-git-26.11 still
+      # closed over unpinned git-minimal (srq3p946) when only gitMinimal was
+      # overlaid. Force the hyphen name onto overlay gitMinimal (y5a851df).
+      git-minimal = gitMinimal;
+      # Overlay cargo-auditable onto wrapRustcWith 1.101.0. Dest
+      # cargo-auditable byjl37mg is host-channel rustc-wrapper-1.99.1.
+      # package.nix has no rustc formal; rustPlatform is
+      # makeRustPlatform { inherit (buildPackages) rustc; }. Inherit wrap
+      # rustc 1.101.0 and overlay gitMinimal through buildPackages. Do
+      # not inherit (mailHostRust) cargo-auditable. Do not call
+      # fetchCargoTarball (removed in 25.05). Vendor-staging used
+      # mailHostRust.rustPlatform git-minimal (srq3p946); overlay that
+      # rustPlatform's gitMinimal and cargo-auditable.
+      # package.nix has makeRustPlatform and buildPackages, not
+      # rustPlatform (unexpected argument). prev.cargo-auditable.override
+      # { rustPlatform = rustPlatformMail } throws. Equivalent: rebuild
+      # host-channel cargo-auditable with wrap rustc 1.101.0 so dest
+      # does not keep byjl37mg (gfv4aiwg rustc-1.99.1). Pass overlay
+      # nix-prefetch-git (git and nativeBuildInputs = final.gitMinimal).
+      # Do not pass hyphen git-minimal into fetchCargoVendor. Do not
+      # call fetchCargoTarball. wrapMakeRustPlatform defaults to this
+      # overlay cargo-auditable so wasm-bindgen-cli does not close over
+      # byjl37mg. Own wrap passes mailHostRust.cargo-auditable so that
+      # default does not recurse.
+      cargo-auditable = prev.cargo-auditable.override {
+        makeRustPlatform =
+          args:
+          wrapMakeRustPlatform nix-prefetch-git mailHostRust.makeRustPlatform (
+            args
+            // {
+              cargo-auditable = args.cargo-auditable or mailHostRust.cargo-auditable;
+            }
+          );
+        buildPackages = prev.buildPackages // {
+          inherit
+            rustc
+            cargo
+            rustc-unwrapped
+            gitMinimal
+            fetchgit
+            nix-prefetch-git
+            ;
+          git-minimal = gitMinimal;
+          rustc-wrapper = rustc;
+          rustPlatform = wrapMakeRustPlatform nix-prefetch-git mailHostRust.makeRustPlatform {
+            inherit rustc cargo;
+            cargo-auditable = mailHostRust.cargo-auditable;
+          };
+        };
+      };
       cargo-auditable-cargo-wrapper = mailHostRust.rustPackages.cargo-auditable-cargo-wrapper.override {
         inherit cargo cargo-auditable;
       };
-      # rustPlatform is official dist 1.101.0 wrapRustcWith plus official
-      # dist cargo 1.101.0. cargo-auditable stays mailHostRust so
-      # fetch-cargo-vendor python3 does not return. Do not assign
-      # mailHostRust.rustPlatform (that is rustc-wrapper-1.100.1).
-      rustPlatform = prev.makeRustPlatform { inherit rustc cargo cargo-auditable; };
+      # fetch-cargo-vendor calls nix-prefetch-git.override { git = gitMinimal; }.
+      # inherit gitMinimal on fetchCargoVendor left vendor-staging on
+      # git-minimal srq3p946 (mailHostRust rustc-wrapper-1.100.1). Overlay
+      # nix-prefetch-git.git and nativeBuildInputs onto overlay gitMinimal.
+      # Formal is git. Do not copy unpinned git-minimal. Do not call
+      # fetchCargoTarball. One gitMinimal = binding above.
+      overlayNixPrefetchGit =
+        prefetchGit:
+        let
+          dropGit =
+            p:
+            (p.pname or "") != "git" && !lib.hasPrefix "git-minimal" (p.name or "");
+          overlaid =
+            (prefetchGit.override {
+              git = final.gitMinimal;
+            }).overrideAttrs
+              (old: {
+                nativeBuildInputs = [ final.gitMinimal ]
+                ++ builtins.filter dropGit (old.nativeBuildInputs or [ ]);
+                buildInputs = [ final.gitMinimal ]
+                ++ builtins.filter dropGit (old.buildInputs or [ ]);
+              });
+        in
+        overlaid
+        // {
+          # fetch-cargo-vendor.nix does nix-prefetch-git.override {
+          # git = gitMinimal; git-lfs = null }. That re-override dropped
+          # overrideAttrs and left vendor-staging on unoverlaid
+          # git-minimal (srq3p946). Keep final.gitMinimal through
+          # .override. One gitMinimal = binding above.
+          override =
+            args:
+            overlayNixPrefetchGit (
+              prefetchGit.override (
+                args
+                // {
+                  git = final.gitMinimal;
+                }
+              )
+            );
+        };
+      nix-prefetch-git = overlayNixPrefetchGit prev.nix-prefetch-git;
+      nix-prefetch-gitMailHost = overlayNixPrefetchGit mailHostRust.nix-prefetch-git;
+      # Dest remaining rustc-wrapper-1.99.1 via sbsigntool-0.9.5 was
+      # fetchgit FOD named sbsigntools using unoverlaid git-minimal
+      # (dk15nhg8). fetchgit is lib.makeOverridable of
+      # extendMkDerivation. prev.fetchgit.override { git } is the
+      # fetcher (url/rev) override, not callPackage git, so
+      # nativeBuildInputs stayed dk15nhg8. Re-callPackage so git is
+      # final.gitMinimal (rustSupport off, wrap 1.101.0). One
+      # gitMinimal = binding above.
+      fetchgit = prev.callPackage (prev.path + "/pkgs/build-support/fetchgit") {
+        git = final.gitMinimal;
+      };
+      # p11-kit src is fetchFromGitHub (source.drv). fetchFromGitHub is
+      # also makeOverridable, so .override { inherit fetchgit } did not
+      # retarget inner fetchgit. Re-callPackage with overlay fetchgit.
+      # Formal is fetchgit. One gitMinimal = binding above.
+      fetchFromGitHubOverlay = prev.callPackage (prev.path + "/pkgs/build-support/fetchgithub") {
+        inherit fetchgit;
+      };
+      # Dest remaining rustc-wrapper-1.99.1 via p11-kit-0.26.5 was
+      # fetchFromGitHub source.drv pjsf2qp5 using unoverlaid git-minimal
+      # (dk15nhg8). pinsOverlay already has header overrideAttrs. Do not
+      # .override p11-kit here: .override drops those headers. fetchFromGitHub
+      # is also makeOverridable, so src.override { fetchgit } does not
+      # retarget inner fetchgit nativeBuildInputs (same miss as prev.fetchgit.override
+      # { git }). Rebind src nativeBuildInputs onto overlay gitMinimal
+      # (rustSupport off, wrap 1.101.0). One gitMinimal = binding above.
+      p11kitOverlaid = prev."p11-kit".overrideAttrs (old: {
+        src = old.src.overrideAttrs (srcOld: {
+          nativeBuildInputs = [ gitMinimal ]
+            ++ builtins.filter (
+              p: (p.pname or "") != "git" && !lib.hasPrefix "git-minimal" (p.name or "")
+            ) (srcOld.nativeBuildInputs or [ ]);
+        });
+      });
+      # Dest remaining rustc-wrapper-1.99.1 via stalwart-mail-1.3.2
+      # aws-lc-5.15.0-go-modules: buildGoModule (module.nix) takes
+      # gitMinimal as a formal and puts it on go-modules
+      # nativeBuildInputs. Overlaying pkgs.gitMinimal does not retarget
+      # prev.buildGoModule. Overlay that formal.
+      buildGoModule = prev.buildGoModule.override {
+        inherit gitMinimal;
+      };
+      # prev.aws-lc closed over unoverlaid buildGoModule. Override.
+      aws-lc = prev.aws-lc.override {
+        inherit buildGoModule;
+      };
+      # makeRustPlatform fetchCargoVendor is
+      # buildPackages.callPackage fetch-cargo-vendor.nix, closed over
+      # mailHostRust.gitMinimal (rustc-wrapper-1.100.1). Overlay gitMinimal
+      # on pkgs does not retarget that. Rebind fetchCargoVendor.gitMinimal
+      # and nix-prefetch-git so vendor-staging sees wrap 1.101.0 / rustSupport
+      # off. fetch-cargo-vendor.nix then does
+      # nix-prefetch-git.override { git = gitMinimal; git-lfs = null; }.
+      # cargo-auditable package.nix uses cargoHash (fetchCargoVendor).
+      # importCargoLock uses fetchgit, not nix-prefetch-git.
+      # 25.05: do not call fetchCargoTarball (throw attr).
+      # Do not rebind python3 (overlay python3 is refuse).
+      # mailHostRust.makeRustPlatform is makeScopeWithSplicing'. Shallow
+      # .override on spliced fetchCargoVendor left vendor-staging on
+      # unpinned git-minimal (srq3p946). callPackage fetch-cargo-vendor.nix
+      # from mailHostRust (python3 stays that set; overlay python3 is refuse)
+      # with overlay gitMinimal and overlay nix-prefetch-git.
+      # fetch-cargo-vendor.nix formals are gitMinimal (90fcc98f). Do not
+      # pass git-minimal into that callPackage (unexpected argument).
+      # Keep git-minimal = gitMinimal on overlay attrsets only.
+      wrapMakeRustPlatform =
+        prefetchGit: mk: args:
+        let
+          rp = mk args;
+          fetchCargoVendor =
+            mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/rust/fetch-cargo-vendor.nix")
+              {
+                cargo = args.cargo or cargo;
+                gitMinimal = final.gitMinimal;
+                # Overlay nix-prefetch-git.git and nativeBuildInputs.
+                # Do not pass git-minimal (unexpected argument). Do not
+                # call fetchCargoTarball.
+                nix-prefetch-git = overlayNixPrefetchGit prefetchGit;
+              };
+          # callPackage build-rust-package so cargoHash vendor-staging
+          # uses overlay fetchCargoVendor. rp.buildRustPackage.override
+          # on spliced makeScope left mailHostRust.gitMinimal (srq3p946).
+          # Do not call fetchCargoTarball (removed in 25.05).
+          buildRustPackage =
+            mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/rust/build-rust-package")
+              {
+                inherit fetchCargoVendor;
+                rustc = args.rustc or rustc;
+                cargo = args.cargo or cargo;
+                cargo-auditable = args.cargo-auditable or cargo-auditable;
+                inherit (rp)
+                  importCargoLock
+                  cargoBuildHook
+                  cargoCheckHook
+                  cargoInstallHook
+                  cargoNextestHook
+                  cargoSetupHook
+                  ;
+                stdenv = args.stdenv or mailHostRust.stdenv;
+                buildPackages = mailHostRust.buildPackages // {
+                  inherit gitMinimal fetchgit;
+                  git-minimal = gitMinimal;
+                  nix-prefetch-git = overlayNixPrefetchGit prefetchGit;
+                  rustc = args.rustc or rustc;
+                  cargo = args.cargo or cargo;
+                  cargo-auditable = args.cargo-auditable or cargo-auditable;
+                  # build-rust-package uses
+                  # buildPackages.cargo-auditable-cargo-wrapper.override
+                  # { inherit cargo cargo-auditable }. Default is overlay
+                  # cargo-auditable (wasm-bindgen-cli leftover byjl37mg
+                  # was mailHostRust.cargo-auditable). cargo-auditable's
+                  # own wrap passes mailHostRust.cargo-auditable so this
+                  # default does not recurse. rustPlatformMail also
+                  # inherit overlay cargo-auditable.
+                  cargo-auditable-cargo-wrapper =
+                    mailHostRust.rustPackages.cargo-auditable-cargo-wrapper.override {
+                      cargo = args.cargo or cargo;
+                      cargo-auditable = args.cargo-auditable or cargo-auditable;
+                    };
+                };
+              };
+        in
+        rp
+        // {
+          inherit fetchCargoVendor gitMinimal fetchgit buildRustPackage;
+          git-minimal = gitMinimal;
+          nix-prefetch-git = overlayNixPrefetchGit prefetchGit;
+        };
+      # rustPlatform compilers are official dist 1.101.0 wrapRustcWith plus
+      # official dist cargo 1.101.0 plus overlaid cargo-auditable.
+      # makeRustPlatform comes from mailHostRust so fetch-cargo-vendor
+      # python3 does not return from the host-channel throw. Do not
+      # assign mailHostRust.rustPlatform (that is rustc-wrapper-1.100.1).
+      # Dest leftover 1786q0bk / srq3p946 was nix-prefetch-gitMailHost
+      # (mailHostRust rustc-wrapper-1.100.1). Use overlay nix-prefetch-git
+      # like rustPlatformMailBase so vendor-staging sees wrap 1.101.0.
+      rustPlatform = wrapMakeRustPlatform nix-prefetch-git mailHostRust.makeRustPlatform {
+        inherit rustc cargo cargo-auditable;
+      };
       # fetchCargoVendor interpolates python3 via writers.writePython3Bin
       # (fetch-cargo-vendor-util). prev.makeRustPlatform callPackage uses
       # final.buildPackages.python3, which throws. Shallow-replacing
@@ -1853,8 +2158,157 @@ let
       # from that set. Compilers stay official dist 1.101.0. Do not
       # assign mailHostRust.rustPlatform. Do not rebind writePython3
       # or writePython3Bin.
-      rustPlatformMail = (prev.surmountQemuGaSrc or mailHostRust).makeRustPlatform {
-        inherit rustc cargo cargo-auditable;
+      rustPlatformMailBase =
+        wrapMakeRustPlatform nix-prefetch-git (prev.surmountQemuGaSrc or mailHostRust).makeRustPlatform
+          {
+            inherit rustc cargo cargo-auditable;
+          };
+      # linux -> kmodigest -> cargo-nextest-0.9.151 closed over
+      # rustc-wrapper-1.99.1. Rebuild on rustPlatformMailBase (wrap
+      # 1.101.0). Let-bind like mdbook so buildPackages inherit is in
+      # scope. Use rustPlatformMailBase so cargoNextestHook can take
+      # this cargo-nextest without a cycle.
+      cargo-nextest = prev.cargo-nextest.override {
+        rustPlatform = rustPlatformMailBase;
+      };
+      cargoNextestHookMail = rustPlatformMailBase.cargoNextestHook.overrideAttrs (_old: {
+        propagatedBuildInputs = [ cargo-nextest ];
+      });
+      rustPlatformMail = rustPlatformMailBase // {
+        cargoNextestHook = cargoNextestHookMail;
+        buildRustPackage = rustPlatformMailBase.buildRustPackage.override {
+          cargoNextestHook = cargoNextestHookMail;
+          fetchCargoVendor = rustPlatformMailBase.fetchCargoVendor;
+          cargo-auditable = cargo-auditable;
+        };
+      };
+      # Dest remaining rustc-wrapper-1.99.1 via splora-web-trunk-0.1.0 was
+      # wasm-bindgen-cli-0.2.130 on cargo-auditable byjl37mg (host-channel
+      # rustc-wrapper-1.99.1). Wrap rustPlatformMail (1.101.0) and overlay
+      # cargo-auditable. Local pin 0.2.130 (nix/packages/wasm-bindgen-cli.nix).
+      # Channel is 0.2.121 / 0.2.126. Do not call fetchCargoTarball.
+      wasm-bindgen-cli = mailHostRust.callPackage ./packages/wasm-bindgen-cli.nix {
+        rustPlatform = rustPlatformMail;
+        buildWasmBindgenCli =
+          mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/wasm-bindgen-cli")
+            {
+              rustPlatform = rustPlatformMail;
+              cargo-auditable = cargo-auditable;
+            };
+      };
+      # qemu-ga copies srcPkgs.qemu.ga. qemu-11.1.2 closed over
+      # rutabaga_gfx-0.1.6 on channel rustc-wrapper-1.99.1. Rebuild
+      # rutabaga_gfx on rustPlatformMail (wrap 1.101.0). Overlay
+      # rustc/cargo so cargoSetupHook is wrap 1.101.0.
+      rutabaga_gfx = (prev.surmountQemuGaSrc or prev).rutabaga_gfx.override {
+        inherit rustc cargo;
+        rustPlatform = rustPlatformMail;
+      };
+      # qemu-ga wrap-gapps-hook closed over librsvg-2.63.4 on
+      # rustc-wrapper-1.99.1 (dfr7qpqz). Overlay librsvg onto wrap
+      # 1.101.0. librsvg package.nix takes rustc, cargo-c,
+      # cargo-auditable-cargo-wrapper, rustPlatform. No cargo formal.
+      # Keep python3Packages from surmountQemuGaSrc (overlay python3
+      # is refuse). cargo-c nativeBuildInputs is wrap 1.101.0.
+      cargo-c = (prev.surmountQemuGaSrc or prev).cargo-c.override {
+        rustPlatform = rustPlatformMail;
+      };
+      librsvg = (prev.surmountQemuGaSrc or prev).librsvg.override {
+        inherit rustc cargo-c cargo-auditable-cargo-wrapper;
+        rustPlatform = rustPlatformMail;
+      };
+      wrapGAppsHook3 = (prev.surmountQemuGaSrc or prev).wrapGAppsHook3.override {
+        inherit librsvg;
+      };
+      # qemu-ga -> qemu -> pipewire -> gstreamer closed over
+      # rustc-wrapper-1.99.1. Overlay gstreamer onto wrap 1.101.0.
+      # librsvg wrap already exists; remaining leak is gstreamer not librsvg.
+      # pipewire takes gst_all_1 (gstreamer + gst-plugins-base). Rebuild
+      # gst-plugins-base so it does not keep unoverlaid gstreamer.
+      # Keep python3 from surmountQemuGaSrc (overlay python3 is refuse).
+      gst_all_1 =
+        let
+          srcGst = (prev.surmountQemuGaSrc or prev).gst_all_1;
+          gstreamer' = srcGst.gstreamer.override { inherit rustc; };
+        in
+        srcGst
+        // {
+          gstreamer = gstreamer';
+          gst-plugins-base = srcGst.gst-plugins-base.override {
+            gstreamer = gstreamer';
+          };
+        };
+      gstreamer = gst_all_1.gstreamer;
+      pipewire = (prev.surmountQemuGaSrc or prev).pipewire.override {
+        inherit gst_all_1;
+      };
+      # linux uses buildPackages.kmodigest. prev.buildPackages.kmodigest
+      # closed over channel rustPlatform cargo-nextest (rustc-wrapper-1.99.1).
+      kmodigest = prev.kmodigest.override {
+        rustPlatform = rustPlatformMail;
+      };
+      # Dest remaining rustc-wrapper-1.99.1 via sbsigntool-0.9.5 was
+      # fetchgit FOD named sbsigntools using unoverlaid git-minimal
+      # (dk15nhg8). sbsigntool package.nix takes fetchgit, not
+      # gitMinimal. Overlay pkgs.fetchgit.git is overlay gitMinimal.
+      # PIN_SAVED sbsigntool inherit did not retarget dest
+      # pkgs.lzbt-systemd, which closed over unoverlaid sbsigntool.
+      sbsigntool = prev.sbsigntool.override {
+        inherit fetchgit;
+      };
+      sbsigntools =
+        if prev ? sbsigntools then
+          prev.sbsigntools.override {
+            inherit fetchgit;
+          }
+        else
+          sbsigntool;
+      # Dest remaining rustc-wrapper-1.99.1 via stalwart-mail-1.3.2:
+      # callPackage auto-fills rustPlatform, so T6 version 1.3.2 is a
+      # source build. Wrap rustPlatformMail (1.101.0). prev.stalwart-mail
+      # closed over unoverlaid aws-lc (go-modules git-minimal dk15nhg8).
+      # Pass overlay aws-lc. Do not edit nix/packages/stalwart-mail.nix.
+      # Live 1.2.4 stays untouched.
+      stalwart-mail = prev.stalwart-mail.override {
+        rustPlatform = rustPlatformMail;
+        inherit aws-lc;
+      };
+      # Dest remaining dk15nhg8 rustc-wrapper-1.99.1 was
+      # boot.lanzaboote.package = pkgs.lzbt-systemd (not pkgs.lzbt).
+      # Overlay lzbt-systemd onto overlay sbsigntool so PATH wrap is
+      # overlay gitMinimal. Bind pkgs.lzbt to that same derivation.
+      # Do not import crane-rust.nix here. Empty surmountOverlay
+      # (mail-vps-rustc-floor-pinned-drv) has no lzbt-systemd.
+      lzbtSystemdOverlay =
+        if prev ? lzbt-systemd then
+          prev.lzbt-systemd.override {
+            inherit sbsigntool;
+          }
+        else
+          null;
+      lzbt =
+        if lzbtSystemdOverlay != null then
+          lzbtSystemdOverlay
+        else if prev ? lzbt then
+          prev.lzbt.override {
+            rustPlatform = rustPlatformMail;
+          }
+        else
+          null;
+      rustPackagesMail = prev.rustPackages // {
+        inherit
+          rustc
+          cargo
+          rustc-unwrapped
+          rustc-wrapper
+          rustfmt
+          clippy
+          cargo-auditable
+          cargo-auditable-cargo-wrapper
+          cargo-nextest
+          ;
+        rustPlatform = rustPlatformMail;
+        buildRustPackage = rustPlatformMail.buildRustPackage;
       };
       # rust-lang/mdBook 7a8d704 (Fix new cargo/clippy lints): workspace
       # member inherit of [lints]. cargo 1.101.0 missing_lints_inheritance
@@ -2053,46 +2507,93 @@ let
         clippy
         cargo-auditable
         cargo-auditable-cargo-wrapper
+        rutabaga_gfx
+        cargo-c
+        librsvg
+        wrapGAppsHook3
+        gitMinimal
+        nix-prefetch-git
+        fetchgit
+        buildGoModule
+        aws-lc
+        sbsigntool
+        sbsigntools
+        stalwart-mail
+        gst_all_1
+        gstreamer
+        pipewire
+        wasm-bindgen-cli
         ;
+      git-minimal = gitMinimal;
+      fetchFromGitHub = fetchFromGitHubOverlay;
+      "p11-kit" = p11kitOverlaid;
+      # p11-kit src retarget is overrideAttrs (not .override) so pinsOverlay
+      # headers stay. Do not .override p11-kit here: .override drops those
+      # headers. One gitMinimal = binding above. Do not add a second
+      # gitMinimal =.
+      fetchCargoVendor = rustPlatformMail.fetchCargoVendor;
       rustPlatform = rustPlatformMail;
-      rustPackages = prev.rustPackages // {
-        inherit
-          rustc
-          cargo
-          rustc-unwrapped
-          rustc-wrapper
-          rustfmt
-          clippy
-          cargo-auditable
-          cargo-auditable-cargo-wrapper
-          ;
-        rustPlatform = rustPlatformMail;
-      };
+      buildRustPackage = rustPlatformMail.buildRustPackage;
+      rustPackages = rustPackagesMail;
       # NativeBuildInputs look up rustc on buildPackages. Shallow merge
       # rust 1.101.0 only. Do not replace the rest of buildPackages.
+      # clippy, rustfmt, and rustPackages must ride along so packages
+      # that do not own a toolchain file still pick up the pin.
       buildPackages = prev.buildPackages // {
         inherit
           rustc
           cargo
           rustc-unwrapped
           rustc-wrapper
+          clippy
+          rustfmt
           cargo-auditable
           cargo-auditable-cargo-wrapper
           mdbook
+          cargo-nextest
+          gitMinimal
+          nix-prefetch-git
+          fetchgit
+          buildGoModule
+          aws-lc
+          sbsigntool
+          sbsigntools
+          stalwart-mail
+          cargo-c
+          librsvg
+          wrapGAppsHook3
+          gst_all_1
+          gstreamer
+          pipewire
+          wasm-bindgen-cli
           ;
+        git-minimal = gitMinimal;
+        fetchFromGitHub = fetchFromGitHubOverlay;
+        "p11-kit" = p11kitOverlaid;
+        fetchCargoVendor = rustPlatformMail.fetchCargoVendor;
         rustPlatform = rustPlatformMail;
+        rustPackages = rustPackagesMail;
+        buildRustPackage = rustPlatformMail.buildRustPackage;
       };
       # mdbook builds with overlay rustc 1.101.0. Do not set doCheck=false.
-      inherit mdbook;
+      inherit mdbook cargo-nextest;
       # buildRustPackage puts 1.101.0 rustc/cargo in nativeBuildInputs
       # only. dest-eval inspects .rustc, .cargo, and passthru.rustc.
-      # Keep the swap-borrow postPatch from prev.
-      switch-to-configuration-ng = prev.switch-to-configuration-ng.overrideAttrs (old: {
-        passthru = (old.passthru or { }) // {
-          inherit rustc cargo;
-        };
-      });
-
+      # Keep the swap-borrow postPatch from prev. Rebuild on rustPlatformMail
+      # so auditable-cargo uses overlaid cargo-auditable (wrap 1.101.0),
+      # not cargo-auditable-0.7.7 on rustc-wrapper-1.100.1.
+      # pkgs/by-name/sw/switch-to-configuration-ng/package.nix takes
+      # rustPlatform and clippy, not rustc or cargo (unexpected argument).
+      switch-to-configuration-ng =
+        (prev.switch-to-configuration-ng.override {
+          inherit clippy;
+          rustPlatform = rustPlatformMail;
+        }).overrideAttrs
+          (old: {
+            passthru = (old.passthru or { }) // {
+              inherit rustc cargo;
+            };
+          });
       libpsl = prev.libpsl.overrideAttrs (
         old:
         let
@@ -3966,7 +4467,14 @@ let
           srcPkgs =
             prev.surmountQemuGaSrc
               or (throw "surmountQemuGaSrc is missing; set it to mkPkgsBare / a package set that does not throw python3");
-          qemuGa = srcPkgs.qemu.ga;
+          qemuGa =
+            (srcPkgs.qemu.override {
+              inherit
+                rutabaga_gfx
+                wrapGAppsHook3
+                pipewire
+                ;
+            }).ga;
           qemuGaLibs = [
             srcPkgs.glibc
             srcPkgs.glib
@@ -4066,10 +4574,36 @@ let
       # build. An earlier missing tclsh is not the stop.
       # withManual pulls asciidoc. rustSupport pulls cargo, and cargo's
       # build input is the interpreter. The git binary stays.
+      # pkgs/by-name/gi/git/package.nix takes rustc and cargo, not
+      # rustPlatform (unexpected argument). rustSupport stays off so
+      # git-2.56.1 does not close over rustc-wrapper-1.99.1. Overlay
+      # rustc/cargo so a rustSupport rebuild would use wrap 1.101.0.
+      # pythonSupport interpolates PYTHON_PATH=${python3}/bin/python in
+      # makeFlags. Overlay python3 is refuse. pythonSupport stays off
+      # so dest eval uses NO_PYTHON=1.
       git = prev.git.override {
         withManual = false;
+        pythonSupport = false;
         rustSupport = false;
+        inherit rustc cargo;
       };
+
+      # nix-functional-tests-2.36.0 (nix_2_36 checkInputs) closed over
+      # unoverlaid git-2.56.1 and rustc-wrapper-1.99.1. Pin overlay git.
+      nix-functional-tests = prev.nixVersions.nixComponents_2_36.nix-functional-tests.override {
+        git = final.git;
+      };
+      nixVersions = prev.nixVersions.extend (
+        _finalNV: prevNV: {
+          nixComponents_2_36 = prevNV.nixComponents_2_36.overrideScope (
+            _finalC: prevC: {
+              nix-functional-tests = prevC.nix-functional-tests.override {
+                git = final.git;
+              };
+            }
+          );
+        }
+      );
 
       # PKCS #11 stays off. configure rejects
       # --with-default-trust-store-pkcs11 when p11-kit is off, and a
@@ -5143,6 +5677,80 @@ let
       # CI does not import this overlay. systemdLibs is the package
       # whose pname is systemd-minimal-libs. These hyphenated names
       # are not nixpkgs attributes, so an override here never ran.
+    }
+    // lib.optionalAttrs (prev ? surmount-deploy-host) {
+      # Flake packages.surmount-deploy-host is mkPkgsBare: wrap PATH
+      # cargo is unpinned 6p0dc7id, builder git is rustc-wrapper-1.99.1.
+      # Rebuild with overlay git, overlay rustPlatform, and
+      # mail-host-rust callPackage cargo. pkgsRust must match: the
+      # crate joins rust-toolchain from pkgsRust.rustc plus pkgs.clippy.
+      surmount-deploy-host =
+        let
+          mailRustPkgs = (prev.surmountQemuGaSrc or prev) // {
+            inherit
+              cargo
+              rustc
+              rustc-unwrapped
+              rustc-wrapper
+              clippy
+              rustfmt
+              cargo-auditable
+              cargo-auditable-cargo-wrapper
+              ;
+            rustPlatform = rustPlatformMail;
+            callPackage = mailHostRust.callPackage;
+          };
+        in
+        prev.surmount-deploy-host.override {
+          git = final.git;
+          pkgs = mailRustPkgs;
+          pkgsRust = mailRustPkgs;
+          # Overlay nix is the 2.36.0 binary tarball (no functional tests).
+          # mkPkgsBare nix_2_36 closed over nix-functional-tests git
+          # rustc-wrapper-1.99.1.
+          deployHostNix = final.nix;
+        };
+    }
+    // lib.optionalAttrs (prev ? artiOnionService) {
+      # flake packages.arti-onion-service is mkPkgsBare.makeRustPlatform
+      # plus pkgsRust rustc/cargo, so auditable-cargo closed over host
+      # cargo-auditable (rustc-wrapper-1.99.1). Rebuild on rustPlatformMail
+      # so arti uses overlay cargo-auditable (wrap 1.101.0).
+      artiOnionService = prev.artiOnionService.override {
+        rustPlatform = rustPlatformMail;
+      };
+    }
+    // lib.optionalAttrs (prev ? splora-web) {
+      # flake packages.splora-web is mkPkgsBare.makeRustPlatform plus
+      # pkgsRust rustc/cargo, so wasm-bindgen-cli closed over host
+      # cargo-auditable byjl37mg (rustc-wrapper-1.99.1). Overlay
+      # pkgs.wasm-bindgen-cli did not reach dest splora-web-trunk.
+      # Rebuild on rustPlatformMail (wrap 1.101.0) and pin
+      # nativeBuildInputs onto overlay wasm-bindgen-cli.
+      splora-web =
+        (prev.splora-web.override {
+          rustPlatform = rustPlatformMail;
+        }).overrideAttrs
+          (old: {
+            nativeBuildInputs = builtins.map (
+              p: if (p.pname or "") == "wasm-bindgen-cli" then wasm-bindgen-cli else p
+            ) (old.nativeBuildInputs or [ ]);
+          });
+    }
+    // lib.optionalAttrs (lzbtSystemdOverlay != null) {
+      inherit lzbt;
+      lzbt-systemd = lzbtSystemdOverlay;
+    }
+    // lib.optionalAttrs (lzbtSystemdOverlay == null && lzbt != null) { inherit lzbt; }
+    // lib.optionalAttrs (prev ? stalwart-mail-v1) {
+      # cutover binds services.stalwart.package = pkgs.stalwart-mail-v1
+      # (1.3.2). callPackage auto-fills rustPlatform from mkPkgsBare
+      # (1.99.1). Wrap rustPlatformMail. prev.stalwart-mail-v1 closed
+      # over unoverlaid aws-lc. Pass overlay aws-lc. Do not edit T6.
+      stalwart-mail-v1 = prev.stalwart-mail-v1.override {
+        rustPlatform = rustPlatformMail;
+        inherit aws-lc;
+      };
     }
     // (import ./pcsclite-service-overlay.nix final prev);
 in

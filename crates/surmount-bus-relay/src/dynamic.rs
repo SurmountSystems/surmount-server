@@ -2,14 +2,17 @@
 //!
 //! JSON never holds secrets. Per-route keys live as 0600 files under
 //! `routes/secrets/<sha256 hex of kind NUL key>`. Missing JSON is an empty
-//! table. Unreadable or non-v1 JSON is write-blocked: static Nix routes
-//! still resolve, and admin writes return `corrupt-state`.
+//! table. Unreadable or non-v1 JSON is write-blocked on the filesystem
+//! store: static Nix routes still resolve, and admin writes return
+//! `corrupt-state`. When PostgreSQL is open, `bus.dynamic_routes` is the
+//! live store; leftover JSON is imported once then unlinked.
 
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -17,6 +20,7 @@ use sha2::{Digest, Sha256};
 use crate::MAX_DYNAMIC_ROUTES;
 use crate::config::{RelayConfig, ResolvedRoute, check_url};
 use crate::keyfile::{MAX_KEY_FILE_BYTES, MIN_ROTATED_KEY_BYTES};
+use crate::pg::PgStore;
 use crate::signature::{SigningKey, to_lower_hex};
 
 const ROUTES_DIR: &str = "routes";
@@ -26,7 +30,7 @@ const DYNAMIC_JSON: &str = "dynamic-routes.json";
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DynamicErr {
+pub enum DynamicErr {
     Schema,
     Allowlist,
     Url,
@@ -51,7 +55,7 @@ impl DynamicErr {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RouteKey {
+pub enum RouteKey {
     SessionId(String),
     SessionTitle(String),
 }
@@ -103,6 +107,8 @@ pub struct DynamicTable {
     state_dir: PathBuf,
     routes: Vec<DynamicRoute>,
     write_blocked: bool,
+    /// When set, persist writes `bus.dynamic_routes` and does not write JSON.
+    pg_conninfo: Option<String>,
 }
 
 impl DynamicTable {
@@ -110,11 +116,37 @@ impl DynamicTable {
         Ok(Self::load_inner(state_dir))
     }
 
+    /// Import leftover JSON with upsert, then load `bus.dynamic_routes`.
+    /// postgres 0.19 must not run on a tokio thread; the caller uses a worker.
+    pub fn load_postgres(state_dir: &Path, store: &mut PgStore) -> io::Result<Self> {
+        import_json_into_pg(state_dir, store)?;
+        let rows = store.load_dynamic_routes()?;
+        let mut routes = Vec::with_capacity(rows.len());
+        for (kind, key, url) in rows {
+            let Some(route_key) = route_key_from_parts(&kind, &key) else {
+                continue;
+            };
+            let signing_key = load_secret(state_dir, &route_key);
+            routes.push(DynamicRoute {
+                key: route_key,
+                url,
+                signing_key,
+            });
+        }
+        Ok(Self {
+            state_dir: state_dir.to_path_buf(),
+            routes,
+            write_blocked: false,
+            pg_conninfo: Some(store.conninfo().to_string()),
+        })
+    }
+
     fn empty(state_dir: &Path) -> Self {
         Self {
             state_dir: state_dir.to_path_buf(),
             routes: Vec::new(),
             write_blocked: false,
+            pg_conninfo: None,
         }
     }
 
@@ -123,6 +155,7 @@ impl DynamicTable {
             state_dir: state_dir.to_path_buf(),
             routes: Vec::new(),
             write_blocked: true,
+            pg_conninfo: None,
         }
     }
 
@@ -136,7 +169,7 @@ impl DynamicTable {
                 return Self::blocked(state_dir);
             }
         };
-        let parsed: DynamicFile = match serde_json::from_slice(&bytes) {
+        let parsed: DynamicFile = match serde_json::from_slice::<DynamicFile>(&bytes) {
             Ok(parsed) => parsed,
             Err(_) => {
                 eprintln!("surmount-bus-relay: dynamic routes corrupt; writes blocked");
@@ -167,6 +200,7 @@ impl DynamicTable {
             state_dir: state_dir.to_path_buf(),
             routes,
             write_blocked: false,
+            pg_conninfo: None,
         }
     }
 
@@ -186,7 +220,7 @@ impl DynamicTable {
             .collect()
     }
 
-    pub(crate) fn add(
+    pub fn add(
         &mut self,
         key: RouteKey,
         url: String,
@@ -241,11 +275,38 @@ impl DynamicTable {
         Ok(label)
     }
 
+    pub(crate) fn set_secret(
+        &mut self,
+        key: RouteKey,
+        secret: &[u8],
+    ) -> Result<String, DynamicErr> {
+        if self.write_blocked {
+            return Err(DynamicErr::CorruptState);
+        }
+        validate_secret(secret)?;
+        let Some(index) = self.routes.iter().position(|route| route.key == key) else {
+            return Err(DynamicErr::NotFound);
+        };
+        self.routes[index].signing_key = Some(SigningKey::from_secret_bytes(secret));
+        let label = self.routes[index].key.label();
+        self.persist().map_err(|_| DynamicErr::Io)?;
+        Ok(label)
+    }
+
     fn persist(&self) -> io::Result<()> {
         let routes_dir = self.state_dir.join(ROUTES_DIR);
         let secrets_dir = routes_dir.join(SECRETS_DIR);
         mkdir_0700(&routes_dir)?;
         mkdir_0700(&secrets_dir)?;
+        if let Some(conninfo) = &self.pg_conninfo {
+            self.persist_pg(conninfo)?;
+        } else {
+            self.persist_json()?;
+        }
+        self.persist_secrets(&secrets_dir)
+    }
+
+    fn persist_json(&self) -> io::Result<()> {
         let file = DynamicFile {
             version: 1,
             routes: self
@@ -266,14 +327,47 @@ impl DynamicTable {
                 .collect(),
         };
         let bytes = serde_json::to_vec(&file).map_err(io::Error::other)?;
-        write_durable(&dynamic_json_path(&self.state_dir), &bytes)?;
+        write_durable(&dynamic_json_path(&self.state_dir), &bytes)
+    }
+
+    fn persist_pg(&self, conninfo: &str) -> io::Result<()> {
+        let conninfo = conninfo.to_string();
+        let rows: Vec<(String, String, String)> = self
+            .routes
+            .iter()
+            .map(|route| {
+                (
+                    route.key.kind().to_string(),
+                    route.key.key().to_string(),
+                    route.url.clone(),
+                )
+            })
+            .collect();
+        thread::spawn(move || {
+            let mut store = PgStore::connect(&conninfo)?;
+            let existing = store.list_routes()?;
+            for (kind, key, url) in &rows {
+                store.upsert_dynamic_route(kind, key, url)?;
+            }
+            for (kind, key, _) in existing {
+                if !rows.iter().any(|(k, ke, _)| *k == kind && *ke == key) {
+                    store.delete_dynamic_route(&kind, &key)?;
+                }
+            }
+            Ok(())
+        })
+        .join()
+        .unwrap_or_else(|_| Err(io::Error::other("postgres dynamic-routes thread panicked")))
+    }
+
+    fn persist_secrets(&self, secrets_dir: &Path) -> io::Result<()> {
         let live: Vec<String> = self
             .routes
             .iter()
             .map(|route| secret_digest(&route.key))
             .collect();
         if secrets_dir.is_dir() {
-            for entry in fs::read_dir(&secrets_dir)? {
+            for entry in fs::read_dir(secrets_dir)? {
                 let entry = entry?;
                 let name = entry.file_name();
                 let Some(name) = name.to_str() else {
@@ -442,6 +536,55 @@ fn validate_secret(raw: &[u8]) -> Result<(), DynamicErr> {
 
 fn dynamic_json_path(state_dir: &Path) -> PathBuf {
     state_dir.join(ROUTES_DIR).join(DYNAMIC_JSON)
+}
+
+fn import_json_into_pg(state_dir: &Path, store: &mut PgStore) -> io::Result<()> {
+    let path = dynamic_json_path(state_dir);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => {
+            eprintln!(
+                "surmount-bus-relay: skip unreadable dynamic routes {}; using PostgreSQL",
+                path.display()
+            );
+            return Ok(());
+        }
+    };
+    let parsed: DynamicFile = match serde_json::from_slice::<DynamicFile>(&bytes) {
+        Ok(parsed) if parsed.version == 1 => parsed,
+        _ => {
+            eprintln!(
+                "surmount-bus-relay: skip corrupt dynamic routes {}; using PostgreSQL",
+                path.display()
+            );
+            return Ok(());
+        }
+    };
+    for route in parsed.routes {
+        let Some(key) = exclusive_file_key(&route.session_id, &route.session_title) else {
+            continue;
+        };
+        store.upsert_dynamic_route(key.kind(), key.key(), &route.url)?;
+    }
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    Ok(())
+}
+
+fn route_key_from_parts(kind: &str, key: &str) -> Option<RouteKey> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    match kind {
+        "session_id" => Some(RouteKey::SessionId(key.to_string())),
+        "session_title" => Some(RouteKey::SessionTitle(key.to_string())),
+        _ => None,
+    }
 }
 
 fn secret_digest(key: &RouteKey) -> String {

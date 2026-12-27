@@ -31,20 +31,49 @@ fn dest_dry_run_dest_evals_rustc_floor_surmount_2_build_graph() {
     );
 }
 
-/// Dest dest-eval dest-client stays builders empty, max-jobs 0, cores 0 for dest floor graph.
+/// Dest dest-eval dest-client stays builders empty, max-jobs 0, cores 0
+/// for dest-eval-contracts itself, not for the floor-graph remote nix build.
 #[test]
 fn dest_floor_graph_dest_eval_uses_dest_client_flags() {
-    let pipeline = pipeline_src();
     let dest_host = surmount_2_src();
-    let combined = format!("{pipeline}\n{dest_host}");
     assert!(
-        combined.contains("rustc-floor-surmount-2-build-graph"),
+        dest_host.contains("rustc-floor-surmount-2-build-graph"),
         "dest floor graph dest dest-eval is missing"
     );
+    let dest_eval = include_str!("../../../tests/dest-eval-contracts.nix");
     assert!(
-        combined.contains("builders")
-            && combined.contains("max-jobs")
-            && combined.contains("cores"),
-        "dest dest-eval dest-client flags must stay on dest dry-run dest dest-eval dest floor graph"
+        dest_eval.contains("--option builders ''")
+            && dest_eval.contains("--option max-jobs 0")
+            && dest_eval.contains("--option cores 0")
+            && dest_eval.contains("dest-eval-contracts"),
+        "dest dest-eval dest-client flags must stay on dest-eval-contracts"
+    );
+}
+
+/// Floor-graph remote dest nix build keeps builders empty and drops max-jobs 0
+/// and cores 0 so dest can realize the graph locally.
+#[test]
+fn dest_floor_graph_remote_nix_build_keeps_builders_drops_max_jobs() {
+    let src = surmount_2_src();
+    let needle = "rustc-floor-surmount-2-build-graph";
+    let idx = src.find(needle).expect("dest floor graph attr missing");
+    let before = &src[..idx];
+    let start = before
+        .rfind("nix {NIXF}")
+        .expect("floor-graph remote nix build missing");
+    let after = &src[idx..];
+    let end_rel = after.find('\n').unwrap_or(after.len());
+    let line = &src[start..idx + end_rel];
+    assert!(
+        line.contains("--option builders ''"),
+        "floor-graph remote nix build must keep --option builders '': {line}"
+    );
+    assert!(
+        !line.contains("--option max-jobs 0"),
+        "floor-graph remote nix build must drop --option max-jobs 0: {line}"
+    );
+    assert!(
+        !line.contains("--option cores 0"),
+        "floor-graph remote nix build must drop --option cores 0: {line}"
     );
 }

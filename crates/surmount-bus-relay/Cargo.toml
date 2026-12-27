@@ -32,6 +32,8 @@ sha2.workspace = true
 getrandom.workspace = true
 zeroize = "1.9"
 libc.workspace = true
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "alloc", "zeroize"] }
+postgres = { version = "0.19", default-features = false }
 
 [lints]
 workspace = true

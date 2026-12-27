@@ -4,7 +4,10 @@ Intentional design of every durable and semi-durable store in the Surmount
 mail + web stack. Written for a senior database engineer: precise, no
 "defaults are fine," explicit unknowns, load-test honesty.
 
-**Last updated:** 2026-12-25 (bus-relay `routes/dynamic-routes.json` and
+**Last updated:** 2026-12-26 (proposed HA stores in section 7.4;
+operator map [ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md); live mail
+store unchanged). Prior 2026-12-25 (bus-relay
+`routes/dynamic-routes.json` and
 `routes/secrets/<sha256 hex of kind NUL key>` under
 `/var/lib/surmount-bus-relay`; living doc [bus-relay.md](bus-relay.md)).
 Prior 2026-12-15 (bus-relay durable queue
@@ -41,7 +44,8 @@ leftover RSA files on a live host are not deleted by hostKeys). Prior
 [operator-direction.md](operator-direction.md).
 **Companions:** [STACK.md](STACK.md), [OPS.md](OPS.md),
 [MIGRATION.md](MIGRATION.md), [SECRETS.md](SECRETS.md),
-[SECURITY.md](SECURITY.md), [glossary.md](glossary.md).
+[SECURITY.md](SECURITY.md), [glossary.md](glossary.md),
+[ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md).
 
 Official Stalwart storage docs (authoritative for engine behavior):
 
@@ -509,6 +513,12 @@ Live authority is only the Stalwart store. Never auto-import on activation.
 | Physical **all-RocksDB co-location** on single VPS | **Scaffold default** (not operator-accepted) |
 | External PG/S3/ES/Redis/FDB | **Not selected**; reopen with evidence + doc update |
 
+Multi-host HA PostgreSQL is **proposed** in
+[ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md) and listed in section 7.4.
+It is not live. It does not migrate the live Stalwart **1.2.4** RocksDB
+directory on surmount-1. The row above stays the live single-VPS
+posture.
+
 ### 6.2 Why provisional RocksDB co-location (rationale, not "nixpkgs said so")
 
 1. Stalwart **recommends RocksDB for single-node** installations.
@@ -598,6 +608,8 @@ wired in modules yet.
 | Static legacy sites | Files | vhost root TBD | Files | With site content | Usually public | web.nix / open-choices |
 | Nostr | **No server-side private key store** | nsec on clients only | N/A | N/A | Never store nsec server-side | open-choices |
 | Provider DNS | External | registrar | External | Export zones | API tokens in sops if used | DNS.md |
+| Cold Stalwart store backups | restic/files (existing) | `/mnt/hdd/backups/stalwart-mail` (live-store under `live-store/`) | Files on the mail host HDD | Independent of HA replication; do not retarget | No secrets in git | [BACKUPS-HA.md](BACKUPS-HA.md) |
+| Proposed HA cluster (not live) | PostgreSQL plus per-host files | section 7.4 | Proposed | Proposed PITR; not a live cutover | Private keys stay on the generating host; never git | [ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md) |
 
 ### 7.1 Vaultwarden engine recommendation (single VPS)
 
@@ -635,6 +647,55 @@ Stalwart store and is not under restic `stateDir` (`/var/lib/surmount`).
 The webhook HMAC shared key is Domain B at
 `/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec`, not a file
 under this directory. Living operator doc: [bus-relay.md](bus-relay.md).
+
+### 7.4 Proposed HA datastores (not live)
+
+Named by [ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md). Do not invent
+stores. Do not migrate the live Stalwart **1.2.4** RocksDB directory on
+surmount-1. Dest is **surmount-2**. Horizon is this laptop and is never
+a remote builder. Private keys stay on the generating host. Never git.
+Never `/nix/store`. Never copy between hosts.
+
+Proposed PostgreSQL cluster: one instance on each of surmount-1,
+surmount-2, and a future **surmount-witness**. Acknowledge a write only
+after at least one other node has durably applied it. Databases and
+least-privilege roles:
+
+| Database / role | Contents (proposed) |
+|-----------------|---------------------|
+| `stalwart` | Mail data, blobs, lookup, and directory after a verified migration |
+| `heartwood` | Heartwood metadata |
+| `git_bolt` | Git Bolt verification records |
+| `surmount_control` | Epoch, fence, route table, durable switch journal |
+| `management_ui` | Accounts, bans, rate-limit state that must survive failover |
+| `bus_relay` | Relay queues; preserve relay deduplication keys |
+| `splora_meta` | Splora allowlists and import queues |
+| `vaultwarden` | Vaultwarden when enabled |
+| `uptime` | ProbeSample rows and related uptime state |
+
+Related per-host files the spec also names:
+
+| Component | Engine | Path / URI | Durability | Backup | Secrets? | Owner |
+|-----------|--------|------------|------------|--------|----------|-------|
+| Isolated Arti HS identity (proposed) | Arti keystore | `/var/lib/surmount/secrets/arti-services/<name>/state` | Files; systemd startup verifies existing identity | Operator offline backup | **HS private keys**. Never git | Per-service Arti daemon |
+| Isolated Arti cache / HOME (proposed) | Files | `/var/lib/surmount/arti-services/<name>/cache` and `.../home` | Ephemeral cache | Skip | No keys | Per-service Arti daemon |
+| Onion public directory (proposed) | Signed JSON | `/var/lib/surmount/onion-public` (`directory.json` plus `nodes/<name>/record.json`) | Files; exclusive file lock on a separate lock file | Public; restic optional | Public onions and signatures only. Never HS keys | Onion directory publisher |
+| Onion private directory (proposed) | Signed JSON | `/var/lib/surmount/onion-private` (`directory.json` plus restricted `nodes/<name>/record.json`) | Files; exclusive file lock on a separate lock file | Restricted metadata, not HS keys | Restricted onion addresses. Never HS keys | Restricted services |
+| Heartwood Git objects (proposed) | Content-addressed files | Per-host object files; replicate to peer and witness before ref ack | Files plus `heartwood` PostgreSQL metadata | Proposed; retain source read-only through cutover | Repo contents; no HS keys | Heartwood ([HEARTWOOD.md](HEARTWOOD.md)) |
+| Splora local indexes (proposed) | RocksDB (rebuildable) | Local per-network index; not the HA copy | Rebuildable local | Skip as source of truth | No HS keys | Splora; allowlists live in `splora_meta` |
+| HA TLS private keys (proposed) | PEM | `/var/lib/surmount/secrets/ha/tls/<host>/edge-key.pem` and `mail-key.pem` | Files 0600 | Offline copies; re-issuable | **Private keys**. Certificate hostnames on that host only | Edge and Stalwart on that host |
+| Witness durable outbox (proposed) | Files | Local on the witness when the HA database is down | Files; replay with unique ids | Proposed | No HS keys | Uptime / witness |
+| Production data mount (proposed) | Filesystem | `/srv/surmount-production` | Host volume | Proposed | Host-local data, not git | PostgreSQL, mail, and Git data |
+
+Existing cold Stalwart backups stay at `/mnt/hdd/backups/stalwart-mail`
+including `live-store/`. Do not retarget those trees. PITR map:
+[BACKUPS-HA.md](BACKUPS-HA.md). Related later Stalwart HA operator doc:
+[STALWART-HA.md](STALWART-HA.md). Git Bolt verifier:
+[GIT-BOLT.md](GIT-BOLT.md).
+
+A failed verification aborts a store cutover. DKIM and TLS stay as
+host-local file references. Do not put those private keys into
+replicated tables.
 
 ---
 
@@ -711,6 +772,10 @@ duplicate messages. Operator-run only.
 | `modules/backups.nix` | restic paths |
 | `modules/options.nix` | `mailDataDir`, `stateDir`, backup knobs |
 | [bus-relay.md](bus-relay.md) / `modules/bus-relay.nix` | Grok OSS session queue; not a Stalwart store |
+| [ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md) | Isolated Arti, blue/green slots, proposed HA stores |
+| [BACKUPS-HA.md](BACKUPS-HA.md) | PostgreSQL PITR; cold Stalwart trees stay on disk |
+| [STALWART-HA.md](STALWART-HA.md) | Proposed Stalwart 1.3.2 Keep/Carbonado land; not live 1.2.4 |
+| [HEARTWOOD.md](HEARTWOOD.md) / [GIT-BOLT.md](GIT-BOLT.md) | Proposed Heartwood and Git Bolt; default off |
 
 ---
 

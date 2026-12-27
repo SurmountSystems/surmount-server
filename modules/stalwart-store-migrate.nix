@@ -105,6 +105,17 @@ in
         that start: the variable is meant for one restart.
       '';
     };
+
+    postgresCutover = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        When true, services.stalwart.storeType becomes PostgreSql. Requires
+        cutover (v1 engine already on). Does not reset storePath, package, or
+        the 0.16-to-1.x RocksDB target. Default false: live 1.2.4 on
+        surmount-1 gen 85 stays RocksDB. Do not flip cutover here.
+      '';
+    };
   };
 
   config = lib.mkMerge [
@@ -148,17 +159,30 @@ in
           assertion = cfg.cutover || !cfg.updateRolePermissions;
           message = "surmount.stalwartStoreMigrate.updateRolePermissions only applies with cutover.";
         }
+        {
+          assertion = !cfg.postgresCutover || cfg.cutover;
+          message = "surmount.stalwartStoreMigrate.postgresCutover requires cutover (v1 engine).";
+        }
       ];
     }
 
     (lib.mkIf cfg.cutover {
       services.stalwart = {
         package = cfg.v1Package;
-        storePath = cfg.v1StorePath;
         extraEnvironment = lib.mkIf cfg.updateRolePermissions {
           STALWART_UPDATE_ROLE_PERMISSIONS = "true";
         };
       };
+    })
+
+    # postgresCutover must not reset storePath, package, or backend after
+    # the 0.16-to-1.x switch. RocksDB v1 path only while still on RocksDB.
+    (lib.mkIf (cfg.cutover && !cfg.postgresCutover) {
+      services.stalwart.storePath = cfg.v1StorePath;
+    })
+
+    (lib.mkIf cfg.postgresCutover {
+      services.stalwart.storeType = "PostgreSql";
     })
   ];
 }

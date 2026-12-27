@@ -4,6 +4,7 @@
 pub mod cred;
 pub mod dispatch;
 pub mod hook;
+pub mod host_dns01;
 pub mod lab;
 pub mod laptop;
 pub mod render;

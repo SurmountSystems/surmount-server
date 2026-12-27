@@ -1,0 +1,32 @@
+[package]
+name = "surmount-heartwood-ops"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101.0"
+license = "Unlicense"
+description = "Heartwood host ops: per-host keys, transport policy, and seed helpers"
+publish = false
+
+# Isolated dest cargo until L2-REG enrolls this crate in the repo workspace.
+[workspace]
+
+[lib]
+name = "surmount_heartwood_ops"
+path = "src/lib.rs"
+
+[[bin]]
+name = "surmount-heartwood-ops"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+ed25519-dalek = { version = "2", features = ["std", "zeroize"] }
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+
+[profile.release]
+trim-paths = "object"

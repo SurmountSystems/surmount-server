@@ -1,0 +1,23 @@
+[package]
+name = "fleet-scanner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "0015 fleet-probe writer: framed postcard row, no network listener"
+publish = false
+
+[[bin]]
+name = "fleet-scanner"
+path = "src/main.rs"
+
+[lib]
+name = "fleet_scanner"
+path = "src/lib.rs"
+
+[dependencies]
+postcard = { version = "1.1", default-features = false, features = ["use-std", "alloc"] }
+serde.workspace = true
+
+[lints]
+workspace = true

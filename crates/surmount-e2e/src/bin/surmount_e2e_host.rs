@@ -24,6 +24,25 @@ use surmount_e2e::pure::{
 use surmount_e2e::report::{Counters, Status};
 use surmount_e2e::tls_check::{TlsCheckError, check_tls};
 
+/// Isolated catalog Arti units (spec 4.2). Not one generic arti unit.
+const ARTI_CATALOG_UNITS: &[&str] = &[
+    "surmount-arti-mail-smtp.service",
+    "surmount-arti-mail-client.service",
+    "surmount-arti-mail-jmap.service",
+    "surmount-arti-heartwood-peer.service",
+    "surmount-arti-heartwood-http.service",
+    "surmount-arti-git-bolt.service",
+    "surmount-arti-splora-mainnet.service",
+    "surmount-arti-splora-testnet3.service",
+    "surmount-arti-splora-testnet4.service",
+    "surmount-arti-splora-mutinynet.service",
+    "surmount-arti-splora-liquid.service",
+    "surmount-arti-management-admin.service",
+    "surmount-arti-replication.service",
+    "surmount-arti-probes.service",
+    "surmount-arti-directory.service",
+];
+
 fn main() {
     let code = run();
     std::process::exit(code);
@@ -38,8 +57,7 @@ fn run() -> i32 {
 
     let ui_unit =
         env::var("SURMOUNT_E2E_UI_UNIT").unwrap_or_else(|_| "surmount-management-ui".into());
-    let arti_unit = env::var("SURMOUNT_E2E_ARTI_UNIT")
-        .unwrap_or_else(|_| "surmount-arti-hidden-service".into());
+    let arti_units = arti_units_from_env();
     let helper_sock = env::var("SURMOUNT_E2E_HELPER_SOCK")
         .unwrap_or_else(|_| "/run/surmount/nft-ban-helper.sock".into());
     let base_url = env::var("SURMOUNT_E2E_BASE_URL").unwrap_or_default();
@@ -277,11 +295,21 @@ fn run() -> i32 {
 
     // --- Track 2: Arti ---
     println!();
-    println!("== track 2: Arti live Tor (surmount-arti ownership) ==");
+    println!("== track 2: Arti live Tor (surmount-arti-<name>.service) ==");
 
     if which("systemctl").is_some() {
-        if systemctl_cat_exists(&arti_unit) {
-            if systemctl_is_active(&arti_unit) {
+        let mut any_installed = false;
+        for arti_unit in &arti_units {
+            if !systemctl_cat_exists(arti_unit) {
+                c.row(
+                    Status::Skip,
+                    &format!("Arti unit {arti_unit}"),
+                    Some("unit not installed on this host"),
+                );
+                continue;
+            }
+            any_installed = true;
+            if systemctl_is_active(arti_unit) {
                 c.row(
                     Status::Pass,
                     &format!("Arti unit active ({arti_unit})"),
@@ -292,31 +320,33 @@ fn run() -> i32 {
                 c.row(
                     Status::Fail,
                     &format!("Arti unit active ({arti_unit})"),
-                    Some("not active (startDaemon / HS state dir?)"),
+                    Some("not active (startDaemons / HS state dir?)"),
                 );
             }
-            let user = systemctl_show(&arti_unit, "User");
-            if user == "surmount-arti" {
-                c.row(Status::Pass, "Arti unit User=surmount-arti", None);
+            let want_user = expected_arti_user(arti_unit);
+            let user = systemctl_show(arti_unit, "User");
+            if user == want_user {
+                c.row(
+                    Status::Pass,
+                    &format!("Arti unit {arti_unit} User={want_user}"),
+                    None,
+                );
             } else if !user.is_empty() {
                 c.row(
                     Status::Fail,
-                    "Arti unit User=surmount-arti",
+                    &format!("Arti unit {arti_unit} User={want_user}"),
                     Some(&format!("got User={user}")),
                 );
             } else {
                 c.row(
                     Status::Fail,
-                    "Arti unit User=surmount-arti",
+                    &format!("Arti unit {arti_unit} User={want_user}"),
                     Some("could not read User= (unit missing?)"),
                 );
             }
-        } else {
-            c.row(
-                Status::Skip,
-                &format!("Arti unit {arti_unit}"),
-                Some("unit not installed on this host"),
-            );
+        }
+        if !any_installed {
+            println!("  note: no isolated surmount-arti-<name>.service unit installed");
         }
     } else {
         c.row(
@@ -370,7 +400,7 @@ fn run() -> i32 {
         );
     }
 
-    println!("  HS identity keys: under onionServiceStateDir, owned/writable by surmount-arti;");
+    println!("  HS identity keys: under each isolated state dir, owned/writable by arti-<name>;");
     println!("  never in git. Hardening after real arti proxy: compare unit hardening to docs;");
     println!("  do not silently weaken. Admin/JMAP onion stanzas stay off (Q-ARTI-2/3 parked).");
 
@@ -547,6 +577,29 @@ fn eprint_host_gate() {
   See docs/EDGE_AND_TLS.md (host end-to-end recipes) and RESIDUAL.md.
 "#
     );
+}
+
+fn arti_units_from_env() -> Vec<String> {
+    match env::var("SURMOUNT_E2E_ARTI_UNIT") {
+        Ok(s) if !s.trim().is_empty() => s
+            .split(',')
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .collect(),
+        _ => ARTI_CATALOG_UNITS
+            .iter()
+            .map(|u| (*u).to_string())
+            .collect(),
+    }
+}
+
+fn expected_arti_user(unit: &str) -> String {
+    let stem = unit.strip_suffix(".service").unwrap_or(unit);
+    if let Some(name) = stem.strip_prefix("surmount-arti-") {
+        format!("arti-{name}")
+    } else {
+        format!("arti-{stem}")
+    }
 }
 
 fn which(bin: &str) -> Option<std::path::PathBuf> {

@@ -88,6 +88,8 @@ pub fn is_fixture_path(rel: &str) -> bool {
         || p == "crates/surmount-private-data/testdata"
         || p.starts_with("crates/surmount-private-data/testdata/")
         || p == "crates/surmount-rekey/src/lib.rs"
+        || p == "crates/surmount-git-bolt-verifier/vectors"
+        || p.starts_with("crates/surmount-git-bolt-verifier/vectors/")
 }
 
 pub fn is_scanner_tool_path(rel: &str) -> bool {
@@ -529,5 +531,22 @@ mod tests {
         assert!(is_fixture_path(rel));
         assert!(is_fixture_path("./crates/surmount-rekey/src/lib.rs"));
         assert!(!is_fixture_path("crates/surmount-rekey/src/main.rs"));
+    }
+
+    #[test]
+    fn git_bolt_verifier_vectors_are_fixtures() {
+        assert!(is_fixture_path("crates/surmount-git-bolt-verifier/vectors"));
+        assert!(is_fixture_path(
+            "crates/surmount-git-bolt-verifier/vectors/"
+        ));
+        assert!(is_fixture_path(
+            "crates/surmount-git-bolt-verifier/vectors/v1.json"
+        ));
+        assert!(is_fixture_path(
+            "./crates/surmount-git-bolt-verifier/vectors/v1.json"
+        ));
+        assert!(!is_fixture_path(
+            "crates/surmount-git-bolt-verifier/src/lib.rs"
+        ));
     }
 }
