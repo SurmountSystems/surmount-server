@@ -274,10 +274,18 @@
       # libev fetchpatch. Default fetchurl lists curl in
       # nativeBuildInputs. When curl is a throw (python-out / noHaskell),
       # that default cannot be used. Boot fetchurl uses <nix/fetchurl.nix>
-      # and does not need the curl package. This wrap keeps only arguments
-      # boot takes. It does not assign python, python3, or curl. It does
-      # not inline a Python or C program. Body lives in this tracked file
-      # because flakes omit untracked paths.
+      # and does not need the curl package. boot.nix is a strict five-arg
+      # lambda (url, urls, sha256, hash, name) and rejects postFetch.
+      # When args has postFetch, recursiveHash, downloadToTemp, or
+      # outputHashMode = recursive, wrapBoot does not use boot as the
+      # final drv (no flat tarball hash for a two-stage FOD). A
+      # stdenvNoCC recursive FOD downloads with stdenv.bootstrapTools
+      # curl (not pkgs.curl), then eval "$postFetch". builtin:fetchurl
+      # cannot be the final builder when postFetch is set. Simple
+      # attrsets still use boot plus extendDerivation. It does not
+      # assign python, python3, or curl. It does not inline a Python
+      # or C program. Body lives in this tracked file because flakes
+      # omit untracked paths.
       fetchurlBootNativeBuildInputsOverlay =
         _final: prev:
         let
@@ -309,10 +317,18 @@
                   [ ]
               ) bootArgNames
             );
-          # Do not call boot with nativeBuildInputs, postFetch, extraPrefix,
-          # or other fetchpatch extras. Do not call prev.fetchurl: that is
-          # all-packages fetchurl, which instantiates curlMinimal.override
-          # and then coreutils.override { inherit perl } on stdenv.overrides
+          # Do not call boot with nativeBuildInputs. boot.nix rejects
+          # postFetch. A needsPost attrset is not boot-as-src and is not
+          # builtin:fetchurl-flat (no flat tarball hash for a recursive
+          # FOD). postFetch / recursiveHash / downloadToTemp /
+          # outputHashMode = recursive run in a stdenvNoCC recursive FOD
+          # that downloads with stdenv.bootstrapTools curl (not pkgs.curl),
+          # sets SSL_CERT_FILE from prev.cacert, uses downloadToTemp, then
+          # eval "$postFetch". Do not evaluate args.nativeBuildInputs. Do
+          # not pass nativeBuildInputs into fetchurlBoot. Do not call
+          # prev.fetchurl: that is all-packages fetchurl, which
+          # instantiates curlMinimal.override and then
+          # coreutils.override { inherit perl } on stdenv.overrides
           # coreutils (linux last stage pins prevStage coreutils). That
           # lambda is minimal-bootstrap coreutils/static.nix, which does
           # not take perl.
@@ -348,7 +364,6 @@
               boot args
             else
               let
-                drv = boot (selectBootArgs args);
                 thePassthru = if args ? passthru then args.passthru else { };
                 extras =
                   (if args ? derivationArgs then args.derivationArgs else { })
@@ -357,6 +372,97 @@
                   }
                   // (if args ? meta then { meta = args.meta; } else { })
                   // thePassthru;
+                postFetchVal = if args ? postFetch then args.postFetch else "";
+                recursiveHashVal = args.recursiveHash or false;
+                downloadToTempVal = args.downloadToTemp or false;
+                needsPost =
+                  (args ? postFetch)
+                  || recursiveHashVal
+                  || downloadToTempVal
+                  || ((args.outputHashMode or "") == "recursive");
+                outputHashVal =
+                  if args ? hash && args.hash != "" then
+                    args.hash
+                  else if args ? sha256 && args.sha256 != "" then
+                    args.sha256
+                  else
+                    "";
+                outputHashAlgoVal = if args ? hash && args.hash != "" then "" else "sha256";
+                nameVal =
+                  if args ? name && args.name != null then
+                    args.name
+                  else if args ? url then
+                    baseNameOf (toString args.url)
+                  else
+                    "source";
+                urlList =
+                  if args ? urls then
+                    args.urls
+                  else if args ? url then
+                    [ args.url ]
+                  else
+                    [ ];
+                sslCertFile = "${prev.cacert}/etc/ssl/certs/ca-bundle.crt";
+                bootCurl = "${prev.stdenv.bootstrapTools}/bin/curl";
+                drv =
+                  if !needsPost then
+                    boot (selectBootArgs args)
+                  else
+                    prev.stdenvNoCC.mkDerivation {
+                      name = nameVal;
+                      urls = urlList;
+                      outputHashMode = "recursive";
+                      outputHash = outputHashVal;
+                      outputHashAlgo = outputHashAlgoVal;
+                      preferLocalBuild = true;
+                      postFetch = postFetchVal;
+                      unpack = true;
+                      recursiveHash = true;
+                      downloadToTemp = true;
+                      SSL_CERT_FILE = sslCertFile;
+                      # Do not pass args.nativeBuildInputs: that forces
+                      # fetchzip glibcLocalesUtf8 and infinite-recurses.
+                      nativeBuildInputs =
+                        (if prev ? unzip then [ prev.unzip ] else [ ])
+                        ++ (if prev ? patchutils then [ prev.patchutils ] else [ ]);
+                      dontUnpack = true;
+                      dontConfigure = true;
+                      dontBuild = true;
+                      dontFixup = true;
+                      installPhase = ''
+                        runHook preInstall
+                        downloadedFile="$TMPDIR/file"
+                        mkdir -p "$TMPDIR"
+                        curlBin="${bootCurl}"
+                        export SSL_CERT_FILE="${sslCertFile}"
+                        if [ ! -x "$curlBin" ]; then
+                          echo "error: bootstrapTools curl missing at $curlBin" >&2
+                          exit 1
+                        fi
+                        success=
+                        for u in $urls; do
+                          if "$curlBin" --location --max-redirs 20 --retry 3 --fail --output "$downloadedFile" "$u"; then
+                            success=1
+                            break
+                          fi
+                        done
+                        if [ -z "$success" ]; then
+                          echo "error: cannot download $name from any url" >&2
+                          exit 1
+                        fi
+                        ${
+                          if downloadToTempVal then
+                            ""
+                          else
+                            ''
+                              cp -f "$downloadedFile" "$out"
+                              downloadedFile="$out"
+                            ''
+                        }
+                        eval "$postFetch"
+                        runHook postInstall
+                      '';
+                    };
               in
               prev.lib.extendDerivation true extras drv;
           wrappedBoot = wrapBoot prev.stdenv.fetchurlBoot;
@@ -1680,6 +1786,14 @@
             # (writeText is a local derivation and cannot build at 0 jobs).
             builtins.toFile "dest-eval-contracts" result;
 
+          fetchzip-fetchpatch-fod =
+            let
+              result = import ./tests/fetchzip-fetchpatch-fod.nix {
+                flake = self;
+              };
+            in
+            builtins.toFile "fetchzip-fetchpatch-fod" result;
+
           rustc-floor-identity =
             let
               result = import ./tests/rustc-floor-identity.nix;
@@ -1890,6 +2004,7 @@
           rustc-floor-build-graph-fixture = rustcFloor.graphFixtureCheck;
           inherit
             dest-eval-contracts
+            fetchzip-fetchpatch-fod
             rustc-floor-identity
             rustc-floor-identity-a1
             rustc-floor-mail-vps

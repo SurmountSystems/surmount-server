@@ -48,6 +48,12 @@
 # Named dest dest-eval token: cargo-llvm-cov-check-overlay-ok
 # Named dest dest-eval file: tests/cargo-llvm-cov-check-overlay.nix
 # This load does not nix build cargo-llvm-cov.
+# tests/fetchzip-fetchpatch-fod.nix is a required toToken load, not optionalToken.
+# dest-eval-contracts stays instantiate-only.
+# Named dest dest-eval token: fetchzip-fetchpatch-fod-ok
+# Named dest dest-eval file: tests/fetchzip-fetchpatch-fod.nix
+# This load inspects fetchzip and fetchpatch drv attributes at eval
+# (outputHashMode, builder, unpack, postFetch). It does not realize FODs.
 # Named dest dest-eval contract in tests/surmount-2-nix-store-signing.nix:
 # surmount_2_nix_store_signing_ok_dest_secret_key_files_host_path
 # Named dest dest-eval contracts in tests/deploy-rs-temp-path.nix:
@@ -290,6 +296,7 @@ let
   busRelayAdmin = optionalToken ./bus-relay-admin-socket-dest-eval.nix;
   storeMigrate = toToken (load ./stalwart-store-migrate.nix);
   overlayDest = toToken (load ./horizon-rust-1.101.0-overlay-dest-eval.nix);
+  fetchzipFetchpatchFod = toToken (load ./fetchzip-fetchpatch-fod.nix);
   overlayTests = toToken (load ./horizon-rust-1.101.0-overlay-tests-dest-eval.nix);
   overlayShim = toToken (load ./horizon-rust-1.101.0-overlay-test-shim-dest-eval.nix);
   officialRustc = toToken (load ./official-dist-rustc-1.101.0-dest-eval.nix);
@@ -440,6 +447,7 @@ let
     busRelayAdmin
     storeMigrate
     overlayDest
+    fetchzipFetchpatchFod
     overlayTests
     overlayShim
     officialRustc
