@@ -137,6 +137,33 @@ fn mint_mock_directory_pem_after_ready(
     Ok((cert.pem(), key_pair.serialize_pem()))
 }
 
+/// True when `pem` is a mock instant-acme leaf (O=instant-acme DNS-01 mock directory).
+///
+/// `issue_self_signed` does not set that organization, so generate still on
+/// rcgen fails this check.
+pub fn issued_pem_is_mock_directory_leaf(pem: &str) -> bool {
+    use base64::Engine;
+    const NEEDLE: &[u8] = b"instant-acme DNS-01 mock directory";
+    let mut b64 = String::new();
+    let mut in_body = false;
+    for line in pem.lines() {
+        if line.contains("BEGIN CERTIFICATE") {
+            in_body = true;
+            continue;
+        }
+        if line.contains("END CERTIFICATE") {
+            break;
+        }
+        if in_body {
+            b64.push_str(line.trim());
+        }
+    }
+    let Ok(der) = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) else {
+        return false;
+    };
+    der.windows(NEEDLE.len()).any(|w| w == NEEDLE)
+}
+
 fn issue_https_instant_acme(
     directory_url: &str,
     names: &[String],

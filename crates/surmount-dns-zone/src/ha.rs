@@ -153,7 +153,8 @@ impl DnsError {
     }
 }
 
-/// Ingress / HA DNS switch. Namecheap and in-memory adapters implement this.
+/// Ingress / HA DNS switch. Product Namecheap path is [`crate::NamecheapDnsSwitcher`].
+/// [`InMemorySwitcher`] is hermetic unit-test only.
 pub trait DnsSwitcher {
     fn apply(&self, update: &DnsUpdate) -> Result<DnsApplyReport, DnsError>;
     fn read_current(&self) -> Result<DnsState, DnsError>;
@@ -165,7 +166,8 @@ struct Inner {
     epoch: Epoch,
 }
 
-/// Hermetic in-memory zone (fake HTTP / no live Namecheap).
+/// Hermetic in-memory zone for unit tests. Product Namecheap HA path is
+/// [`crate::NamecheapDnsSwitcher`].
 pub struct InMemorySwitcher {
     inner: Mutex<Inner>,
 }
@@ -243,105 +245,6 @@ pub fn upsert_record(records: &mut Vec<DnsRecord>, rec: DnsRecord) {
         return;
     }
     records.push(rec);
-}
-
-/// Namecheap setHosts replaces the whole host set. Fake HTTP holds the
-/// serialized pipe-format body. Never live Namecheap.
-pub struct NamecheapFakeHttpSwitcher {
-    inner: Mutex<Inner>,
-}
-
-impl NamecheapFakeHttpSwitcher {
-    pub fn new(zone: impl Into<String>) -> Self {
-        Self {
-            inner: Mutex::new(Inner {
-                zone: zone.into(),
-                records: Vec::new(),
-                epoch: Epoch(0),
-            }),
-        }
-    }
-}
-
-fn serialize_hosts(records: &[DnsRecord]) -> String {
-    records
-        .iter()
-        .map(|r| format!("{}|{}|{}|{}", r.name, r.record_type, r.value, r.ttl))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn parse_hosts(body: &str) -> Result<Vec<DnsRecord>, DnsError> {
-    let mut out = Vec::new();
-    for line in body.lines() {
-        if line.is_empty() {
-            continue;
-        }
-        let mut parts = line.splitn(4, '|');
-        let name = parts
-            .next()
-            .ok_or_else(|| DnsError::retry("fake HTTP host set missing name"))?;
-        let record_type = parts
-            .next()
-            .ok_or_else(|| DnsError::retry("fake HTTP host set missing type"))?;
-        let value = parts
-            .next()
-            .ok_or_else(|| DnsError::retry("fake HTTP host set missing value"))?;
-        let ttl = parts
-            .next()
-            .ok_or_else(|| DnsError::retry("fake HTTP host set missing ttl"))?
-            .parse::<u32>()
-            .map_err(|_| DnsError::retry("fake HTTP host set ttl"))?;
-        out.push(DnsRecord::new(name, record_type, value, ttl));
-    }
-    Ok(out)
-}
-
-impl DnsSwitcher for NamecheapFakeHttpSwitcher {
-    fn apply(&self, update: &DnsUpdate) -> Result<DnsApplyReport, DnsError> {
-        refuse_private_keys(update)?;
-        let mut inner = lock_inner(&self.inner)?;
-        if !inner.zone.is_empty() && update.zone != inner.zone {
-            return Err(DnsError::refuse(format!(
-                "zone mismatch: switcher {} update {}",
-                inner.zone, update.zone
-            )));
-        }
-        if update.fence.epoch.0 < inner.epoch.0 {
-            return Err(DnsError::refuse(format!(
-                "stale epoch {} (have {})",
-                update.fence.epoch, inner.epoch
-            )));
-        }
-        // Fake HTTP GET of the current host set.
-        let get_body = serialize_hosts(&inner.records);
-        let mut current = parse_hosts(&get_body)?;
-        for rec in update.records.iter().cloned() {
-            upsert_record(&mut current, rec);
-        }
-        // Fake HTTP POST of the whole merged host set, then GET readback.
-        let post_body = serialize_hosts(&current);
-        inner.records = parse_hosts(&post_body)?;
-        inner.epoch = update.fence.epoch;
-        if inner.zone.is_empty() {
-            inner.zone = update.zone.clone();
-        }
-        let records = parse_hosts(&serialize_hosts(&inner.records))?;
-        Ok(DnsApplyReport {
-            applied: true,
-            epoch: inner.epoch,
-            records,
-        })
-    }
-
-    fn read_current(&self) -> Result<DnsState, DnsError> {
-        let inner = lock_inner(&self.inner)?;
-        Ok(DnsState {
-            zone: inner.zone.clone(),
-            records: inner.records.clone(),
-            observed_epoch: Some(inner.epoch),
-        })
-    }
 }
 
 impl DnsSwitcher for InMemorySwitcher {
@@ -507,7 +410,6 @@ mod tests {
     #[test]
     fn dns_update_is_idempotent() {
         assert_txt_apply_is_idempotent(&InMemorySwitcher::new("surmount.systems"));
-        assert_txt_apply_is_idempotent(&NamecheapFakeHttpSwitcher::new("surmount.systems"));
     }
 
     #[test]

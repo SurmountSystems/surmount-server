@@ -1,5 +1,7 @@
 //! DNS-01 TXT records. Add and remove by value so concurrent challenges stay.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::IdentityError;
@@ -64,6 +66,46 @@ impl Dns01TxtSet {
 pub trait Dns01TxtPublisher {
     fn add_txt(&mut self, record: &Dns01TxtRecord) -> Result<(), IdentityError>;
     fn remove_txt_value(&mut self, name: &str, value: &str) -> Result<(), IdentityError>;
+}
+
+/// In-process DNS-01 zone covering every challenge name on this host.
+///
+/// [`Dns01TxtSet`] is one name. Generate issues several SANs, so tests and the
+/// CLI use this map. Add and remove stay by value.
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryDns01Zone {
+    by_name: HashMap<String, Vec<String>>,
+}
+
+impl InMemoryDns01Zone {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.by_name.keys().cloned().collect()
+    }
+
+    pub fn values_for(&self, name: &str) -> &[String] {
+        self.by_name.get(name).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+}
+
+impl Dns01TxtPublisher for InMemoryDns01Zone {
+    fn add_txt(&mut self, record: &Dns01TxtRecord) -> Result<(), IdentityError> {
+        let entry = self.by_name.entry(record.name.clone()).or_default();
+        if !entry.iter().any(|v| v == &record.value) {
+            entry.push(record.value.clone());
+        }
+        Ok(())
+    }
+
+    fn remove_txt_value(&mut self, name: &str, value: &str) -> Result<(), IdentityError> {
+        if let Some(entry) = self.by_name.get_mut(name) {
+            entry.retain(|v| v != value);
+        }
+        Ok(())
+    }
 }
 
 impl Dns01TxtPublisher for Dns01TxtSet {

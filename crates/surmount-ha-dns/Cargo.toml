@@ -27,3 +27,9 @@ trim-paths = "object"
 hickory-server = "0.25"
 hickory-proto = "0.25"
 hickory-client = "0.25"
+
+# Tests mint via generate_host_identity / issue_host_tls_dns01 (mock:// ACME).
+# Dev-only: host-identity already depends on this crate's lib, so a regular
+# dependency would cycle. Cargo allows this cycle for dev-dependencies.
+[dev-dependencies]
+surmount-host-identity = { path = "../surmount-host-identity" }

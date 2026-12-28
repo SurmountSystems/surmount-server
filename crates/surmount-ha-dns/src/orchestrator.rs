@@ -1,14 +1,16 @@
-//! Glue: per-host DNS-01 + DKIM public records on the in-memory switcher.
+//! Glue: per-host DNS-01 + DKIM public records on Hickory authoritative DNS.
 //!
 //! surmount-1 is the initial published NS/A target. surmount-2 is used only
 //! after [`HaDns::failover`]. Host private keys never move.
+//! Product [`HaDns`] stores [`HickoryAuthZone`], not the InMemorySwitcher test double.
 
 use std::sync::Mutex;
 
 use crate::dkim::{dkim_public_txt, dkim_rr_name, selectors_for_host};
 use crate::dns01::{insert_challenge_txt, remove_challenge_txt};
+use crate::hickory_auth::HickoryAuthZone;
 use crate::identity::contains_private_pem;
-use crate::switcher::{DnsSwitcher, InMemorySwitcher};
+use crate::switcher::DnsSwitcher;
 use crate::types::{
     DnsApplyReport, DnsError, DnsRecord, DnsState, DnsUpdate, Epoch, FAILOVER_TTL, NodeId,
 };
@@ -21,7 +23,7 @@ const APEX_A_SURMOUNT_2: &str = "203.0.113.20";
 const APEX_A_WITNESS: &str = "203.0.113.30";
 
 pub struct HaDns {
-    switcher: InMemorySwitcher,
+    switcher: HickoryAuthZone,
     primary: NodeId,
     dns_target: Mutex<NodeId>,
 }
@@ -30,10 +32,15 @@ impl HaDns {
     pub fn new() -> Self {
         let primary = NodeId::Surmount1;
         Self {
-            switcher: InMemorySwitcher::with_records(DEFAULT_ZONE, target_records(primary)),
+            switcher: HickoryAuthZone::with_records(DEFAULT_ZONE, target_records(primary)),
             primary,
             dns_target: Mutex::new(primary),
         }
+    }
+
+    /// Product switcher: Hickory authoritative zone that serves UDP TXT.
+    pub fn zone(&self) -> &HickoryAuthZone {
+        &self.switcher
     }
 
     /// Designated primary. Always surmount-1; failover does not rewrite it.
@@ -63,6 +70,11 @@ impl HaDns {
     }
 
     pub fn publish_dns01(&self, host: &str, value: &str) -> Result<DnsState, DnsError> {
+        if contains_private_pem(host) || contains_private_pem(value) {
+            return Err(DnsError::refuse(
+                "HaDns must not copy a private key into DNS",
+            ));
+        }
         let mut state = self.switcher.read_current()?;
         insert_challenge_txt(&mut state.records, host, value);
         self.write_records(state.records, 1)
@@ -103,6 +115,9 @@ impl HaDns {
     }
 
     fn write_records(&self, records: Vec<DnsRecord>, min_epoch: u64) -> Result<DnsState, DnsError> {
+        for record in &records {
+            refuse_private_record(record)?;
+        }
         let observed = self
             .switcher
             .read_current()?
@@ -165,7 +180,9 @@ fn strip_failover_targets(records: &mut Vec<DnsRecord>) {
 
 fn refuse_private_record(record: &DnsRecord) -> Result<(), DnsError> {
     if contains_private_pem(&record.name) || contains_private_pem(&record.value) {
-        return Err(DnsError::refuse("failover must not copy a private key"));
+        return Err(DnsError::refuse(
+            "HaDns must not copy a private key into DNS",
+        ));
     }
     Ok(())
 }

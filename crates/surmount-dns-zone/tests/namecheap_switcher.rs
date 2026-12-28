@@ -1,5 +1,6 @@
 //! Dest contract: NamecheapDnsSwitcher getHosts then setHosts against a local
 //! Namecheap XML listener. Never live api.namecheap.com. Never NamecheapFakeHttpSwitcher.
+//! Dummy ClientIp 127.0.0.1 is a test fixture. Product ClientIp is laptop egress, not the VPS.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -9,12 +10,13 @@ use std::time::Duration;
 
 use surmount_dns_zone::NamecheapDnsSwitcher;
 use surmount_dns_zone::ha::{
-    DnsRecord, DnsSwitcher, DnsUpdate, Epoch, FenceToken, NodeId, SlotColor,
+    DnsRecord, DnsSwitcher, DnsUpdate, Epoch, FenceToken, NodeId, SlotColor, dkim_public_records,
     looks_like_private_key_material,
 };
 
 const API_USER: &str = "surmount-test-apiuser";
 const API_KEY: &str = "surmount-test-apikey-not-real-switcher-001";
+/// Test fixture only. Product ClientIp is laptop egress, not the VPS.
 const CLIENT_IP: &str = "127.0.0.1";
 const SLD: &str = "example";
 const TLD: &str = "test";
@@ -191,6 +193,23 @@ fn test_fence(epoch: u64, writer: NodeId) -> FenceToken {
 /// Adapter getHosts then setHosts for an `_acme-challenge` TXT on a local XML listener.
 #[test]
 fn namecheap_switcher_gethosts_then_sethosts() {
+    let ha_src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ha.rs"));
+    assert!(
+        !ha_src.contains("NamecheapFakeHttpSwitcher"),
+        "NamecheapFakeHttpSwitcher must not remain on the product HA path in ha.rs"
+    );
+    assert!(
+        !ha_src.contains("impl DnsSwitcher for NamecheapFakeHttp"),
+        "NamecheapFakeHttpSwitcher must not implement DnsSwitcher"
+    );
+    let adapter_src = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/namecheap_switcher.rs"
+    ));
+    assert!(
+        adapter_src.contains("ClientIp is who calls the API (laptop egress), not the VPS."),
+        "product ClientIp must stay laptop egress, not the VPS"
+    );
     let product = std::any::type_name::<NamecheapDnsSwitcher>();
     assert!(
         product.contains("NamecheapDnsSwitcher"),
@@ -203,10 +222,6 @@ fn namecheap_switcher_gethosts_then_sethosts() {
     assert!(
         !product.contains("InMemorySwitcher"),
         "product type must not be InMemorySwitcher: {product}"
-    );
-    assert_ne!(
-        product,
-        std::any::type_name::<surmount_dns_zone::ha::NamecheapFakeHttpSwitcher>()
     );
 
     let state = Arc::new(Mutex::new(FakeNc {
@@ -231,6 +246,14 @@ fn namecheap_switcher_gethosts_then_sethosts() {
         client_ips: Vec::new(),
     }));
     let base = spawn_namecheap_xml_http(state.clone());
+    assert!(
+        base.starts_with("http://127.0.0.1:"),
+        "tests must use a local XML listener, got {base}"
+    );
+    assert!(
+        !base.contains("api.namecheap.com"),
+        "tests must never call live api.namecheap.com, got {base}"
+    );
     let switcher = NamecheapDnsSwitcher::new(base, API_USER, API_KEY, CLIENT_IP, SLD, TLD);
     let dump = format!("{switcher:?}");
     assert!(!dump.contains(API_KEY), "Debug must not log ApiKey");
@@ -366,4 +389,91 @@ fn namecheap_switcher_gethosts_then_sethosts() {
         before_refuse,
         "refused private key must not call setHosts"
     );
+
+    let dkim1 = dkim_public_records(
+        "surmount-1",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA-public-only",
+    )
+    .expect("dkim s1 public");
+    let dkim2 = dkim_public_records(
+        "surmount-2",
+        "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=",
+        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA-public-s2",
+    )
+    .expect("dkim s2 public");
+    assert_eq!(dkim1.len(), 2);
+    assert_eq!(dkim2.len(), 2);
+    assert_ne!(dkim1[0].name, dkim2[0].name);
+    assert_ne!(dkim1[0].value, dkim2[0].value);
+    assert_eq!(dkim1[0].name, "surmount-1-ed25519-1._domainkey");
+    assert_eq!(dkim2[0].name, "surmount-2-ed25519-1._domainkey");
+    as_trait
+        .apply(&DnsUpdate {
+            zone: ZONE.into(),
+            fence: test_fence(4, NodeId::Surmount1),
+            records: dkim1.clone(),
+        })
+        .expect("host A public DKIM TXT apply");
+    as_trait
+        .apply(&DnsUpdate {
+            zone: ZONE.into(),
+            fence: test_fence(5, NodeId::Surmount2),
+            records: dkim2.clone(),
+        })
+        .expect("host B public DKIM TXT apply");
+    {
+        let g = state.lock().unwrap();
+        assert!(
+            g.records
+                .iter()
+                .any(|(n, t, a, _, _)| n == "surmount-1-ed25519-1._domainkey"
+                    && t == "TXT"
+                    && a.contains("k=ed25519")),
+            "setHosts must publish host A public DKIM TXT: {:?}",
+            g.records
+        );
+        assert!(
+            g.records
+                .iter()
+                .any(|(n, t, a, _, _)| n == "surmount-2-ed25519-1._domainkey"
+                    && t == "TXT"
+                    && a.contains("k=ed25519")),
+            "setHosts must publish host B public DKIM TXT: {:?}",
+            g.records
+        );
+        assert!(
+            g.records
+                .iter()
+                .any(|(n, t, a, _, _)| n == "surmount-1-rsa-1._domainkey"
+                    && t == "TXT"
+                    && a.contains("k=rsa")),
+            "setHosts must publish host A public RSA DKIM TXT: {:?}",
+            g.records
+        );
+        assert!(
+            g.records
+                .iter()
+                .any(|(n, t, a, _, _)| n == "surmount-2-rsa-1._domainkey"
+                    && t == "TXT"
+                    && a.contains("k=rsa")),
+            "setHosts must publish host B public RSA DKIM TXT: {:?}",
+            g.records
+        );
+        assert!(
+            g.records
+                .iter()
+                .any(|(n, t, a, _, _)| n == "_acme-challenge.surmount-1"
+                    && t == "TXT"
+                    && a == "synthetic-dns01-public-txt-host-a"),
+            "DKIM apply must not drop host A ACME TXT: {:?}",
+            g.records
+        );
+        for (_n, _t, a, _mx, _ttl) in &g.records {
+            assert!(
+                !looks_like_private_key_material(a),
+                "setHosts Address must stay public TXT only"
+            );
+        }
+    }
 }

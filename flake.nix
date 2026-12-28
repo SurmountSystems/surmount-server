@@ -265,6 +265,112 @@
       # assign final.python3.
       glibcHeaderGenOverlay = import ./nix/glibc-header-gen-overlay.nix;
 
+      # Boot fetchurl does not take nativeBuildInputs. fetchpatch passes
+      # that argument (nixpkgs pkgs/build-support/fetchurl/boot.nix,
+      # inner set at line 34 on nixos-unstable-small f56b7191). Dest extra
+      # wrapping hits that lambda while evaluating cargo-auditable
+      # vendor-staging through nix-prefetch-git, git-minimal, curl, and
+      # libev fetchpatch. Default fetchurl lists curl in
+      # nativeBuildInputs. When curl is a throw (python-out / noHaskell),
+      # that default cannot be used. Boot fetchurl uses <nix/fetchurl.nix>
+      # and does not need the curl package. This wrap keeps only arguments
+      # boot takes. It does not assign python, python3, or curl. It does
+      # not inline a Python or C program. Body lives in this tracked file
+      # because flakes omit untracked paths.
+      fetchurlBootNativeBuildInputsOverlay =
+        _final: prev:
+        let
+          # boot.nix inner set (line 34) takes only these names.
+          bootArgNames = [
+            "url"
+            "urls"
+            "sha256"
+            "hash"
+            "name"
+          ];
+          # Do not use lib.filterAttrs. That evaluates every attribute
+          # value. fetchzip nativeBuildInputs includes glibcLocalesUtf8.
+          # Forcing that while wrapping fetchzip infinite-recurses through
+          # glibc-locales. args ? name does not force args.name.
+          selectBootArgs =
+            args:
+            builtins.listToAttrs (
+              builtins.concatMap (
+                n:
+                if args ? ${n} then
+                  [
+                    {
+                      name = n;
+                      value = args.${n};
+                    }
+                  ]
+                else
+                  [ ]
+              ) bootArgNames
+            );
+          # Do not call boot with nativeBuildInputs, postFetch, extraPrefix,
+          # or other fetchpatch extras. Do not call prev.fetchurl: that is
+          # all-packages fetchurl, which instantiates curlMinimal.override
+          # and then coreutils.override { inherit perl } on stdenv.overrides
+          # coreutils (linux last stage pins prevStage coreutils). That
+          # lambda is minimal-bootstrap coreutils/static.nix, which does
+          # not take perl.
+          # extendMkDerivation (fetchzip) passes `final: attrs`. Boot only
+          # takes a set. lib.fix the function, then keep extras off boot.
+          # Do not overrideAttrs the boot result (that pulls stdenv and
+          # glibc-locales). Do not assign python, python3, or curl.
+          # Boot fetchurl has no passthru. clang inherit (monorepoSrc)
+          # passthru needs the attr on the fetchzip result. drv // extras
+          # does not stick on a <nix/fetchurl.nix> derivation. extendDerivation
+          # attaches passthru (and meta, derivationArgs) the way mkDerivation
+          # does. Always set passthru so inherit cannot miss it. Flatten
+          # passthru keys (gitRepoUrl) onto the drv. args ? passthru does
+          # not force nativeBuildInputs.
+          wrapBoot =
+            boot: args:
+            if builtins.isFunction args then
+              wrapBoot boot (
+                prev.lib.fix (
+                  final:
+                  let
+                    raw = args final;
+                    rawSet = if builtins.isAttrs raw then raw else { };
+                  in
+                  # fetchFromGitHub stores githubBase, owner, and repo in
+                  # derivationArgs. Full fetchurl merges that set onto the
+                  # derivation. Boot has no such merge, so the fixed point
+                  # must.
+                  (rawSet.derivationArgs or { }) // rawSet
+                )
+              )
+            else if !(builtins.isAttrs args) then
+              boot args
+            else
+              let
+                drv = boot (selectBootArgs args);
+                thePassthru = if args ? passthru then args.passthru else { };
+                extras =
+                  (if args ? derivationArgs then args.derivationArgs else { })
+                  // {
+                    passthru = thePassthru;
+                  }
+                  // (if args ? meta then { meta = args.meta; } else { })
+                  // thePassthru;
+              in
+              prev.lib.extendDerivation true extras drv;
+          wrappedBoot = wrapBoot prev.stdenv.fetchurlBoot;
+        in
+        {
+          # Do not assign stdenv.fetchurlBoot. nixpkgs stage.nix applies
+          # stdenvOverrides after every user overlay. Wrapping fetchurlBoot
+          # is wrapping all of pkgs.fetchurl. That made glibc-locales
+          # infinite-recurse. wrapBoot applies only to fetchpatch and
+          # fetchzip so libev fetchpatch and fetchFromGitHub do not pass
+          # nativeBuildInputs into boot.nix. Do not import boot.nix.
+          fetchpatch = prev.fetchpatch.override { fetchurl = wrappedBoot; };
+          fetchzip = prev.fetchzip.override { fetchurl = wrappedBoot; };
+        };
+
       # rustPlatform whose rustc meets Arti MSRV; C deps still come from host pkgs.
       mkArtiRustPlatform =
         system:
@@ -515,16 +621,18 @@
             (
               { ... }:
               {
-                nixpkgs.overlays = import ./nix/mail-host-overlays.nix {
-                  inherit
-                    surmountPins
-                    surmountTzdata
-                    surmountOverlay
-                    surmountNoHaskell
-                    glibcHeaderGenOverlay
-                    ;
-                  system = "x86_64-linux";
-                };
+                nixpkgs.overlays =
+                  (import ./nix/mail-host-overlays.nix {
+                    inherit
+                      surmountPins
+                      surmountTzdata
+                      surmountOverlay
+                      surmountNoHaskell
+                      glibcHeaderGenOverlay
+                      ;
+                    system = "x86_64-linux";
+                  })
+                  ++ [ fetchurlBootNativeBuildInputsOverlay ];
               }
             )
           ]
@@ -562,6 +670,7 @@
                   # { asNightly = true; }; official-dist rustfmt keeps
                   # callPackage override and returns a working rustfmt.
                   nixpkgs.overlays = lib.mkAfter [
+                    fetchurlBootNativeBuildInputsOverlay
                     (_final: prev: {
                       cargo = prev.callPackage ./nix/official-dist-cargo-1.101.0.nix { };
                       rustfmt = prev.callPackage ./nix/official-dist-rustfmt-1.101.0.nix { };

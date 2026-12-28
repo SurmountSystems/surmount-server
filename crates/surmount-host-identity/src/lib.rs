@@ -6,20 +6,26 @@
 //!
 //! 2c-2 implements Namecheap / zone adapters against [`dns01::Dns01TxtPublisher`].
 //! This crate does not call Namecheap and does not embed API tokens.
+//! CLI generate publishes DNS-01 through [`hickory_dns01::HickoryDns01Publisher`]
+//! wrapping [`surmount_ha_dns::HickoryAuthZone`].
 
 pub mod acme_issue;
 pub mod dkim;
 pub mod dns01;
 pub mod error;
+pub mod hickory_dns01;
 pub mod identity;
 pub mod peer;
 pub mod renew;
 pub mod types;
 
-pub use acme_issue::{InstantAcmeDns01Issuer, IssuedCert};
+pub use acme_issue::{InstantAcmeDns01Issuer, IssuedCert, issued_pem_is_mock_directory_leaf};
 pub use dkim::{ed25519_selector, rsa_selector, signing_selectors};
-pub use dns01::{Dns01TxtPublisher, Dns01TxtSet, acme_challenge_name, key_authorization};
+pub use dns01::{
+    Dns01TxtPublisher, Dns01TxtSet, InMemoryDns01Zone, acme_challenge_name, key_authorization,
+};
 pub use error::{EX_CONFIG, IdentityError};
+pub use hickory_dns01::{HickoryDns01Publisher, cli_generate_publisher};
 pub use identity::{
     GeneratedIdentity, HostPrivateStore, generate_host_identity, issue_host_tls_dns01,
     issue_self_signed, persist_identity,
@@ -29,8 +35,8 @@ pub use renew::{needs_renew, renew_if_due};
 pub use types::{
     DEFAULT_RENEW_DAYS_BEFORE_EXPIRY, DEFAULT_SHARED_SERVICE_NAMES, DkimAlgorithm,
     DkimPublicRecord, Dns01TxtRecord, HostIdentityConfig, HostPublicIdentity,
-    LEGACY_DKIM_SELECTORS, NodeId, PeerPublicBundle, TlsPublicIdentity, TlsPurpose,
-    looks_like_private_key_material,
+    LEGACY_DKIM_SELECTORS, LETS_ENCRYPT_PRODUCTION_DIRECTORY, NodeId, PeerPublicBundle,
+    TlsPublicIdentity, TlsPurpose, looks_like_private_key_material,
 };
 
 #[cfg(test)]
@@ -39,13 +45,22 @@ mod tests {
     use std::path::PathBuf;
 
     fn ha_cfg(node: NodeId) -> HostIdentityConfig {
-        HostIdentityConfig::for_node(node, PathBuf::from("/var/lib/surmount/secrets/ha"))
+        let mut cfg =
+            HostIdentityConfig::for_node(node, PathBuf::from("/var/lib/surmount/secrets/ha"));
+        cfg.acme_directory_url = "mock://in-process".to_string();
+        cfg
+    }
+
+    fn generate_ha(node: NodeId) -> GeneratedIdentity {
+        let cfg = ha_cfg(node);
+        let mut zone = InMemoryDns01Zone::new();
+        generate_host_identity(&cfg, &mut zone).unwrap()
     }
 
     #[test]
     fn certs_private_keys_never_leave_host() {
-        let a = generate_host_identity(&ha_cfg(NodeId::Surmount1)).unwrap();
-        let b = generate_host_identity(&ha_cfg(NodeId::Surmount2)).unwrap();
+        let a = generate_ha(NodeId::Surmount1);
+        let b = generate_ha(NodeId::Surmount2);
         assert!(a.private.edge_key_differs_from_mail());
         assert!(b.private.edge_key_differs_from_mail());
 
@@ -93,9 +108,13 @@ mod tests {
 
     #[test]
     fn certs_independent_dns01_per_host() {
-        let a = generate_host_identity(&ha_cfg(NodeId::Surmount1)).unwrap();
-        let b = generate_host_identity(&ha_cfg(NodeId::Surmount2)).unwrap();
+        let a = generate_ha(NodeId::Surmount1);
+        let b = generate_ha(NodeId::Surmount2);
 
+        assert!(
+            a.used_instant_acme_dns01 && b.used_instant_acme_dns01,
+            "generate_host_identity must use instant-acme DNS-01, not issue_self_signed"
+        );
         assert_ne!(
             a.public.edge.fingerprint_sha256, b.public.edge.fingerprint_sha256,
             "edge fingerprints must be independent per host"
@@ -164,8 +183,8 @@ mod tests {
 
     #[test]
     fn dkim_selectors_independent() {
-        let a = generate_host_identity(&ha_cfg(NodeId::Surmount1)).unwrap();
-        let b = generate_host_identity(&ha_cfg(NodeId::Surmount2)).unwrap();
+        let a = generate_ha(NodeId::Surmount1);
+        let b = generate_ha(NodeId::Surmount2);
 
         let a_sel: Vec<&str> = a.public.signing_selectors();
         let b_sel: Vec<&str> = b.public.signing_selectors();

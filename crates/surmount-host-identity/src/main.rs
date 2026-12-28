@@ -7,8 +7,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 use surmount_host_identity::{
-    EX_CONFIG, HostIdentityConfig, IdentityError, NodeId, generate_host_identity,
-    looks_like_private_key_material, peer_public_bundle, persist_identity,
+    EX_CONFIG, HostIdentityConfig, IdentityError, NodeId, cli_generate_publisher,
+    generate_host_identity, looks_like_private_key_material, peer_public_bundle, persist_identity,
 };
 
 #[derive(Debug, Parser)]
@@ -74,7 +74,8 @@ fn run(cli: Cli) -> Result<(), IdentityError> {
     match cli.command {
         Commands::Generate { node, secrets_root } => {
             let cfg = load_config(&node, secrets_root)?;
-            let identity = generate_host_identity(&cfg)?;
+            let mut publisher = cli_generate_publisher(cfg.node);
+            let identity = generate_host_identity(&cfg, &mut publisher)?;
             persist_identity(&cfg, &identity)?;
             print_public_bundle(&identity.public)
         }

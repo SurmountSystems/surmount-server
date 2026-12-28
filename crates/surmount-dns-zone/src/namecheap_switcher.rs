@@ -23,7 +23,7 @@ const API_BASE_ENV: &str = "SURMOUNT_DNS_ZONE_NAMECHEAP_API_BASE";
 
 static LIVE_API_BASE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Namecheap XML adapter. Not [`crate::ha::NamecheapFakeHttpSwitcher`].
+/// Product Namecheap XML adapter. ClientIp is laptop egress, not the VPS.
 pub struct NamecheapDnsSwitcher {
     pub api_base: String,
     pub api_user: String,

@@ -16,11 +16,17 @@
 # pkgs.surmount-heartwood). Docs: docs/HEARTWOOD.md. T4 storage is not
 # done. Constructor: radicle::surmount_store::open_from_profile().
 #
+# Handshake is TLS ALPN SURMOUNT-RAD/2 (SECURE_PROTOCOL_VERSION = 2).
+# Gossip frame PROTOCOL_VERSION stays 1 (rad plus 0x01). Those are
+# different fields. Named test handshake_alpn_is_v2_gossip_frame_stays_1.
+#
 # L2-REG leftover (do not edit flake.nix from T3): flake.nix does not
 # overlay pkgs.surmount-heartwood, pkgs.surmount-heartwood-ops, or
-# pkgs.surmount-git. The writeText stand-in defaults below stay until
-# L2-REG enrolls those derivations. allowPrivateRepos stays default
-# false. Do not point these options at a derivation from this track.
+# pkgs.surmount-git. Until those attrs exist, dest-eval uses writeText
+# stand-ins. When overlay enrolls them, the option defaults pick the
+# real packages (nodeBin is still ${package}/bin/radicle-node).
+# allowPrivateRepos stays default false. Do not callPackage the
+# crane derivation from this module (needs craneLib).
 
 {
   config,
@@ -148,6 +154,8 @@ let
     transport = {
       tls = "1.3";
       alpn = "SURMOUNT-RAD/2";
+      handshakeVersion = 2;
+      gossipFrameVersion = 1;
       mutualClientAuth = true;
       rejectLegacyVersion1 = true;
       rejectPlaintext = true;
@@ -196,7 +204,11 @@ in
 
     package = mkOption {
       type = types.package;
-      default = pkgs.writeText "surmount-heartwood-unwired" "";
+      # callPackage needs craneLib (flake overlay). Until L2-REG enrolls
+      # pkgs.surmount-heartwood, dest-eval uses the writeText stand-in.
+      # When the overlay attr exists, this default is the real package.
+      # nodeBin is still ${hw.package}/bin/radicle-node.
+      default = pkgs.surmount-heartwood or (pkgs.writeText "surmount-heartwood-unwired" "");
       defaultText = literalExpression "pkgs.surmount-heartwood";
       description = ''
         Package with bin/radicle-node (and rad, git-remote-rad). L2-REG
@@ -206,7 +218,9 @@ in
 
     opsPackage = mkOption {
       type = types.package;
-      default = pkgs.writeText "surmount-heartwood-ops-unwired" "";
+      # Same overlay gate as package. opsBin is still
+      # ${hw.opsPackage}/bin/surmount-heartwood-ops (check-key-file).
+      default = pkgs.surmount-heartwood-ops or (pkgs.writeText "surmount-heartwood-ops-unwired" "");
       defaultText = literalExpression "pkgs.surmount-heartwood-ops";
       description = ''
         Package with bin/surmount-heartwood-ops (init-key, check-key-file).
@@ -217,7 +231,7 @@ in
 
     git = mkOption {
       type = types.package;
-      default = pkgs.writeText "surmount-git-unwired" "";
+      default = pkgs.surmount-git or (pkgs.writeText "surmount-git-unwired" "");
       defaultText = literalExpression "pkgs.surmount-git";
       description = ''
         Git on PATH for radicle-node. T5 / L2-REG enrolls pkgs.surmount-git

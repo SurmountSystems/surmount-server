@@ -125,7 +125,10 @@ craneLib'.buildPackage (
   // {
     inherit cargoArtifacts;
     doCheck = true;
-    cargoTestExtraArgs = "-p radicle-node --features radicle-node/tor";
+    # Bound crate-wide radicle-node tests. timeout is a binary; cargoWithProfile
+    # is a crane shell function and cannot be exec'd by timeout.
+    cargoTestCommand = "${pkgs.coreutils}/bin/timeout -k 15 300 cargo test";
+    cargoTestExtraArgs = "-p radicle-node --features radicle-node/tor -- --test-threads=8";
     postInstall = ''
       test -x "$out/bin/radicle-node"
       test -x "$out/bin/rad"

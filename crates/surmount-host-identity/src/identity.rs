@@ -1,6 +1,7 @@
 //! Generate and hold per-host TLS, ACME, and DKIM material on this machine.
 
 use std::fmt;
+use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
 
@@ -62,19 +63,39 @@ impl HostPrivateStore {
 pub struct GeneratedIdentity {
     pub public: HostPublicIdentity,
     pub private: HostPrivateStore,
+    /// True only when both edge and mail leaves came from instant-acme DNS-01.
+    pub used_instant_acme_dns01: bool,
+    pub edge_not_after: SystemTime,
+    pub mail_not_after: SystemTime,
 }
 
 /// Generate this host's TLS, ACME, and DKIM identities on this machine.
 ///
-/// Each call draws new keys. Edge and mail do not share a private key.
-/// DKIM selectors are `{node}-ed25519-1` and `{node}-rsa-1`.
+/// TLS is instant-acme DNS-01 ([`issue_host_tls_dns01`]), not
+/// [`issue_self_signed`]. Each call draws new keys. Edge and mail do not
+/// share a private key. DKIM selectors are `{node}-ed25519-1` and `{node}-rsa-1`.
+/// After mint, [`crate::renew::renew_if_due`] reissues when remaining life is
+/// below [`crate::types::DEFAULT_RENEW_DAYS_BEFORE_EXPIRY`] days.
 pub fn generate_host_identity(
     config: &HostIdentityConfig,
+    publisher: &mut dyn crate::dns01::Dns01TxtPublisher,
 ) -> Result<GeneratedIdentity, IdentityError> {
     config.check()?;
     let names = config.certificate_names();
-    let (edge, edge_key) = issue_self_signed(TlsPurpose::Edge, &names)?;
-    let (mail, mail_key) = issue_self_signed(TlsPurpose::Mail, &names)?;
+    let issuer = crate::acme_issue::InstantAcmeDns01Issuer::new(config.acme_directory_url.clone());
+    let now = SystemTime::now();
+    let days = config.renew_days_before_expiry;
+
+    let edge_issued = issue_purpose_dns01_with_renew(&issuer, &names, publisher, now, days)?;
+    let mail_issued = issue_purpose_dns01_with_renew(&issuer, &names, publisher, now, days)?;
+    if !edge_issued.used_instant_acme_dns01 || !mail_issued.used_instant_acme_dns01 {
+        return Err(IdentityError::Crypto {
+            detail: "generate_host_identity requires instant-acme DNS-01; issue_self_signed is not this path".to_string(),
+        });
+    }
+
+    let (edge, edge_key) = tls_from_issued(TlsPurpose::Edge, &names, &edge_issued)?;
+    let (mail, mail_key) = tls_from_issued(TlsPurpose::Mail, &names, &mail_issued)?;
     let (acme_account_key, acme_account_thumbprint) = generate_acme_account_key()?;
     let (dkim, dkim_ed25519, dkim_rsa) = generate_host_dkim(config.node)?;
     let public = HostPublicIdentity {
@@ -92,7 +113,66 @@ pub fn generate_host_identity(
         dkim_ed25519,
         dkim_rsa,
     };
-    Ok(GeneratedIdentity { public, private })
+    Ok(GeneratedIdentity {
+        public,
+        private,
+        used_instant_acme_dns01: true,
+        edge_not_after: edge_issued.not_after,
+        mail_not_after: mail_issued.not_after,
+    })
+}
+
+fn issue_purpose_dns01_with_renew(
+    issuer: &crate::acme_issue::InstantAcmeDns01Issuer,
+    names: &[String],
+    publisher: &mut dyn crate::dns01::Dns01TxtPublisher,
+    now: SystemTime,
+    days: u64,
+) -> Result<crate::acme_issue::IssuedCert, IdentityError> {
+    let issued = issue_host_tls_dns01(issuer, names, publisher)?;
+    match crate::renew::renew_if_due(now, issued.not_after, days, issuer, names, publisher)? {
+        Some(reissued) => Ok(reissued),
+        None => Ok(issued),
+    }
+}
+
+fn tls_from_issued(
+    purpose: TlsPurpose,
+    names: &[String],
+    issued: &crate::acme_issue::IssuedCert,
+) -> Result<(TlsPublicIdentity, Vec<u8>), IdentityError> {
+    let der = cert_der_from_pem(&issued.cert_pem)?;
+    Ok((
+        TlsPublicIdentity {
+            purpose,
+            names: names.to_vec(),
+            fingerprint_sha256: hex_sha256(&der),
+            cert_pem: issued.cert_pem.clone(),
+        },
+        issued.key_pem.as_bytes().to_vec(),
+    ))
+}
+
+fn cert_der_from_pem(pem: &str) -> Result<Vec<u8>, IdentityError> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let start = pem.find(BEGIN).ok_or_else(|| IdentityError::Crypto {
+        detail: "issued cert PEM missing BEGIN CERTIFICATE".to_string(),
+    })?;
+    let rest = &pem[start + BEGIN.len()..];
+    let end = rest.find(END).ok_or_else(|| IdentityError::Crypto {
+        detail: "issued cert PEM missing END CERTIFICATE".to_string(),
+    })?;
+    let b64: String = rest[..end]
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .collect();
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(b64.as_bytes())
+        .map_err(|e| IdentityError::Crypto {
+            detail: format!("issued cert PEM base64: {e}"),
+        })
 }
 
 /// HA TLS issuance: instant-acme DNS-01. Does not call [`issue_self_signed`].
@@ -205,8 +285,8 @@ fn crypto_err(ctx: &str, err: impl fmt::Display) -> IdentityError {
     }
 }
 
-/// Named fallback when ACME DNS-01 is not used. HA tests call
-/// [`issue_host_tls_dns01`] instead.
+/// Named fallback when ACME DNS-01 is not used. [`generate_host_identity`]
+/// calls [`issue_host_tls_dns01`], not this function.
 pub fn issue_self_signed(
     purpose: TlsPurpose,
     names: &[String],

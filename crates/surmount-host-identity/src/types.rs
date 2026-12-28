@@ -61,6 +61,13 @@ pub const DEFAULT_SHARED_SERVICE_NAMES: &[&str] = &[
 /// Reissue when remaining leaf lifetime is under this many days.
 pub const DEFAULT_RENEW_DAYS_BEFORE_EXPIRY: u64 = 30;
 
+/// Let's Encrypt production ACME directory (browser-trusted). Tests use `mock://`.
+///
+/// See [Let's Encrypt ACME](https://letsencrypt.org/docs/acme-protocol-updates/)
+/// (accessed: 2026-12-27).
+pub const LETS_ENCRYPT_PRODUCTION_DIRECTORY: &str =
+    "https://acme-v02.api.letsencrypt.org/directory";
+
 /// Old public DKIM selectors kept for verify-only (no private keys).
 pub const LEGACY_DKIM_SELECTORS: &[&str] = &["stalwart", "stalwart-rsa"];
 
@@ -77,6 +84,9 @@ pub struct HostIdentityConfig {
     pub host_names: Vec<String>,
     #[serde(default = "default_renew_days")]
     pub renew_days_before_expiry: u64,
+    /// ACME directory URL. Production is Let's Encrypt production. Tests use `mock://`.
+    #[serde(default = "default_acme_directory")]
+    pub acme_directory_url: String,
     /// Host path to a DNS-01 hook executable. Not an API token.
     #[serde(default)]
     pub dns01_hook_path: Option<PathBuf>,
@@ -93,6 +103,10 @@ fn default_renew_days() -> u64 {
     DEFAULT_RENEW_DAYS_BEFORE_EXPIRY
 }
 
+fn default_acme_directory() -> String {
+    LETS_ENCRYPT_PRODUCTION_DIRECTORY.to_string()
+}
+
 impl HostIdentityConfig {
     pub fn for_node(node: NodeId, secrets_root: PathBuf) -> Self {
         Self {
@@ -101,6 +115,7 @@ impl HostIdentityConfig {
             shared_names: default_shared_names(),
             host_names: vec![node.host_dns_name()],
             renew_days_before_expiry: DEFAULT_RENEW_DAYS_BEFORE_EXPIRY,
+            acme_directory_url: default_acme_directory(),
             dns01_hook_path: None,
         }
     }
@@ -122,6 +137,17 @@ impl HostIdentityConfig {
             return Err(IdentityError::ConfigMissing {
                 path: None,
                 detail: "shared_names must list the service names on the certificate".to_string(),
+            });
+        }
+        if !(self.acme_directory_url.starts_with("mock://")
+            || self.acme_directory_url.starts_with("https://"))
+        {
+            return Err(IdentityError::ConfigMissing {
+                path: None,
+                detail: format!(
+                    "acme_directory_url must be mock:// or https:// (Let's Encrypt production), got {}",
+                    self.acme_directory_url
+                ),
             });
         }
         Ok(())

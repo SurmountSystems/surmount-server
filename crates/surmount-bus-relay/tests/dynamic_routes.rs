@@ -1343,9 +1343,20 @@ impl PgCluster {
         let dir = pg_temp_dir(label);
         let data = dir.join("data");
         let sock = pg_short_sock_dir();
-        let user = std::env::var("USER")
-            .or_else(|_| std::env::var("LOGNAME"))
-            .unwrap_or_else(|_| "nixbuilder".into());
+        // initdb creates the bootstrap role from the OS user, not $USER.
+        // Nix sandbox sets USER=nixbuilder while the process runs as nixbldN.
+        let user = {
+            let out = Command::new("id").arg("-un").output().ok();
+            let name = out
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty());
+            name.unwrap_or_else(|| {
+                std::env::var("USER")
+                    .or_else(|_| std::env::var("LOGNAME"))
+                    .unwrap_or_else(|_| "nixbuilder".into())
+            })
+        };
         let initdb = pg_which("initdb").expect("initdb must be on PATH (PostgreSQL 18)");
         let postgres = pg_which("postgres").expect("postgres must be on PATH (PostgreSQL 18)");
         let initdb_log_path = dir.join("initdb.log");
@@ -1353,6 +1364,8 @@ impl PgCluster {
         let status = Command::new(&initdb)
             .arg("-D")
             .arg(&data)
+            .arg("-U")
+            .arg(&user)
             .arg("--auth=trust")
             .arg("--auth-local=trust")
             .arg("--encoding=UTF8")

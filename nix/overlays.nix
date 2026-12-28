@@ -1889,7 +1889,9 @@ let
         system = prev.stdenv.hostPlatform.system;
       };
       rustc-unwrapped = mailHostRust.callPackage ./official-dist-rustc-1.101.0.nix { };
-      rustc = mailHostRust.wrapRustcWith { inherit rustc-unwrapped; };
+      rustc = mailHostRust.callPackage ./official-dist-rustc-1.101.0-cmake-path.nix {
+        rustc = mailHostRust.wrapRustcWith { inherit rustc-unwrapped; };
+      };
       # mailHostRust.callPackage, not prev.callPackage: dest-eval pin
       # identity is mail-host-rust plus horizon wrapRustcWith. prev is
       # the host channel and would mint unpinned 1.101.0 .drv hashes.
@@ -2060,10 +2062,12 @@ let
       # makeRustPlatform fetchCargoVendor is
       # buildPackages.callPackage fetch-cargo-vendor.nix, closed over
       # mailHostRust.gitMinimal (rustc-wrapper-1.100.1). Overlay gitMinimal
-      # on pkgs does not retarget that. Rebind fetchCargoVendor.gitMinimal
-      # and nix-prefetch-git so vendor-staging sees wrap 1.101.0 / rustSupport
-      # off. fetch-cargo-vendor.nix then does
-      # nix-prefetch-git.override { git = gitMinimal; git-lfs = null; }.
+      # on pkgs does not retarget that. Inherit the wrap-1.101.0 gitMinimal
+      # (one binding above: prev.gitMinimal.override inherit rustc cargo)
+      # and overlay nix-prefetch-git so vendor-staging sees wrap 1.101.0 /
+      # rustSupport off. Do not assign gitMinimal = final.gitMinimal (second
+      # binding; dest-eval mixed inherit and override). fetch-cargo-vendor.nix
+      # then does nix-prefetch-git.override { git = gitMinimal; git-lfs = null; }.
       # cargo-auditable package.nix uses cargoHash (fetchCargoVendor).
       # importCargoLock uses fetchgit, not nix-prefetch-git.
       # 25.05: do not call fetchCargoTarball (throw attr).
@@ -2084,10 +2088,10 @@ let
             mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/rust/fetch-cargo-vendor.nix")
               {
                 cargo = args.cargo or cargo;
-                gitMinimal = final.gitMinimal;
+                inherit gitMinimal;
                 # Overlay nix-prefetch-git.git and nativeBuildInputs.
                 # Do not pass git-minimal (unexpected argument). Do not
-                # call fetchCargoTarball.
+                # call fetchCargoTarball. One gitMinimal = binding above.
                 nix-prefetch-git = overlayNixPrefetchGit prefetchGit;
               };
           # callPackage build-rust-package so cargoHash vendor-staging
@@ -2184,16 +2188,18 @@ let
       };
       # Dest remaining rustc-wrapper-1.99.1 via splora-web-trunk-0.1.0 was
       # wasm-bindgen-cli-0.2.130 on cargo-auditable byjl37mg (host-channel
-      # rustc-wrapper-1.99.1). Wrap rustPlatformMail (1.101.0) and overlay
-      # cargo-auditable. Local pin 0.2.130 (nix/packages/wasm-bindgen-cli.nix).
-      # Channel is 0.2.121 / 0.2.126. Do not call fetchCargoTarball.
+      # rustc-wrapper-1.99.1). Retarget onto rustPlatformMail (wrap 1.101.0).
+      # nixpkgs pkgs/build-support/wasm-bindgen-cli takes rustPlatform, not
+      # cargo-auditable (unexpected argument). Overlay cargo-auditable is
+      # already on rustPlatformMail.buildRustPackage. Local pin 0.2.130
+      # (nix/packages/wasm-bindgen-cli.nix). Channel is 0.2.121 / 0.2.126.
+      # Do not call fetchCargoTarball.
       wasm-bindgen-cli = mailHostRust.callPackage ./packages/wasm-bindgen-cli.nix {
         rustPlatform = rustPlatformMail;
         buildWasmBindgenCli =
           mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/wasm-bindgen-cli")
             {
               rustPlatform = rustPlatformMail;
-              cargo-auditable = cargo-auditable;
             };
       };
       # qemu-ga copies srcPkgs.qemu.ga. qemu-11.1.2 closed over
@@ -2220,9 +2226,13 @@ let
       wrapGAppsHook3 = (prev.surmountQemuGaSrc or prev).wrapGAppsHook3.override {
         inherit librsvg;
       };
-      # qemu-ga -> qemu -> pipewire -> gstreamer closed over
-      # rustc-wrapper-1.99.1. Overlay gstreamer onto wrap 1.101.0.
-      # librsvg wrap already exists; remaining leak is gstreamer not librsvg.
+      # qemu-ga -> qemu -> spice -> gst-plugins-base -> gstreamer closed
+      # over rustc-wrapper-1.99.1 (dest drv ghxf9kcg). Overlay gstreamer
+      # onto wrap 1.101.0. gstreamer core takes rustc (ptp-helper), not
+      # rustPlatform. Do not pass rustPlatform (unexpected argument).
+      # qemu.override { inherit pipewire; } is not enough: spice still
+      # closed over unoverlaid gst-plugins-base. Overlay spice onto
+      # overlay gst_all_1 and pass spice into qemu.ga.
       # pipewire takes gst_all_1 (gstreamer + gst-plugins-base). Rebuild
       # gst-plugins-base so it does not keep unoverlaid gstreamer.
       # Keep python3 from surmountQemuGaSrc (overlay python3 is refuse).
@@ -2240,6 +2250,9 @@ let
         };
       gstreamer = gst_all_1.gstreamer;
       pipewire = (prev.surmountQemuGaSrc or prev).pipewire.override {
+        inherit gst_all_1;
+      };
+      spice = (prev.surmountQemuGaSrc or prev).spice.override {
         inherit gst_all_1;
       };
       # linux uses buildPackages.kmodigest. prev.buildPackages.kmodigest
@@ -2522,6 +2535,7 @@ let
         gst_all_1
         gstreamer
         pipewire
+        spice
         wasm-bindgen-cli
         ;
       git-minimal = gitMinimal;
@@ -2565,6 +2579,7 @@ let
           gst_all_1
           gstreamer
           pipewire
+          spice
           wasm-bindgen-cli
           ;
         git-minimal = gitMinimal;
@@ -4473,6 +4488,7 @@ let
                 rutabaga_gfx
                 wrapGAppsHook3
                 pipewire
+                spice
                 ;
             }).ga;
           qemuGaLibs = [

@@ -9,8 +9,9 @@
 # nix/horizon-rust-1.101.0-overlay.nix. Dest leftover 1786q0bk /
 # srq3p946 was this file's pkgsRust.rustPlatform (mailHostRust
 # git-minimal rustc-wrapper-1.100.1 vendor). glibc-header-gen-overlay
-# passes overlay rustPlatform (wrapMakeRustPlatform, overlay gitMinimal,
-# wrap 1.101.0). The fallback import stays a separate set so glibc's
+# omits rustPlatform, rustc, and cargo so this fallback import stays a
+# separate set. Passing dest rustPlatform shares dest fetchzip and
+# glibcLocalesUtf8 and infinite-recurses through glibc-locales. glibc's
 # native build does not depend on the glibc derivation that is being
 # built when rustPlatform is omitted.
 #

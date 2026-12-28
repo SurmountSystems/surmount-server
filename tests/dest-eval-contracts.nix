@@ -94,6 +94,14 @@
 # dest-eval-contracts stays instantiate-only and does not nix build the compilers.
 # Named dest dest-eval token: mail-vps-rustc-floor-pinned-drv-ok
 # Named dest dest-eval file: tests/mail-vps-rustc-floor-pinned-drv.nix
+# dest-eval-contracts throws when dest-eval tokens name below-floor rustc:
+# rustc-1.99.1
+# rustc-wrapper-1.99.1
+# rustc-1.100.1
+# rustc-wrapper-1.100.1
+# Named dest dest-eval token: dest-eval-contracts-below-floor-rustc-names-ok
+# dest-eval-contracts stays instantiate-only. This check does not nix
+# build rustc and does not instantiate dest system.build.toplevel.
 # tests/ha-service-backends.nix is a required toToken load, not optionalToken.
 # Named dest dest-eval tokens (2E CONDITIONAL PASS):
 # backends_blue_green_units_exist
@@ -190,10 +198,37 @@ let
     };
   };
 
+  hasInfix = needle: hay: builtins.replaceStrings [ needle ] [ "" ] hay != hay;
+
+  belowFloorRustcNames = [
+    "rustc-1.99.1"
+    "rustc-wrapper-1.99.1"
+    "rustc-1.100.1"
+    "rustc-wrapper-1.100.1"
+  ];
+
+  belowFloorHits = text: builtins.filter (n: hasInfix n text) belowFloorRustcNames;
+
+  refuseBelowFloor =
+    label: text:
+    let
+      hits = belowFloorHits text;
+    in
+    if hits != [ ] then
+      throw (
+        "dest-eval-contracts: "
+        + label
+        + " names below-floor rustc: "
+        + builtins.concatStringsSep " "
+        hits
+      )
+    else
+      text;
+
   toToken =
     value:
     if builtins.isString value then
-      value
+      refuseBelowFloor "dest-eval token" value
     else if builtins.isList value then
       builtins.concatStringsSep " " (map toToken value)
     else if builtins.isAttrs value && value ? ok then
@@ -203,7 +238,7 @@ let
     else if builtins.isAttrs value && value ? destHostAware then
       "gccarch-host-aware-ok"
     else if builtins.isAttrs value && (value.type or null) == "derivation" then
-      value.name
+      refuseBelowFloor "dest-eval derivation" (value.name or "")
     else if builtins.isAttrs value then
       throw "dest-eval-contracts: dest-eval attrset has no token"
     else
@@ -442,5 +477,7 @@ let
     managementUiPg
     vaultwardenPg
   ];
+  joined = builtins.concatStringsSep " " parts;
 in
-builtins.concatStringsSep " " parts
+(refuseBelowFloor "dest-eval tokens" joined)
++ " dest-eval-contracts-below-floor-rustc-names-ok"

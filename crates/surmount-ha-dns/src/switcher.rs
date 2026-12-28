@@ -1,4 +1,5 @@
-//! In-memory DnsSwitcher. 2c-2 Namecheap/authoritative adapters swap in later.
+//! In-memory DnsSwitcher test double. Product [`crate::HaDns`] stores
+//! [`crate::HickoryAuthZone`], not this type.
 
 use std::sync::Mutex;
 

@@ -14,7 +14,7 @@ Binary name: `surmount-host-identity`. Library name: `surmount_host_identity`.
 ## Public API
 
 ```
-generate_host_identity(&HostIdentityConfig) -> Result<GeneratedIdentity, IdentityError>
+generate_host_identity(&HostIdentityConfig, &mut dyn Dns01TxtPublisher) -> Result<GeneratedIdentity, IdentityError>
 persist_identity(&HostIdentityConfig, &GeneratedIdentity) -> Result<(), IdentityError>
 peer_public_bundle(&HostPublicIdentity) -> Result<PeerPublicBundle, IdentityError>
 share_with_peer_host(&HostPrivateStore) -> Result<Vec<u8>, IdentityError>

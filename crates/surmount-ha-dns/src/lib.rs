@@ -21,6 +21,7 @@ pub use dkim::{
 pub use dns01::{
     ACME_CHALLENGE_HOST, challenge_values, insert_challenge_txt, remove_challenge_txt,
 };
+pub use hickory_auth::HickoryAuthZone;
 pub use identity::{
     DKIM_KEY_ROOT, DkimKeyPath, LocalHostIdentity, PublicBundle, TLS_KEY_ROOT, TlsKeyPaths,
     contains_private_pem, dkim_key_path, export_public, path_is_under_host, tls_key_paths,
@@ -33,6 +34,7 @@ pub use types::{
 };
 
 pub const USAGE: &str = "\
-surmount-ha-dns [--control-sock PATH]
+surmount-ha-dns [--control-sock PATH] [--udp-bind ADDR]
   Per-host DNS-01 and DKIM publication. Private keys never leave this host.
+  Hickory serves UDP answers until the process is stopped.
 ";
