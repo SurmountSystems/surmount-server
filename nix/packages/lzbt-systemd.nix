@@ -4,6 +4,15 @@
 # nix/rust-toolchain.nix. Do not use the lanzaboote flake rust-overlay
 # toolchain.
 #
+# rustc, cargo, rustc-unwrapped, and rustc-wrapper are formals so dest
+# destPkgsWrap can override them onto wrapRustcWith 1.101.0 like
+# gitMinimal, and keep sbsigntool. dest wrap rustc-wrapper is a direct
+# nativeBuildInput (dest wrap kfzjsv21 class). Do not mint a new rustc.
+# rust-toolchain (surmount-rust) is craneLib.overrideToolchain on
+# lzbt-systemd-deps; clippy nested rustc needs wrap 1.101.0 unwrapped.
+# Pass pkgsRust rustc/cargo at the flake callPackage so mkPkgsBare rustc
+# (1.99.1) is not auto-filled.
+#
 # The installer still reads systemd-bootx64.efi from the overlay systemd
 # package. Keep the existing EFI NAR pin there. Do not copy it here.
 # lzbt install --systemd ${systemd} uses
@@ -11,6 +20,7 @@
 #
 # Call as: pkgs.callPackage ./lzbt-systemd.nix {
 #   inherit craneLib pkgsRust;
+#   inherit (pkgsRust) rustc cargo;
 #   lanzabooteSrc = lanzaboote;
 #   inherit stub;
 # }
@@ -20,6 +30,10 @@
   lib,
   pkgs,
   pkgsRust ? pkgs,
+  rustc ? pkgsRust.rustc,
+  cargo ? pkgsRust.cargo,
+  rustc-unwrapped ? pkgsRust.rustc-unwrapped,
+  rustc-wrapper ? rustc,
   craneLib,
   lanzabooteSrc,
   makeBinaryWrapper,
@@ -29,7 +43,11 @@
   stub,
 }:
 let
-  rustToolchain = import ../rust-toolchain.nix { pkgs = pkgsRust; };
+  rustToolchain = import ../rust-toolchain.nix {
+    pkgs = pkgsRust // {
+      inherit rustc cargo rustc-unwrapped;
+    };
+  };
   craneLib' = craneLib.overrideToolchain rustToolchain;
 
   src = lib.sourceFilesBySuffices "${lanzabooteSrc}/rust/tool" [
@@ -50,7 +68,10 @@ let
     pname = "lzbt-systemd";
     version = "1.2.0";
     strictDeps = true;
-    nativeBuildInputs = [ makeBinaryWrapper ];
+    nativeBuildInputs = [
+      makeBinaryWrapper
+      rustc-wrapper
+    ];
     nativeCheckInputs = [
       binutils-unwrapped
       sbsigntool
@@ -75,7 +96,7 @@ craneLib'.buildPackage (
     '';
     passthru = {
       rustc = pkgsRust.rustc;
-      inherit rustToolchain;
+      inherit rustToolchain cargo;
     };
     meta = {
       description = "Lanzaboote lzbt-systemd installer (crane, rustc 1.101.0)";

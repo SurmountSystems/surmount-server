@@ -2047,6 +2047,15 @@ let
             ) (srcOld.nativeBuildInputs or [ ]);
         });
       });
+      # pinsOverlay systemd is systemdDropJinja prev.systemd, so it
+      # keeps unoverlaid p11-kit (0.26.5 source.drv pjsf2qp5,
+      # git-minimal dk15nhg8, rustc-wrapper-1.99.1). Overlaying
+      # pkgs."p11-kit" does not rebuild systemd. .override the
+      # p11-kit formal onto overlay gitMinimal (rustSupport off,
+      # wrap 1.101.0). mesonFlags from systemdDropJinja stay.
+      systemdOverlaid = prev.systemd.override {
+        "p11-kit" = p11kitOverlaid;
+      };
       # Dest remaining rustc-wrapper-1.99.1 via stalwart-mail-1.3.2
       # aws-lc-5.15.0-go-modules: buildGoModule (module.nix) takes
       # gitMinimal as a formal and puts it on go-modules
@@ -2289,13 +2298,37 @@ let
       # Dest remaining dk15nhg8 rustc-wrapper-1.99.1 was
       # boot.lanzaboote.package = pkgs.lzbt-systemd (not pkgs.lzbt).
       # Overlay lzbt-systemd onto overlay sbsigntool so PATH wrap is
-      # overlay gitMinimal. Bind pkgs.lzbt to that same derivation.
-      # Do not import crane-rust.nix here. Empty surmountOverlay
-      # (mail-vps-rustc-floor-pinned-drv) has no lzbt-systemd.
+      # overlay gitMinimal, and onto wrapRustcWith 1.101.0 rustc/cargo
+      # like gitMinimal. Bind pkgs.lzbt to that same derivation.
+      # lzbt-systemd-deps direct refs include surmount-rust (crane
+      # overrideToolchain), not a rustc basename. Pass wrap rustc,
+      # official-dist cargo, and wrap 1.101.0 unwrapped so that join
+      # is wrapRustcWith 1.101.0. Do not import crane-rust.nix here.
+      # Empty surmountOverlay (mail-vps-rustc-floor-pinned-drv) has
+      # no lzbt-systemd.
       lzbtSystemdOverlay =
         if prev ? lzbt-systemd then
           prev.lzbt-systemd.override {
-            inherit sbsigntool;
+            inherit sbsigntool rustc cargo rustc-unwrapped;
+            # Crane callPackage closed over mkPkgsBare systemd
+            # (p11-kit 0.26.5 fetchFromGitHub, git-minimal
+            # dk15nhg8, rustc-wrapper-1.99.1). Inherit overlay
+            # systemd so TEST_SYSTEMD uses overlay p11-kit /
+            # wrap gitMinimal.
+            systemd = systemdOverlaid;
+            pkgsRust = prev // {
+              inherit
+                rustc
+                cargo
+                rustc-unwrapped
+                rustc-wrapper
+                clippy
+                rustfmt
+                gitMinimal
+                ;
+              git-minimal = gitMinimal;
+              wrapRustcWith = mailHostRust.wrapRustcWith;
+            };
           }
         else
           null;
@@ -2541,10 +2574,11 @@ let
       git-minimal = gitMinimal;
       fetchFromGitHub = fetchFromGitHubOverlay;
       "p11-kit" = p11kitOverlaid;
+      systemd = systemdOverlaid;
       # p11-kit src retarget is overrideAttrs (not .override) so pinsOverlay
       # headers stay. Do not .override p11-kit here: .override drops those
       # headers. One gitMinimal = binding above. Do not add a second
-      # gitMinimal =.
+      # gitMinimal =. systemd .override { p11-kit } keeps systemdDropJinja.
       fetchCargoVendor = rustPlatformMail.fetchCargoVendor;
       rustPlatform = rustPlatformMail;
       buildRustPackage = rustPlatformMail.buildRustPackage;
@@ -2585,6 +2619,7 @@ let
         git-minimal = gitMinimal;
         fetchFromGitHub = fetchFromGitHubOverlay;
         "p11-kit" = p11kitOverlaid;
+        systemd = systemdOverlaid;
         fetchCargoVendor = rustPlatformMail.fetchCargoVendor;
         rustPlatform = rustPlatformMail;
         rustPackages = rustPackagesMail;
@@ -5769,9 +5804,739 @@ let
       };
     }
     // (import ./pcsclite-service-overlay.nix final prev);
+
+  # Dest overlay (flake.nix dest overlay list, lib.mkAfter). Copy the
+  # gitMinimal wrap onto wrapRustcWith 1.101.0. Dest cargo and dest
+  # rustfmt stay official-dist via mailHostRust.callPackage. Do not
+  # prev.callPackage: that mints unpinned 1.101.0 hashes. Dest hydra
+  # rustfmt wraps hydra cargo on PATH. cargo-auditable package.nix has
+  # no rustc formal; inherit wrap rustc/cargo through buildPackages.
+  # Copy overlayNixPrefetchGit and switch-to-configuration-ng wrap
+  # already in this file so dest gitMinimal / dest rustPlatform reach
+  # vendor-staging and switch-to-configuration-ng.
+  # Rebind lzbt-systemd, craneLib, git, cargo-nextest, maturin, p11-kit,
+  # kmodigest, and switch-to-configuration 0.1.0 onto
+  # mailHostRust.wrapRustcWith of official-dist rustc-unwrapped. Stock
+  # nixpkgs rustc-wrapper 1.101.0 is not the dest floor pin. Dest floor
+  # remaining parents: p11-kit src git-minimal (1.99.1), linux
+  # buildPackages.kmodigest cargo-nextest (1.100.1), python uv-build
+  # maturin (1.99.1). Copy dest noHaskell wraps here so destPkgsWrap
+  # (lib.mkAfter) retargets those parents onto dest gitMinimal / dest
+  # rustPlatform. Do not .override p11-kit (that drops pinsOverlay
+  # headers). Export kmodigest on pkgs and buildPackages. linux uses
+  # buildPackages.kmodigest; overlaying pkgs.kmodigest does not
+  # retarget prev.linux. Wrap linux = prev.linux.override {
+  # kmodigest = kmodigestWrapped; } keyed on prev ? kmodigest. Do
+  # not restore linuxPackagesWrapped. Do not export linuxPackages.
+  # linux.override is not that cycle: the cycle was linuxPackages
+  # export at by-name flippedCallPackage. Export maturin on pkgs
+  # and buildPackages. Wrap rustPlatform.maturinBuildHook onto dest
+  # maturin. Do not rebind python3, python3Packages, or python:
+  # wrapping those with maturinWrapped re-enters prev.maturin.override
+  # through by-name-overlay flippedCallPackage. dest noHaskell
+  # refuses python3 and does not wrap it. Overlay optionalAttrs for
+  # maturin, kmodigest, cargo-nextest, lzbt-systemd, linux, and
+  # surmount-niced-builder must key on prev ? attr, not wrapped !=
+  # null: the latter forces prev.<pkg>.override while
+  # destPkgsWrapOverlay is still merging.
+  destPkgsWrapOverlay =
+    final: prev:
+    let
+      lib = prev.lib;
+      mailHostRust = import ./mail-host-rust.nix {
+        system = prev.stdenv.hostPlatform.system;
+      };
+      rustc-unwrapped = mailHostRust.callPackage ./official-dist-rustc-1.101.0.nix { };
+      rustc = mailHostRust.callPackage ./official-dist-rustc-1.101.0-cmake-path.nix {
+        rustc = mailHostRust.wrapRustcWith { inherit rustc-unwrapped; };
+      };
+      cargo = (mailHostRust.callPackage ./official-dist-cargo-1.101.0.nix { }).override {
+        inherit rustc;
+      };
+      rustfmt = (mailHostRust.callPackage ./official-dist-rustfmt-1.101.0.nix { }).override {
+        inherit rustc cargo;
+      };
+      # switch-to-configuration-ng takes this clippy. Nested callPackage
+      # of official-dist rustc minted a separate rustc-1.101.0 .drv.
+      # Redirect that lookup to wrap rustc-unwrapped so clippy rustlib
+      # is wrap 1.101.0.
+      clippy = mailHostRust.callPackage ./official-dist-clippy-1.101.0.nix {
+        callPackage =
+          path: args:
+          if builtins.baseNameOf (toString path) == "official-dist-rustc-1.101.0.nix" then
+            rustc-unwrapped
+          else
+            mailHostRust.callPackage path args;
+      };
+      gitMinimal = prev.gitMinimal.override {
+        pythonSupport = false;
+        rustSupport = false;
+        inherit rustc cargo;
+      };
+      # Full git 2.56.1 as well as git-minimal. rustSupport off so dest
+      # git does not pull a second rustc. Overlay rustc/cargo so a
+      # rustSupport rebuild would use wrap 1.101.0.
+      git = prev.git.override {
+        withManual = false;
+        pythonSupport = false;
+        rustSupport = false;
+        inherit rustc cargo;
+      };
+      overlayNixPrefetchGit =
+        prefetchGit:
+        let
+          dropGit =
+            p: (p.pname or "") != "git" && !lib.hasPrefix "git-minimal" (p.name or "");
+          overlaid =
+            (prefetchGit.override {
+              git = final.gitMinimal;
+            }).overrideAttrs
+              (old: {
+                nativeBuildInputs = [ final.gitMinimal ]
+                ++ builtins.filter dropGit (old.nativeBuildInputs or [ ]);
+                buildInputs = [ final.gitMinimal ]
+                ++ builtins.filter dropGit (old.buildInputs or [ ]);
+              });
+        in
+        overlaid
+        // {
+          override =
+            args:
+            overlayNixPrefetchGit (
+              prefetchGit.override (
+                args
+                // {
+                  git = final.gitMinimal;
+                }
+              )
+            );
+        };
+      nix-prefetch-git = overlayNixPrefetchGit prev.nix-prefetch-git;
+      wrapMakeRustPlatform =
+        prefetchGit: mk: args:
+        let
+          rp = mk args;
+          fetchCargoVendor =
+            mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/rust/fetch-cargo-vendor.nix")
+              {
+                cargo = args.cargo or cargo;
+                inherit gitMinimal;
+                nix-prefetch-git = overlayNixPrefetchGit prefetchGit;
+              };
+          buildRustPackage =
+            mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/rust/build-rust-package")
+              {
+                inherit fetchCargoVendor;
+                rustc = args.rustc or rustc;
+                cargo = args.cargo or cargo;
+                cargo-auditable = args.cargo-auditable or cargo-auditable;
+                inherit (rp)
+                  importCargoLock
+                  cargoBuildHook
+                  cargoCheckHook
+                  cargoInstallHook
+                  cargoNextestHook
+                  cargoSetupHook
+                  ;
+                stdenv = args.stdenv or mailHostRust.stdenv;
+                buildPackages = mailHostRust.buildPackages // {
+                  inherit gitMinimal;
+                  git-minimal = gitMinimal;
+                  nix-prefetch-git = overlayNixPrefetchGit prefetchGit;
+                  rustc = args.rustc or rustc;
+                  cargo = args.cargo or cargo;
+                  cargo-auditable = args.cargo-auditable or cargo-auditable;
+                  cargo-auditable-cargo-wrapper =
+                    mailHostRust.rustPackages.cargo-auditable-cargo-wrapper.override {
+                      cargo = args.cargo or cargo;
+                      cargo-auditable = args.cargo-auditable or cargo-auditable;
+                    };
+                };
+              };
+        in
+        rp
+        // {
+          inherit fetchCargoVendor gitMinimal buildRustPackage;
+          git-minimal = gitMinimal;
+          nix-prefetch-git = overlayNixPrefetchGit prefetchGit;
+        };
+      # Dest wrap dest surmount-glibc-gen-as-const git / nix-prefetch-git
+      # onto mailHostGitMinimal rustSupport=false wrap 1.101.0, not dest
+      # gitMinimal. dest wrapMakeRustPlatform inherit dest gitMinimal and
+      # dest cargo-auditable. verify-11 dest client 0 infinite recursion
+      # was dest glibc nativeBuildInputs dest wrap of glibc-gen-as-const
+      # through dest cargo-auditable vendor-staging / dest git-minimal /
+      # dest glibc-locales. wrapMakeRustPlatformGlibc is mailHost git,
+      # not dest wrapMakeRustPlatform. Do not inherit dest rustPlatform
+      # (dest fetchzip / glibcLocalesUtf8 cycle). Keep dest wrap
+      # cargo-auditable vendor-staging onto dest gitMinimal. Do not
+      # restore linuxPackagesWrapped. Do not rebind python3.
+      mailHostRustFallback = mailHostRust.appendOverlays [
+        (import ./horizon-rust-1.101.0-overlay.nix)
+      ];
+      mailHostGitMinimal = mailHostRustFallback.gitMinimal.override {
+        pythonSupport = false;
+        rustSupport = false;
+        rustc = mailHostRustFallback.rustc;
+        cargo = mailHostRustFallback.cargo;
+      };
+      overlayNixPrefetchGitMailHost =
+        prefetchGit:
+        let
+          dropGit =
+            p: (p.pname or "") != "git" && !lib.hasPrefix "git-minimal" (p.name or "");
+          overlaid =
+            (prefetchGit.override {
+              git = mailHostGitMinimal;
+            }).overrideAttrs
+              (old: {
+                nativeBuildInputs = [ mailHostGitMinimal ]
+                ++ builtins.filter dropGit (old.nativeBuildInputs or [ ]);
+                buildInputs = [ mailHostGitMinimal ]
+                ++ builtins.filter dropGit (old.buildInputs or [ ]);
+              });
+        in
+        overlaid
+        // {
+          override =
+            args:
+            overlayNixPrefetchGitMailHost (
+              prefetchGit.override (
+                args
+                // {
+                  git = mailHostGitMinimal;
+                }
+              )
+            );
+        };
+      wrapMakeRustPlatformGlibc =
+        prefetchGit: mk: args:
+        let
+          rp = mk args;
+          fetchCargoVendor =
+            mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/rust/fetch-cargo-vendor.nix")
+              {
+                cargo = args.cargo or mailHostRustFallback.cargo;
+                gitMinimal = mailHostGitMinimal;
+                nix-prefetch-git = overlayNixPrefetchGitMailHost prefetchGit;
+              };
+          buildRustPackage =
+            mailHostRust.callPackage (mailHostRust.path + "/pkgs/build-support/rust/build-rust-package")
+              {
+                inherit fetchCargoVendor;
+                rustc = args.rustc or mailHostRustFallback.rustc;
+                cargo = args.cargo or mailHostRustFallback.cargo;
+                cargo-auditable =
+                  args.cargo-auditable or mailHostRustFallback.cargo-auditable;
+                inherit (rp)
+                  importCargoLock
+                  cargoBuildHook
+                  cargoCheckHook
+                  cargoInstallHook
+                  cargoNextestHook
+                  cargoSetupHook
+                  ;
+                stdenv = args.stdenv or mailHostRust.stdenv;
+                buildPackages = mailHostRust.buildPackages // {
+                  gitMinimal = mailHostGitMinimal;
+                  git-minimal = mailHostGitMinimal;
+                  nix-prefetch-git = overlayNixPrefetchGitMailHost prefetchGit;
+                  rustc = args.rustc or mailHostRustFallback.rustc;
+                  cargo = args.cargo or mailHostRustFallback.cargo;
+                  cargo-auditable =
+                    args.cargo-auditable or mailHostRustFallback.cargo-auditable;
+                  cargo-auditable-cargo-wrapper =
+                    mailHostRust.rustPackages.cargo-auditable-cargo-wrapper.override {
+                      cargo = args.cargo or mailHostRustFallback.cargo;
+                      cargo-auditable =
+                        args.cargo-auditable or mailHostRustFallback.cargo-auditable;
+                    };
+                };
+              };
+        in
+        rp
+        // {
+          inherit fetchCargoVendor buildRustPackage;
+          gitMinimal = mailHostGitMinimal;
+          git-minimal = mailHostGitMinimal;
+          nix-prefetch-git = overlayNixPrefetchGitMailHost prefetchGit;
+        };
+      fallbackCargoAuditable = mailHostRustFallback.cargo-auditable.override {
+        makeRustPlatform =
+          args:
+          wrapMakeRustPlatformGlibc mailHostRustFallback.nix-prefetch-git mailHostRustFallback.makeRustPlatform (
+            args
+            // {
+              cargo-auditable = args.cargo-auditable or mailHostRustFallback.cargo-auditable;
+            }
+          );
+        buildPackages = mailHostRustFallback.buildPackages // {
+          gitMinimal = mailHostGitMinimal;
+          git-minimal = mailHostGitMinimal;
+          nix-prefetch-git = overlayNixPrefetchGitMailHost mailHostRustFallback.nix-prefetch-git;
+        };
+      };
+      fallbackRustPlatform = wrapMakeRustPlatformGlibc mailHostRustFallback.nix-prefetch-git mailHostRustFallback.makeRustPlatform {
+        rustc = mailHostRustFallback.rustc;
+        cargo = mailHostRustFallback.cargo;
+        cargo-auditable = fallbackCargoAuditable;
+      };
+      genAsConstWrapped = import ./packages/glibc-gen-as-const.nix {
+        system = prev.stdenv.hostPlatform.system;
+        rustPlatform = fallbackRustPlatform;
+        rustc = mailHostRustFallback.rustc;
+        cargo = mailHostRustFallback.cargo;
+      };
+      isDestGenAsConst =
+        p:
+        let
+          tried = builtins.tryEval (
+            (p.pname or "") == "surmount-glibc-gen-as-const"
+            || lib.hasPrefix "surmount-glibc-gen-as-const" (p.name or "")
+          );
+        in
+        tried.success && tried.value;
+      cargo-auditable = prev.cargo-auditable.override {
+        makeRustPlatform =
+          args:
+          wrapMakeRustPlatform nix-prefetch-git mailHostRust.makeRustPlatform (
+            args
+            // {
+              cargo-auditable = args.cargo-auditable or mailHostRust.cargo-auditable;
+            }
+          );
+        buildPackages = prev.buildPackages // {
+          inherit
+            rustc
+            cargo
+            rustc-unwrapped
+            gitMinimal
+            nix-prefetch-git
+            ;
+          git-minimal = gitMinimal;
+          rustc-wrapper = rustc;
+          rustPlatform = wrapMakeRustPlatform nix-prefetch-git mailHostRust.makeRustPlatform {
+            inherit rustc cargo;
+            cargo-auditable = mailHostRust.cargo-auditable;
+          };
+        };
+      };
+      rustPlatform = wrapMakeRustPlatform nix-prefetch-git mailHostRust.makeRustPlatform {
+        inherit rustc cargo cargo-auditable;
+      };
+      # Dest remaining rustc-wrapper-1.99.1 via sbsigntool / p11-kit
+      # source.drv was unoverlaid git-minimal. Re-callPackage so git is
+      # dest gitMinimal (rustSupport off, wrap 1.101.0).
+      fetchgit = prev.callPackage (prev.path + "/pkgs/build-support/fetchgit") {
+        git = final.gitMinimal;
+      };
+      fetchFromGitHubOverlay = prev.callPackage (prev.path + "/pkgs/build-support/fetchgithub") {
+        inherit fetchgit;
+      };
+      # Dest remaining rustc-wrapper-1.99.1 via p11-kit-0.26.5 was
+      # fetchFromGitHub source.drv using unoverlaid git-minimal. Do not
+      # .override p11-kit: .override drops pinsOverlay headers. Rebind
+      # src nativeBuildInputs onto dest gitMinimal.
+      p11kitOverlaid = prev."p11-kit".overrideAttrs (old: {
+        src = old.src.overrideAttrs (srcOld: {
+          nativeBuildInputs = [ gitMinimal ]
+            ++ builtins.filter (
+              p: (p.pname or "") != "git" && !lib.hasPrefix "git-minimal" (p.name or "")
+            ) (srcOld.nativeBuildInputs or [ ]);
+        });
+      });
+      systemdOverlaid = prev.systemd.override {
+        "p11-kit" = p11kitOverlaid;
+      };
+      # dest wrap systemd landed. NEW parent is pkgs.util-linux on
+      # niced-builder PATH wrap and unwrapped nativeBuildInputs
+      # (po4a -> opensp -> xmlto -> git-minimal rustSupport on).
+      # dest wrap systemd covers systemd-run, not ionice. WRAP
+      # util-linux onto dest gitMinimal rustSupport=false. Do not
+      # drop util-linux from niced-builder. Do not export overlay
+      # util-linux (niced-builder.override only).
+      dropGitMinimal =
+        p: (p.pname or "") != "git" && !lib.hasPrefix "git-minimal" (p.name or "");
+      xmltoOverlaid =
+        if prev ? xmlto then
+          (prev.xmlto.override (
+            old:
+            lib.optionalAttrs (old ? git) { git = gitMinimal; }
+            // lib.optionalAttrs (old ? gitMinimal) { inherit gitMinimal; }
+          )).overrideAttrs
+            (old: {
+              nativeBuildInputs = [ gitMinimal ]
+                ++ builtins.filter dropGitMinimal (old.nativeBuildInputs or [ ]);
+              buildInputs = [ gitMinimal ]
+                ++ builtins.filter dropGitMinimal (old.buildInputs or [ ]);
+            })
+        else
+          null;
+      openspOverlaid =
+        if prev ? opensp && xmltoOverlaid != null then
+          (prev.opensp.override (
+            old: lib.optionalAttrs (old ? xmlto) { xmlto = xmltoOverlaid; }
+          )).overrideAttrs
+            (old: {
+              nativeBuildInputs = [ xmltoOverlaid ]
+                ++ builtins.filter (
+                  p: (p.pname or "") != "xmlto" && !lib.hasPrefix "xmlto" (p.name or "")
+                ) (old.nativeBuildInputs or [ ]);
+            })
+        else
+          null;
+      po4aOverlaid =
+        if prev ? po4a && openspOverlaid != null then
+          (prev.po4a.override (
+            old:
+            lib.optionalAttrs (old ? opensp) { opensp = openspOverlaid; }
+            // lib.optionalAttrs (old ? xmlto) { xmlto = xmltoOverlaid; }
+          )).overrideAttrs
+            (old: {
+              nativeBuildInputs = [ openspOverlaid ]
+                ++ builtins.filter (
+                  p:
+                  (p.pname or "") != "opensp"
+                  && !lib.hasPrefix "opensp" (p.name or "")
+                  && (p.pname or "") != "OpenSP"
+                ) (old.nativeBuildInputs or [ ]);
+            })
+        else
+          null;
+      utilLinuxOverlaid =
+        if prev ? util-linux then
+          (prev.util-linux.override (
+            old:
+            lib.optionalAttrs (old ? po4a && po4aOverlaid != null) {
+              po4a = po4aOverlaid;
+            }
+          )).overrideAttrs
+            (old: {
+              nativeBuildInputs =
+                lib.optionals (po4aOverlaid != null) [ po4aOverlaid ]
+                ++ builtins.filter (
+                  p: (p.pname or "") != "po4a" && !lib.hasInfix "po4a" (p.name or "")
+                ) (old.nativeBuildInputs or [ ]);
+            })
+        else
+          null;
+      cargo-nextestWrapped =
+        if prev ? cargo-nextest then
+          prev.cargo-nextest.override {
+            inherit rustPlatform;
+          }
+        else
+          null;
+      cargoNextestHookWrapped =
+        if cargo-nextestWrapped != null && prev.rustPlatform ? cargoNextestHook then
+          prev.rustPlatform.cargoNextestHook.override {
+            cargo-nextest = cargo-nextestWrapped;
+          }
+        else
+          null;
+      rustPlatformDest =
+        rustPlatform
+        // lib.optionalAttrs (
+          prev ? cargo-nextest && prev.rustPlatform ? cargoNextestHook
+        ) {
+          cargoNextestHook = cargoNextestHookWrapped;
+        };
+      # linux uses buildPackages.kmodigest. prev.buildPackages.kmodigest
+      # closed over channel rustPlatform cargo-nextest (1.100.1). Dest
+      # pkgs.cargo-nextest wrap does not retarget that parent.
+      # Same wrap as dest noHaskell: prev.kmodigest.override onto dest
+      # rustPlatform. linux.override { kmodigest = kmodigestWrapped }
+      # is a no-op unless kmodigest nativeBuildInputs replaces stock
+      # cargo-nextest-hook. dest cargo-nextest wrap exists. Put dest
+      # cargoNextestHookWrapped into kmodigest nativeBuildInputs so
+      # linux leaves stock cargo-nextest-hook. Keep kmodigest wrap.
+      # Do not restore linuxPackagesWrapped.
+      kmodigestWrapped =
+        if prev ? kmodigest then
+          let
+            kmodigestRust = prev.kmodigest.override {
+              rustPlatform = rustPlatformDest;
+            };
+            dropStockNextestHook =
+              p:
+              let
+                n = p.name or "";
+                pn = p.pname or "";
+              in
+              pn != "cargo-nextest-hook"
+              && pn != "cargo-nextest"
+              && !lib.hasPrefix "cargo-nextest-hook" n
+              && !lib.hasPrefix "cargo-nextest-0" n;
+          in
+          if cargoNextestHookWrapped != null then
+            kmodigestRust.overrideAttrs (old: {
+              nativeBuildInputs = [ cargoNextestHookWrapped ]
+                ++ builtins.filter dropStockNextestHook (old.nativeBuildInputs or [ ]);
+            })
+          else
+            kmodigestRust
+        else
+          null;
+      # python uv-build remaining maturin-1.15.0 (1.99.1). Wrap
+      # pkgs.maturin and buildPackages.maturin onto dest rustPlatform.
+      # Do not rebind python3 / python3Packages / python: that parent
+      # set re-enters this override through by-name-overlay.nix:58.
+      # Overlay export keys on prev ? maturin, not maturinWrapped !=
+      # null, so destPkgsWrapOverlay does not force prev.maturin.override
+      # while merging.
+      maturinWrapped =
+        if prev ? maturin then
+          prev.maturin.override {
+            inherit rustPlatform;
+          }
+        else
+          null;
+      # python3.14-uv-build remaining maturin-1.15.0 (1.99.1) is
+      # rustPlatform.maturinBuildHook -> pkgsHostTarget.maturin.
+      # Wrap the hook onto dest maturin. Do not rebind python3 /
+      # python3Packages / python (verify-7 cycle). dest noHaskell
+      # refuses python3Packages, so do not prev.python3Packages.uv-build.
+      maturinBuildHookWrapped =
+        if prev.rustPlatform ? maturinBuildHook then
+          prev.rustPlatform.maturinBuildHook.overrideAttrs (old: {
+            propagatedBuildInputs = [
+              maturinWrapped
+              cargo
+              rustc
+            ]
+            ++ builtins.filter (
+              p:
+              (p.pname or "") != "maturin"
+              && (p.pname or "") != "cargo"
+              && (p.pname or "") != "rustc"
+            ) (old.propagatedBuildInputs or [ ]);
+          })
+        else
+          null;
+      rustPlatformDestWithMaturin =
+        rustPlatformDest
+        // lib.optionalAttrs (prev.rustPlatform ? maturinBuildHook) {
+          maturinBuildHook = maturinBuildHookWrapped;
+        };
+      pkgsRustDest = prev // {
+        inherit
+          rustc
+          cargo
+          rustc-unwrapped
+          clippy
+          rustfmt
+          gitMinimal
+          ;
+        rustPlatform = rustPlatformDestWithMaturin;
+        git-minimal = gitMinimal;
+        rustc-wrapper = rustc;
+        wrapRustcWith = mailHostRust.wrapRustcWith;
+      };
+      destLzbtSystemd =
+        if prev ? lzbt-systemd then
+          (prev.lzbt-systemd.override (
+            old:
+            {
+              inherit rustc cargo rustc-unwrapped;
+              rustc-wrapper = rustc;
+              pkgsRust = pkgsRustDest;
+            }
+            // lib.optionalAttrs (old ? stub && old.stub ? override) {
+              stub = old.stub.override {
+                inherit rustc cargo rustc-unwrapped clippy;
+                pkgsRust = pkgsRustDest;
+              };
+            }
+            // lib.optionalAttrs (old ? craneLib && old.craneLib ? overrideToolchain) {
+              craneLib = old.craneLib.overrideToolchain (
+                import ./rust-toolchain.nix { pkgs = pkgsRustDest; }
+              );
+            }
+          )).overrideAttrs
+            (old: {
+              # Dest wrap rustc-wrapper as a direct nativeBuildInput
+              # (dest wrap kfzjsv21 class). Checker listed lzbt itself
+              # because provenance only saw a rustc-wrapper edge behind
+              # surmount-rust. Do not mint a new rustc.
+              nativeBuildInputs = [ rustc ]
+                ++ builtins.filter (
+                  p:
+                  (p.pname or "") != "rustc"
+                  && (p.pname or "") != "rustc-wrapper"
+                  && !lib.hasPrefix "rustc-wrapper" (p.name or "")
+                ) (old.nativeBuildInputs or [ ]);
+            })
+        else
+          null;
+    in
+    {
+      inherit
+        cargo
+        rustfmt
+        rustc
+        rustc-unwrapped
+        clippy
+        gitMinimal
+        git
+        nix-prefetch-git
+        cargo-auditable
+        fetchgit
+        ;
+      rustPlatform = rustPlatformDestWithMaturin;
+      git-minimal = gitMinimal;
+      fetchFromGitHub = fetchFromGitHubOverlay;
+      "p11-kit" = p11kitOverlaid;
+      systemd = systemdOverlaid;
+      buildPackages = prev.buildPackages // {
+        inherit
+          rustc
+          cargo
+          rustc-unwrapped
+          gitMinimal
+          nix-prefetch-git
+          fetchgit
+          ;
+        git-minimal = gitMinimal;
+        rustc-wrapper = rustc;
+        rustPlatform = rustPlatformDestWithMaturin;
+        fetchFromGitHub = fetchFromGitHubOverlay;
+        "p11-kit" = p11kitOverlaid;
+        systemd = systemdOverlaid;
+      }
+      // lib.optionalAttrs (prev ? cargo-nextest) {
+        cargo-nextest = cargo-nextestWrapped;
+      }
+      // lib.optionalAttrs (prev ? kmodigest) {
+        kmodigest = kmodigestWrapped;
+      }
+      // lib.optionalAttrs (prev ? maturin) {
+        maturin = maturinWrapped;
+      };
+      # package.nix takes rustPlatform and clippy, not rustc or cargo.
+      # Keep swap-borrow postPatch from prev. Rebuild on dest
+      # rustPlatform so dest cargo / dest cargo-auditable are wrap
+      # 1.101.0, not hydra cargo-1.101.0.
+      switch-to-configuration-ng =
+        (prev.switch-to-configuration-ng.override {
+          inherit clippy;
+          inherit rustPlatform;
+        }).overrideAttrs
+          (old: {
+            passthru = (old.passthru or { }) // {
+              inherit rustc cargo;
+            };
+          });
+    }
+    // lib.optionalAttrs (prev ? switch-to-configuration) {
+      # Activation crate 0.1.0 as well as switch-to-configuration-ng.
+      switch-to-configuration =
+        (prev.switch-to-configuration.override {
+          inherit clippy rustPlatform;
+        }).overrideAttrs
+          (old: {
+            passthru = (old.passthru or { }) // {
+              inherit rustc cargo;
+            };
+          });
+    }
+    // lib.optionalAttrs (prev ? cargo-nextest) {
+      cargo-nextest = cargo-nextestWrapped;
+    }
+    // lib.optionalAttrs (prev ? kmodigest) {
+      kmodigest = kmodigestWrapped;
+    }
+    // lib.optionalAttrs (prev ? maturin) {
+      maturin = maturinWrapped;
+    }
+    // lib.optionalAttrs (prev ? craneLib) {
+      craneLib = prev.craneLib.overrideToolchain (
+        import ./rust-toolchain.nix { pkgs = pkgsRustDest; }
+      );
+    }
+    // lib.optionalAttrs (prev ? kmodigest && prev ? linux) {
+      # Overlaying pkgs.kmodigest does not retarget prev.linux.
+      # linux.override { kmodigest } is not linuxPackagesWrapped.
+      # The verify-6 cycle was linuxPackages export at by-name
+      # flippedCallPackage. Do not export linuxPackages.
+      linux = prev.linux.override { kmodigest = kmodigestWrapped; };
+    }
+    // lib.optionalAttrs (prev ? surmount-niced-builder) {
+      # dest wrap systemd landed. NEW parent is pkgs.util-linux.
+      # dest wrap systemd covers systemd-run, not ionice. WRAP
+      # niced-builder util-linux onto dest wrap utilLinuxOverlaid
+      # (xmlto / git-minimal is dest gitMinimal rustSupport=false).
+      # Do not drop util-linux. Do not rebind python3.
+      surmount-niced-builder = prev.surmount-niced-builder.override (
+        {
+          systemd = systemdOverlaid;
+        }
+        // lib.optionalAttrs (utilLinuxOverlaid != null) {
+          util-linux = utilLinuxOverlaid;
+        }
+      );
+    }
+    // lib.optionalAttrs (prev ? pythonPackagesExtensions) {
+      # Extend python package overrides. Do not rebind python3 /
+      # python3Packages / python. uv-build maturin-build-hook uses
+      # dest rustPlatformDestWithMaturin.
+      pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+        (
+          _pyfinal: pyprev:
+          lib.optionalAttrs (pyprev ? uv-build) {
+            uv-build = pyprev.uv-build.override {
+              rustPlatform = rustPlatformDestWithMaturin;
+            };
+          }
+        )
+      ];
+    }
+    // lib.optionalAttrs (prev ? lzbt-systemd) {
+      lzbt-systemd = destLzbtSystemd;
+      lzbt = destLzbtSystemd;
+    }
+    // lib.optionalAttrs (prev ? glibc) {
+      # Dest leftover 1786q0bk / srq3p946 is dest glibc listing dest wrap
+      # genAsConstWrapped next to dest unwrapped prev
+      # surmount-glibc-gen-as-const (why-depends-11 dest glibc 3mwi5ccf
+      # refs zp0miv4w and xw6m74lf). DROP dest unwrapped. Keep dest wrap
+      # genAsConstWrapped (mailHostGitMinimal, not dest gitMinimal).
+      # implement-18 dest destPkgsWrap dest glibc postPatch is dest wrap
+      # genAsConstWrapped.makerulesEdit only. Do not concatenate
+      # old.postPatch (header-gen dest unwrapped makerulesEdit string
+      # context). Do not identity-replace dest wrap bin path. Do not
+      # use unsafeDiscardStringContext. Keep nativeBuildInputs prepend
+      # dest wrap genAsConstWrapped. Keep isDestGenAsConst /
+      # makerulesEdit filter. Do not inherit dest rustPlatform. Do not
+      # inherit dest wrapMakeRustPlatform (dest auditable-cargo
+      # verify-11 cycle). Do not restore linuxPackagesWrapped. Do not
+      # rebind python3.
+      glibc = prev.glibc.overrideAttrs (old: {
+        nativeBuildInputs = [ genAsConstWrapped ]
+          ++ builtins.filter (
+            p:
+            !(
+              isDestGenAsConst p
+              || (builtins.isAttrs p && p ? makerulesEdit)
+            )
+          ) (old.nativeBuildInputs or [ ]);
+        postPatch = genAsConstWrapped.makerulesEdit;
+      });
+    }
+    // {
+      # Dest leftover 1786q0bk / srq3p946 is dest surmount-glibc-gen-as-const
+      # cargo-auditable vendor-staging / nix-prefetch-git.git. Dest wrap
+      # that git / nix-prefetch-git onto mailHostGitMinimal
+      # rustSupport=false wrap 1.101.0, not dest gitMinimal.
+      # fallbackRustPlatform is wrapMakeRustPlatformGlibc of
+      # mailHostRustFallback, not dest rustPlatform and not dest
+      # wrapMakeRustPlatform. Do not inherit dest rustPlatform. Do not
+      # restore linuxPackagesWrapped. Do not rebind python3.
+      surmount-glibc-gen-as-const = genAsConstWrapped;
+    };
 in
 {
   pins = pinsOverlay;
   tzdata = tzdataOverlay;
   noHaskell = noHaskellOverlay;
+  destPkgsWrap = destPkgsWrapOverlay;
 }

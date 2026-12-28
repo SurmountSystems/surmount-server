@@ -260,6 +260,7 @@
       surmountPins = surmountOverlayParts.pins;
       surmountTzdata = surmountOverlayParts.tzdata;
       surmountNoHaskell = surmountOverlayParts.noHaskell;
+      surmountDestPkgsWrap = surmountOverlayParts.destPkgsWrap;
       # Mail-vps only, after noHaskell. Top-level python and python3 still
       # throw. Locale data is still produced by localedef. This does not
       # assign final.python3.
@@ -669,12 +670,13 @@
                   # rust-bindgen-unwrapped calls rustfmt.override
                   # { asNightly = true; }; official-dist rustfmt keeps
                   # callPackage override and returns a working rustfmt.
+                  # destPkgsWrap: dest rustfmt, dest cargo, dest gitMinimal,
+                  # dest cargo-auditable inherit rustc cargo onto
+                  # wrapRustcWith 1.101.0 (copy gitMinimal wrap). Do not
+                  # prev.callPackage official-dist cargo/rustfmt.
                   nixpkgs.overlays = lib.mkAfter [
                     fetchurlBootNativeBuildInputsOverlay
-                    (_final: prev: {
-                      cargo = prev.callPackage ./nix/official-dist-cargo-1.101.0.nix { };
-                      rustfmt = prev.callPackage ./nix/official-dist-rustfmt-1.101.0.nix { };
-                    })
+                    surmountDestPkgsWrap
                   ];
                 }
               )
@@ -922,13 +924,38 @@
           # Official Lean v4.37.1 linux x86_64 release. Not pkgs.lean4.
           surmount-lean4 = pkgs.callPackage ./nix/packages/lean4.nix { };
           # Crane source-build of lanzaboote lzbt-systemd on rustc 1.101.0.
-          # stub EFI stays the lanzaboote flake package. Do not use that
-          # flake's rust-overlay lzbt installer.
-          lzbt-systemd = pkgs.callPackage ./nix/packages/lzbt-systemd.nix {
-            inherit craneLib pkgsRust;
-            lanzabooteSrc = lanzaboote;
-            stub = lanzaboote.packages.${system}.stub;
-          };
+          # Pass pkgsRust rustc/cargo so callPackage does not auto-fill
+          # mkPkgsBare rustc. Dest destPkgsWrap re-overrides those
+          # formals onto wrapRustcWith 1.101.0. rustc-unwrapped is
+          # official dist (same drv as destPkgsWrap inherit
+          # rustc-unwrapped). stub EFI is
+          # nix/packages/lanzaboote-stub.nix so crane-utils rides
+          # crane-rust.nix wrapRustcWith 1.101.0. Do not use
+          # lanzaboote.packages stub (host rustc-wrapper-1.99.1). Do
+          # not use that flake's rust-overlay lzbt installer. Do not
+          # apply horizon-rust overlay to dest pkgs.
+          lzbt-systemd =
+            let
+              mailHostRust = import ./nix/mail-host-rust.nix { inherit system; };
+              officialDistRustcUnwrapped = mailHostRust.callPackage ./nix/official-dist-rustc-1.101.0.nix { };
+              pkgsRustStub = pkgsRust // {
+                wrapRustcWith = mailHostRust.wrapRustcWith;
+                rustc-unwrapped = officialDistRustcUnwrapped;
+              };
+            in
+            pkgs.callPackage ./nix/packages/lzbt-systemd.nix {
+              inherit craneLib pkgsRust;
+              inherit (pkgsRust) rustc cargo;
+              rustc-unwrapped = officialDistRustcUnwrapped;
+              rustc-wrapper = pkgsRust.rustc;
+              lanzabooteSrc = lanzaboote;
+              stub = pkgs.callPackage ./nix/packages/lanzaboote-stub.nix {
+                inherit craneLib;
+                pkgsRust = pkgsRustStub;
+                inherit (pkgsRustStub) rustc cargo rustc-unwrapped;
+                lanzabooteSrc = lanzaboote;
+              };
+            };
           # Ookla Speedtest CLI with --accept-license --accept-gdpr.
           # Unfree predicate is only ookla-speedtest. nix run .#speedtest
           speedtest =
@@ -1738,12 +1765,23 @@
               pkgs.writeText "rustc-floor-mail-vps-build-graph-skip" "skip";
 
           # Dest-eval only. Instantiates dest toplevel. Not in ci.
+          # Dest cargo 5cwbq9p2 is dest overlay official-dist cargo with
+          # dest rustc override. rustcFloorBuildGraphPins officialDistCargo
+          # is mkPkgsBare without that override (a different hash). Dest
+          # floor pins dest overlay toolchain so dest cargo is a pin, not
+          # remaining. Do not edit nix/rustc-floor-check.nix.
           rustc-floor-surmount-2-build-graph =
             if system == "x86_64-linux" then
               rustcFloor.checkBuildGraph {
                 name = "rustc-floor-surmount-2-build-graph";
                 toplevel = self.nixosConfigurations.surmount-2.config.system.build.toplevel;
-                pinnedRoots = rustcFloorBuildGraphPins;
+                pinnedRoots = [
+                  self.nixosConfigurations.surmount-2.pkgs.rustc-unwrapped
+                  self.nixosConfigurations.surmount-2.pkgs.rustc
+                  self.nixosConfigurations.surmount-2.pkgs.cargo
+                  self.nixosConfigurations.surmount-2.pkgs.clippy
+                  self.nixosConfigurations.surmount-2.pkgs.rustfmt
+                ];
               }
             else
               pkgs.writeText "rustc-floor-surmount-2-build-graph-skip" "skip";

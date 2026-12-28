@@ -1,6 +1,13 @@
 # Hermetic crane build of crates/surmount-niced-builder.
 # Call as: pkgs.callPackage ./surmount-niced-builder.nix { inherit craneLib; }
-# MemoryMax on the host still lives in modules/remote-builder.nix.
+# systemd is a formal so dest destPkgsWrap can override PATH wrap onto
+# dest systemdOverlaid / dest p11-kit. Default is pkgs.systemd.
+# util-linux is a formal so dest destPkgsWrap can override PATH wrap
+# and unwrapped nativeBuildInputs onto dest wrap util-linux whose
+# xmlto / git-minimal is dest gitMinimal rustSupport=false. dest wrap
+# systemd covers systemd-run, not ionice. Do not drop util-linux.
+# Default is pkgs.util-linux. MemoryMax on the host still lives in
+# modules/remote-builder.nix.
 
 {
   lib,
@@ -8,6 +15,8 @@
   pkgsRust ? pkgs,
   craneLib,
   pkg-config,
+  systemd ? pkgs.systemd,
+  util-linux ? pkgs.util-linux,
 }:
 let
   rustToolchain = import ../rust-toolchain.nix { pkgs = pkgsRust; };
@@ -25,7 +34,7 @@ let
     strictDeps = true;
     nativeBuildInputs = [
       pkg-config
-      pkgs.util-linux
+      util-linux
       pkgs.coreutils
     ];
     buildInputs = [ ];
@@ -55,8 +64,8 @@ pkgs.symlinkJoin {
     wrapProgram $out/bin/surmount-niced-builder \
       --prefix PATH : ${
         lib.makeBinPath [
-          pkgs.systemd
-          pkgs.util-linux
+          systemd
+          util-linux
           pkgs.coreutils
         ]
       }
