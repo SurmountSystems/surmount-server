@@ -30,11 +30,13 @@
 mod acme;
 mod apex_static;
 mod api;
+mod cleartext_socket;
 mod client_ip;
 mod config;
 mod directory;
 mod mta_sts;
 mod onion_discovery;
+mod onion_vhost;
 mod pages;
 mod proxy_vaultwarden;
 mod redirect;
@@ -66,6 +68,7 @@ use crate::apex_static::{
     apex_static_file, document_root_is_ready, public_site_csp, request_path_has_parent_dir,
     serve_apex_static_file,
 };
+use crate::cleartext_socket::mark_cleartext_socket_middleware;
 use crate::client_ip::client_ip_for_rate_limit;
 use crate::config::{AcmeRenewSettings, AppConfig};
 use crate::directory::Directory;
@@ -86,8 +89,8 @@ use surmount_management_ui::auth::{
     cookie_value, csrf_clear_cookie_header, csrf_set_cookie_header, decode_event_b64_or_json,
     decode_session_cookie, encode_session_cookie, is_html_path, is_public_path, new_csp_nonce,
     new_csrf_token, now_unix, parse_event_from_auth_header, session_clear_cookie_header,
-    session_set_cookie_header, verify_csrf_double_submit, verify_csrf_session_bound,
-    verify_nip98_event_unlisted,
+    session_cookie_secure, session_set_cookie_header, verify_csrf_double_submit,
+    verify_csrf_session_bound, verify_nip98_event_unlisted,
 };
 use surmount_management_ui::ban::{AccessDecision, BanGuard, should_reject_banned};
 use surmount_management_ui::console_accounts::{
@@ -412,9 +415,17 @@ async fn dispatch_listen_with_extras(
         info!(%bound, mode = "http-local-cleartext", "surmount-management-ui local cleartext API listening");
         // Full API router (same as primary cleartext path), not redirect-only.
         // Mark the socket so Onion-Location / Alt-Svc are not emitted as if TLS.
+        // Dest-pinned onion vhost is this listener's Host path (not shared-ingress
+        // `onion_vhost_rewrite_middleware`). Extra-site dest bind when Host is a
+        // mapped v3; shared daemon reject of console clearnet Host otherwise.
         Some((
             listener,
-            app.clone().layer(from_fn(mark_cleartext_socket_middleware)),
+            app.clone()
+                .layer(from_fn(mark_cleartext_socket_middleware))
+                .layer(from_fn_with_state(
+                    state.clone(),
+                    onion_listener_vhost_middleware,
+                )),
         ))
     } else {
         None
@@ -861,15 +872,6 @@ async fn security_headers_middleware(
     response
 }
 
-/// Mark this request as arriving on the local Arti / loopback cleartext bind
-/// so onion discovery headers are not treated as TLS-terminated.
-async fn mark_cleartext_socket_middleware(mut request: Request, next: Next) -> Response {
-    request
-        .extensions_mut()
-        .insert(crate::onion_discovery::CleartextSocket);
-    next.run(request).await
-}
-
 /// Hardening for the public apex/www static site (inline support.html script).
 fn apply_public_site_security_headers(headers: &mut HeaderMap) {
     if let Ok(v) = HeaderValue::from_str(public_site_csp()) {
@@ -923,7 +925,8 @@ fn apply_vault_proxy_security_headers(headers: &mut HeaderMap) {
     }
 }
 
-/// Request scheme for absolute URL building (public_base_url wins when set).
+/// Request scheme for absolute URL building. Onion Host still forces http in
+/// [`absolute_request_url`]; this is the listen-mode default for clearnet.
 fn request_scheme(state: &AppState) -> &'static str {
     if state.config.listen_mode.is_https() {
         "https"
@@ -932,8 +935,8 @@ fn request_scheme(state: &AppState) -> &'static str {
     }
 }
 
-fn secure_cookies(state: &AppState) -> bool {
-    state.config.listen_mode.is_https()
+fn secure_cookies(state: &AppState, host: &str) -> bool {
+    session_cookie_secure(request_scheme(state), host)
 }
 
 async fn auth_challenge(
@@ -1076,7 +1079,7 @@ async fn auth_session_create(
         Ok(t) => t,
         Err(e) => return auth_fail_json(e),
     };
-    let secure = secure_cookies(&state);
+    let secure = secure_cookies(&state, host);
     let set_session =
         session_set_cookie_header(&cookie_val, state.config.auth.session_ttl_secs, secure);
     let set_csrf = csrf_set_cookie_header(&csrf_token, state.config.auth.session_ttl_secs, secure);
@@ -1165,7 +1168,8 @@ async fn auth_logout(
         return resp;
     }
 
-    let secure = secure_cookies(&state);
+    let host = header_str(&headers, "host").unwrap_or("127.0.0.1");
+    let secure = secure_cookies(&state, host);
     let clear_session = session_clear_cookie_header(secure);
     let clear_csrf = csrf_clear_cookie_header(secure);
     let mut response = (StatusCode::OK, Json(json!({"ok": true}))).into_response();
@@ -1811,28 +1815,53 @@ async fn apex_public_host_middleware(
     next.run(request).await
 }
 
-/// Onion request Host selects that site's clearnet surface (per-site v3).
+/// Dest-pinned Host policy for each onion (local-cleartext) listener.
 ///
-/// Rewrites Host to the mapped clearnet name and keeps the path. There is no
-/// shared `/_o/{host}` discriminator (that correlated sites on one onion).
-async fn onion_vhost_rewrite_middleware(
+/// Shared-ingress `onion_vhost_rewrite_middleware` is not this path. Dest-pins
+/// extra-site bind when Host is a mapped v3; shared daemon reject of console
+/// clearnet Host (`services.example.test` / `services.surmount.systems`) otherwise.
+async fn onion_listener_vhost_middleware(
     State(state): State<Arc<AppState>>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
-    let host = request_authority_host(header_str(request.headers(), "host"), request.uri().host());
+    let host = crate::onion_vhost::onion_http_path_request_host(&request);
+    let bind =
+        crate::onion_vhost::dest_pinned_bind_for_http_host(&host, &state.config.onion_discovery);
+    crate::onion_vhost::enforce_cleartext_onion_host_on_request(
+        bind.as_ref(),
+        &state.config.onion_discovery,
+        &state.config.services_hostname,
+        request,
+        next,
+    )
+    .await
+}
+
+/// Onion request Host selects that site's clearnet surface (per-site v3).
+///
+/// Dest-pins each mapped onion Host via the dest-green helper. Clearnet Host
+/// on this shared HTTPS/console path is not dest-pinned (console stays on
+/// `services.*`). Onion listeners use `onion_listener_vhost_middleware`.
+async fn onion_vhost_rewrite_middleware(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let host = crate::onion_vhost::onion_http_path_request_host(&request);
     if !crate::onion_discovery::host_is_onion(&host) {
         return next.run(request).await;
     }
-    let Some(clearnet) =
-        crate::onion_discovery::match_onion_host_rewrite(&host, &state.config.onion_discovery)
-    else {
-        return next.run(request).await;
-    };
-    if let Ok(hv) = HeaderValue::from_str(&clearnet) {
-        request.headers_mut().insert(header::HOST, hv);
-    }
-    next.run(request).await
+    let bind =
+        crate::onion_vhost::dest_pinned_bind_for_http_host(&host, &state.config.onion_discovery);
+    crate::onion_vhost::enforce_cleartext_onion_host_on_request(
+        bind.as_ref(),
+        &state.config.onion_discovery,
+        &state.config.services_hostname,
+        request,
+        next,
+    )
+    .await
 }
 
 /// Serve MTA-STS policy when mode is testing/enforce and Host is the policy host.

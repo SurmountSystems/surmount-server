@@ -12,11 +12,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use ed25519_dalek::SigningKey;
 use onion_discovery::{
-    DEFAULT_ONION_PORT, DirectoryRecordSpec, OnionDiscoveryConfig, OnionDiscoveryHandle,
-    OnionMapping, alt_svc_value, match_onion_host_rewrite, mint_directory_signing_key,
-    public_pin_trust, signed_directory_json, start_onion_discovery, write_trust_json,
+    ALT_SVC, DEFAULT_ONION_PORT, DirectoryRecordSpec, ONION_LOCATION, OnionDiscoveryConfig,
+    OnionDiscoveryHandle, OnionHeaders, OnionMapping, alt_svc_value, apply_onion_discovery_headers,
+    match_onion_host_rewrite, merge_alt_svc_token, mint_directory_signing_key,
+    onion_location_value, public_pin_trust, signed_directory_json, start_onion_discovery,
+    write_trust_json,
 };
 
 const ONION_1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion";
@@ -132,7 +135,261 @@ fn discovery_alt_svc_matches_onion_port_80() {
         "onion Alt-Svc must omit persist=1: {alt}"
     );
     assert!(alt.contains("ma=60"), "onion Alt-Svc max-age is 60: {alt}");
+    let uri: Uri = "/health".parse().unwrap();
+    let loc = onion_location_value(&mapping, &uri).expect("Onion-Location");
+    assert!(
+        !loc.contains(":443"),
+        "Onion-Location must not advertise 443: {loc}"
+    );
+    assert!(
+        loc.starts_with("http://"),
+        "Onion-Location is served HTTP on port 80: {loc}"
+    );
     let _cfg = OnionDiscoveryConfig::from_mappings(true, true, [mapping]);
+}
+
+/// HA-ROUTING: Onion Alt-Svc advertises only port 80, never 443.
+/// Equivalent of `main.rs` `assert_both_onion_discovery` / disable-flags
+/// leftover that still expects `:443` (other L3; do not edit main.rs).
+#[test]
+fn discovery_headers_never_advertise_onion_443() {
+    let mapping = OnionMapping::auto_derived("example.test", &format!("http://{ONION_1}"))
+        .expect("auto_derived");
+    let cfg = OnionDiscoveryConfig::from_mappings(true, true, [mapping]);
+    let uri: Uri = "/health".parse().unwrap();
+    let mut headers = HeaderMap::new();
+    assert!(apply_onion_discovery_headers(
+        &mut headers,
+        &cfg,
+        true,
+        false,
+        "example.test",
+        &uri,
+        StatusCode::OK,
+    ));
+    let loc = headers
+        .get(&ONION_LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        !loc.contains(":443"),
+        "Onion-Location must not advertise 443: {loc}"
+    );
+    let alt = headers
+        .get(&ALT_SVC)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        alt.contains(&format!("{ONION_1}:80")),
+        "must advertise served onion port 80: {alt}"
+    );
+    assert!(!alt.contains(":443"), "must not advertise 443: {alt}");
+    assert!(
+        alt.contains("h2c="),
+        "must emit h2c on onion port 80: {alt}"
+    );
+    assert!(
+        alt.contains("http/1.1="),
+        "must emit http/1.1 on onion port 80: {alt}"
+    );
+    assert!(
+        !alt.contains("persist=1"),
+        "onion Alt-Svc must omit persist=1: {alt}"
+    );
+    assert!(alt.contains("ma=60"), "onion Alt-Svc max-age is 60: {alt}");
+}
+
+/// Named contract: onion Alt-Svc never advertises closed onion port 443.
+///
+/// Clearnet HTTP/3 may still emit `h3=":443"`. The onion token is `:80`.
+#[test]
+fn discovery_alt_svc_never_advertises_onion_port_443() {
+    assert_eq!(DEFAULT_ONION_PORT, 80);
+    let mapping = OnionMapping::auto_derived("example.test", &format!("http://{ONION_1}"))
+        .expect("auto_derived");
+    assert_eq!(mapping.onion_port, 80);
+    assert_eq!(mapping.onion_authority, format!("{ONION_1}:80"));
+    let alt = alt_svc_value(&mapping).expect("alt-svc");
+    assert!(
+        !alt.contains(":443"),
+        "auto-derived onion Alt-Svc must not advertise 443: {alt}"
+    );
+    assert!(
+        alt.contains(&format!("{ONION_1}:80")),
+        "auto-derived onion Alt-Svc must advertise port 80: {alt}"
+    );
+    assert!(
+        !alt.contains("h2=\""),
+        "onion Alt-Svc is h2c/http1.1, not h2: {alt}"
+    );
+    assert!(
+        !alt.contains("persist=1"),
+        "onion Alt-Svc omits persist=1: {alt}"
+    );
+
+    let remapped = OnionMapping::try_new(
+        "example.test",
+        ONION_1,
+        443,
+        vec!["h2c".into(), "http/1.1".into()],
+        "http",
+        OnionHeaders {
+            ma_seconds: 60,
+            onion_location_enabled: true,
+            alt_svc_enabled: true,
+        },
+    )
+    .expect("legacy 443 remaps to 80");
+    assert_eq!(remapped.onion_port, 80);
+    let remapped_alt = alt_svc_value(&remapped).expect("alt-svc");
+    assert!(
+        !remapped_alt.contains(":443"),
+        "legacy 443 remap must not advertise 443: {remapped_alt}"
+    );
+    assert!(
+        remapped_alt.contains(&format!("{ONION_1}:80")),
+        "legacy 443 remap must advertise port 80: {remapped_alt}"
+    );
+    let uri: Uri = "/health".parse().unwrap();
+    let loc = onion_location_value(&remapped, &uri).expect("Onion-Location");
+    assert!(
+        !loc.contains(":443"),
+        "Onion-Location must not advertise 443: {loc}"
+    );
+}
+
+/// Named contract: leftover onion Alt-Svc `:443` is rewritten to served port 80.
+/// Clearnet HTTP/3 `h3=":443"` stays. Closed onion virtual port 443 is never advertised.
+#[test]
+fn discovery_merged_alt_svc_never_keeps_onion_port_443() {
+    let leftover_onion = format!("h2=\"{ONION_1}:443\"; ma=86400; persist=1");
+    let leftover_with_h3 = format!("h3=\":443\"; ma=86400, {leftover_onion}");
+    let mapping = OnionMapping::auto_derived("example.test", &format!("http://{ONION_1}"))
+        .expect("auto_derived");
+    let cfg = OnionDiscoveryConfig::from_mappings(true, true, [mapping]);
+    let uri: Uri = "/health".parse().unwrap();
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        ALT_SVC.clone(),
+        HeaderValue::from_str(&leftover_with_h3).expect("leftover Alt-Svc"),
+    );
+    assert!(apply_onion_discovery_headers(
+        &mut headers,
+        &cfg,
+        true,
+        false,
+        "example.test",
+        &uri,
+        StatusCode::OK,
+    ));
+    let alt = headers
+        .get(&ALT_SVC)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        alt.contains("h3=\":443\""),
+        "clearnet HTTP/3 Alt-Svc stays on UDP 443: {alt}"
+    );
+    assert!(
+        alt.contains(&format!("{ONION_1}:80")),
+        "must advertise served onion port 80: {alt}"
+    );
+    assert!(
+        !alt.contains(".onion:443"),
+        "must not advertise closed onion port 443: {alt}"
+    );
+    assert!(
+        alt.contains("h2c=") && alt.contains("http/1.1="),
+        "must emit h2c and http/1.1 on onion port 80: {alt}"
+    );
+
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert(
+        ALT_SVC.clone(),
+        HeaderValue::from_static("h3=\":443\"; ma=86400"),
+    );
+    assert!(merge_alt_svc_token(&mut extra_headers, &leftover_onion));
+    let extra_alt = extra_headers
+        .get(&ALT_SVC)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        extra_alt.contains("h3=\":443\""),
+        "clearnet HTTP/3 Alt-Svc stays on UDP 443: {extra_alt}"
+    );
+    assert!(
+        extra_alt.contains(&format!("{ONION_1}:80")),
+        "must advertise served onion port 80: {extra_alt}"
+    );
+    assert!(
+        !extra_alt.contains(".onion:443"),
+        "must not advertise closed onion port 443: {extra_alt}"
+    );
+}
+
+/// Named contract: location-off still advertises Alt-Svc on port 80, never 443.
+#[test]
+fn discovery_alt_svc_when_location_disabled_is_port_80_not_443() {
+    let mapping = OnionMapping::auto_derived("example.test", &format!("http://{ONION_1}"))
+        .expect("auto_derived");
+    let cfg = OnionDiscoveryConfig::from_mappings(false, true, [mapping]);
+    let uri: Uri = "/health".parse().unwrap();
+    let mut headers = HeaderMap::new();
+    assert!(apply_onion_discovery_headers(
+        &mut headers,
+        &cfg,
+        true,
+        false,
+        "example.test",
+        &uri,
+        StatusCode::OK,
+    ));
+    assert!(
+        headers.get(&ONION_LOCATION).is_none(),
+        "Onion-Location stays off when the global switch is false"
+    );
+    let alt = headers
+        .get(&ALT_SVC)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        alt.contains(&format!("{ONION_1}:80")),
+        "must advertise served onion port 80: {alt}"
+    );
+    assert!(!alt.contains(":443"), "must not advertise 443: {alt}");
+}
+
+/// Named contract: try_new remaps legacy onion port 443 to served port 80.
+#[test]
+fn try_new_remaps_legacy_onion_port_443_to_80() {
+    let mapping = OnionMapping::try_new(
+        "example.test",
+        ONION_1,
+        443,
+        vec!["h2c".into(), "http/1.1".into()],
+        "http",
+        OnionHeaders {
+            ma_seconds: 60,
+            onion_location_enabled: true,
+            alt_svc_enabled: true,
+        },
+    )
+    .expect("legacy 443 remaps to 80");
+    assert_eq!(mapping.onion_port, 80);
+    assert_eq!(mapping.onion_authority, format!("{ONION_1}:80"));
+    let alt = alt_svc_value(&mapping).expect("alt-svc");
+    assert!(!alt.contains(":443"), "must not advertise 443: {alt}");
+    assert!(
+        alt.contains(&format!("{ONION_1}:80")),
+        "must advertise served onion port 80: {alt}"
+    );
+    let uri: Uri = "/".parse().unwrap();
+    let loc = onion_location_value(&mapping, &uri).expect("Onion-Location");
+    assert!(
+        !loc.contains(":443"),
+        "Onion-Location must not advertise 443: {loc}"
+    );
 }
 
 #[test]
@@ -292,4 +549,35 @@ fn discovery_recognizes_both_node_onions() {
         Some("example.test"),
         "surmount-2 onion must rewrite to the same clearnet host"
     );
+}
+
+/// Named contract: a signed directory that still lists virtual port 443
+/// remaps to served onion HTTP port 80 and never advertises `:443`.
+#[test]
+fn directory_virtual_port_443_remaps_to_onion_port_80() {
+    let root = TempRoot(unique_root("legacy443"));
+    let live = root.0.join("onion-public");
+    let signing = mint_directory_signing_key();
+    let now = unix_now();
+    write_signed_dir(
+        &live,
+        &signing,
+        now.saturating_sub(10),
+        now.saturating_add(3600),
+        &[spec("surmount-1", ONION_1, "example.test", 443)],
+    );
+    let handle = start_onion_discovery(
+        OnionDiscoveryConfig::empty(),
+        live,
+        public_pin_trust(&signing),
+    );
+    let mapping = wait_mapped(&handle, "example.test");
+    assert_eq!(mapping.onion_port, 80);
+    assert_eq!(mapping.onion_authority, format!("{ONION_1}:80"));
+    let alt = alt_svc_value(&mapping).expect("alt-svc");
+    assert!(
+        alt.contains(&format!("{ONION_1}:80")),
+        "must advertise served onion port 80: {alt}"
+    );
+    assert!(!alt.contains(":443"), "must not advertise 443: {alt}");
 }

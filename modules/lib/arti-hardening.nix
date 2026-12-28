@@ -6,7 +6,8 @@
 #   (usize), rate_limit_at_intro = [rate per second, burst], and the
 #   top-level [vanguards] mode ("auto" | "full" | "lite" | "disabled").
 # Isolated daemons also render restricted_discovery (enabled plus
-# static_keys) when access is restricted. enable_pow = true is a config
+# static_keys) when access is restricted, and always for catalog names
+# that require restricted discovery. enable_pow = true is a config
 # error on an Arti built without the hs-pow-full cargo feature. Restricted
 # discovery needs the restricted-discovery cargo feature (1a-3 package).
 # No key material here.
@@ -22,6 +23,7 @@ let
     concatMapStringsSep
     concatStringsSep
     ;
+  onionSites = import ./onion-sites.nix { inherit lib; };
 
   mappedIngressPort = virtualPort: if virtualPort >= 1024 then virtualPort else 10000 + virtualPort;
 
@@ -94,6 +96,18 @@ let
       (lib.removeSuffix "\n" keys)
     ];
 
+  virtualPortsOfListeners =
+    listeners: map (l: l.virtualPort) (if listeners == null then [ ] else listeners);
+
+  # Merged listener virtual ports must equal catalog declaredPorts and must
+  # not include never-expose ports. Extra names pass declaredPorts = [] and fail.
+  listenersAllowed =
+    { listeners, declaredPorts }:
+    let
+      virtual = virtualPortsOfListeners listeners;
+    in
+    virtual == declaredPorts && !(onionSites.hasForbiddenPort virtual);
+
   proxyPortsLines =
     { index, listeners }:
     let
@@ -118,8 +132,9 @@ let
       stateDir,
     }:
     let
+      restrictedRequired = onionSites.isRestrictedDiscoveryRequired name;
       restricted =
-        if svc.access == "restricted" then
+        if svc.access == "restricted" || restrictedRequired then
           "\n"
           + restrictedDiscoveryStanza {
             nickname = svc.nickname;
@@ -246,5 +261,7 @@ in
     isolatedClientToml
     nftablesOutputContent
     isolatedServiceConfigExtras
+    virtualPortsOfListeners
+    listenersAllowed
     ;
 }

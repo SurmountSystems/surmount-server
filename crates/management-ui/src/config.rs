@@ -1986,10 +1986,20 @@ mod tests {
         assert!(!hosts.contains(&"status.example.test"));
         assert!(!hosts.contains(&"mail.example.test"));
         let services = cfg.onion_discovery.lookup("services.example.test").unwrap();
-        assert_eq!(services.onion_port, 443);
-        assert_eq!(services.protocols, vec!["h2".to_string()]);
+        assert_eq!(services.onion_port, 80);
+        assert_eq!(
+            services.protocols,
+            vec!["h2c".to_string(), "http/1.1".to_string()]
+        );
         assert_eq!(services.onion_scheme, "http");
-        assert_eq!(services.ma_seconds, 86_400);
+        assert_eq!(services.ma_seconds, 60);
+        assert_eq!(services.onion_authority, format!("{SAMPLE_V3}.onion:80"));
+        let alt = crate::onion_discovery::alt_svc_value(services).expect("alt-svc");
+        assert!(
+            alt.contains(&format!("{SAMPLE_V3}.onion:80")),
+            "must advertise served onion port 80: {alt}"
+        );
+        assert!(!alt.contains(":443"), "must not advertise 443: {alt}");
         assert!(services.onion_path_prefix.is_empty());
         assert_eq!(services.onion_host, format!("{SAMPLE_V3}.onion"));
     }

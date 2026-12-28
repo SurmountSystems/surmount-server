@@ -255,16 +255,32 @@ mod tests {
             "services.example.test",
             StatusCode::OK,
         ));
-        merge_alt_svc_token(
-            &mut headers,
-            "h2=\"abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion:443\"; ma=86400; persist=1",
+        let mapping = crate::onion_discovery::OnionMapping::auto_derived(
+            "services.example.test",
+            "http://abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvwx.onion",
+        )
+        .expect("auto_derived");
+        let onion_alt = crate::onion_discovery::alt_svc_value(&mapping).expect("alt-svc");
+        assert!(
+            !onion_alt.contains(":443"),
+            "onion Alt-Svc must not advertise 443: {onion_alt}"
         );
+        assert!(
+            onion_alt.contains(".onion:80"),
+            "onion Alt-Svc must advertise port 80: {onion_alt}"
+        );
+        merge_alt_svc_token(&mut headers, &onion_alt);
         let alt = headers.get(&ALT_SVC).and_then(|v| v.to_str().ok()).unwrap();
         assert!(alt.contains("h3=\":443\""), "{alt}");
-        assert!(alt.contains("h2=\""), "{alt}");
+        assert!(alt.contains("h2c=\""), "{alt}");
+        assert!(alt.contains(".onion:80"), "{alt}");
         assert!(
-            alt.contains("onion:443") || alt.contains(".onion:443"),
-            "{alt}"
+            !alt.contains(".onion:443"),
+            "onion Alt-Svc must not advertise 443: {alt}"
+        );
+        assert!(
+            !alt.contains("persist=1"),
+            "onion Alt-Svc must omit persist=1: {alt}"
         );
     }
 

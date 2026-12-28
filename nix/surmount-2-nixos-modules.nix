@@ -44,6 +44,8 @@
   ../modules/surmount-2-rustc-floor-check.nix
   ../modules/surmount-2-nix-store-signing.nix
   ../modules/hardening.nix
+  # Disjoint mutual recovery SSH (host-path identity, never store keys).
+  ../modules/mutual-recovery-ssh.nix
   ../modules/logging.nix
   ../modules/remote-builder.nix
   ../modules/btop.nix

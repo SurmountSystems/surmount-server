@@ -279,13 +279,14 @@
       # When args has postFetch, recursiveHash, downloadToTemp, or
       # outputHashMode = recursive, wrapBoot does not use boot as the
       # final drv (no flat tarball hash for a two-stage FOD). A
-      # stdenvNoCC recursive FOD downloads with stdenv.bootstrapTools
-      # curl (not pkgs.curl), then eval "$postFetch". builtin:fetchurl
-      # cannot be the final builder when postFetch is set. Simple
-      # attrsets still use boot plus extendDerivation. It does not
-      # assign python, python3, or curl. It does not inline a Python
-      # or C program. Body lives in this tracked file because flakes
-      # omit untracked paths.
+      # stdenvNoCC recursive FOD downloads with curl on PATH (not
+      # pkgs.curl). wrapBoot does not interpolate
+      # prev.stdenv.bootstrapTools. Dest stdenv does not expose that
+      # attr. Then eval "$postFetch". builtin:fetchurl cannot be the
+      # final builder when postFetch is set. Simple attrsets still use
+      # boot plus extendDerivation. It does not assign python, python3,
+      # or curl. It does not inline a Python or C program. Body lives
+      # in this tracked file because flakes omit untracked paths.
       fetchurlBootNativeBuildInputsOverlay =
         _final: prev:
         let
@@ -322,10 +323,12 @@
           # builtin:fetchurl-flat (no flat tarball hash for a recursive
           # FOD). postFetch / recursiveHash / downloadToTemp /
           # outputHashMode = recursive run in a stdenvNoCC recursive FOD
-          # that downloads with stdenv.bootstrapTools curl (not pkgs.curl),
-          # sets SSL_CERT_FILE from prev.cacert, uses downloadToTemp, then
-          # eval "$postFetch". Do not evaluate args.nativeBuildInputs. Do
-          # not pass nativeBuildInputs into fetchurlBoot. Do not call
+          # that downloads with curl on PATH (not pkgs.curl, not
+          # prev.stdenv.bootstrapTools). wrapBoot must not interpolate
+          # prev.stdenv.bootstrapTools. Dest stdenv does not expose that
+          # attr. sets SSL_CERT_FILE from prev.cacert, uses downloadToTemp,
+          # then eval "$postFetch". Do not evaluate args.nativeBuildInputs.
+          # Do not pass nativeBuildInputs into fetchurlBoot. Do not call
           # prev.fetchurl: that is all-packages fetchurl, which
           # instantiates curlMinimal.override and then
           # coreutils.override { inherit perl } on stdenv.overrides
@@ -403,7 +406,6 @@
                   else
                     [ ];
                 sslCertFile = "${prev.cacert}/etc/ssl/certs/ca-bundle.crt";
-                bootCurl = "${prev.stdenv.bootstrapTools}/bin/curl";
                 drv =
                   if !needsPost then
                     boot (selectBootArgs args)
@@ -422,9 +424,11 @@
                       SSL_CERT_FILE = sslCertFile;
                       # Do not pass args.nativeBuildInputs: that forces
                       # fetchzip glibcLocalesUtf8 and infinite-recurses.
-                      nativeBuildInputs =
-                        (if prev ? unzip then [ prev.unzip ] else [ ])
-                        ++ (if prev ? patchutils then [ prev.patchutils ] else [ ]);
+                      # Do not interpolate prev.unzip or prev.patchutils.
+                      # unzip CVE patches are fetchpatch, so wrapBoot
+                      # needsPost plus unzip is infinite recursion
+                      # (zstd source -> unzip -> fetchpatch -> unzip).
+                      nativeBuildInputs = [ ];
                       dontUnpack = true;
                       dontConfigure = true;
                       dontBuild = true;
@@ -433,10 +437,10 @@
                         runHook preInstall
                         downloadedFile="$TMPDIR/file"
                         mkdir -p "$TMPDIR"
-                        curlBin="${bootCurl}"
+                        curlBin="$(command -v curl || true)"
                         export SSL_CERT_FILE="${sslCertFile}"
-                        if [ ! -x "$curlBin" ]; then
-                          echo "error: bootstrapTools curl missing at $curlBin" >&2
+                        if [ -z "$curlBin" ] || [ ! -x "$curlBin" ]; then
+                          echo "error: curl missing on PATH" >&2
                           exit 1
                         fi
                         success=
@@ -1792,6 +1796,9 @@
                 flake = self;
               };
             in
+            # Eval-time store path so dest-eval can nix build with max-jobs 0
+            # (writeText is a local derivation and cannot build at 0 jobs).
+            # The test token must not carry wrapBoot builder derivation context.
             builtins.toFile "fetchzip-fetchpatch-fod" result;
 
           rustc-floor-identity =

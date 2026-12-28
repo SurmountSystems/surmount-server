@@ -436,6 +436,15 @@ pub fn run_surmount_2_pipeline(
             "path:{REMOTE_STAGE}#checks.{system}.rustc-floor-surmount-2-build-graph"
         )),
     ));
+    // dest dest-eval dest dest-eval-contracts is instantiate-only. Dest
+    // client 0 stays on this attr, not on dest dest-eval dest graph.
+    // --no-link with no --print-out-paths; the profile path stays last.
+    script.push_str(&format!(
+        "nix {NIXF} --option builders '' --option max-jobs 0 --option cores 0 build --no-link {contracts}\n",
+        contracts = sh_quote(&format!(
+            "path:{REMOTE_STAGE}#checks.{system}.dest-eval-contracts"
+        )),
+    ));
     script.push_str(&format!(
         "nix {NIXF} build --option system-features {features} --print-out-paths --out-link {root} {attr}\n",
         features = sh_quote(REMOTE_SYSTEM_FEATURES),

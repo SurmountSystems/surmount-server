@@ -146,13 +146,53 @@ let
         no_main,
       )]
 
-      #[cfg_attr(any(target_os = "none", target_os = "uefi"), panic_handler)]
+      // rustc 1.101.0 UEFI rust-std ships std. cargo check --all-targets
+      // compiles bin tests that pull std, which already defines panic_impl.
+      #[cfg_attr(
+        all(any(target_os = "none", target_os = "uefi"), not(test)),
+        panic_handler
+      )]
       fn panic(_info: &::core::panic::PanicInfo<'_>) -> ! {
           loop {}
       }
 
       #[cfg_attr(any(target_os = "none", target_os = "uefi"), unsafe(export_name = "efi_main"))]
       fn main() {}
+    '';
+    # lanzaboote v1.2.0 rust/uefi Cargo.lock still names path packages
+    # lanzaboote_stub and linux-bootloader version 1.1.0. The workspace
+    # package version is 1.2.0 (those crates inherit it). cargo 1.101.0
+    # check --release --locked --all-targets rewrites those two versions.
+    # pio stays 0.1.0. Do not skip cargoCheck. Do not set doCheck=false.
+    #
+    # rustc 1.101.0 UEFI rust-std ships std. cargo test compiles the stub
+    # bin as rustc --test, so uefi's panic_impl collides with std. Keep
+    # doCheck. Do not compile that UEFI bin as a rustc --test.
+    doCheck = true;
+    postPatch = ''
+      sed -i \
+        -e '/^name = "lanzaboote_stub"$/{n;s/^version = "1.1.0"$/version = "1.2.0"/}' \
+        -e '/^name = "linux-bootloader"$/{n;s/^version = "1.1.0"$/version = "1.2.0"/}' \
+        Cargo.lock
+      grep -A1 '^name = "lanzaboote_stub"$' Cargo.lock | grep -qx 'version = "1.2.0"'
+      grep -A1 '^name = "linux-bootloader"$' Cargo.lock | grep -qx 'version = "1.2.0"'
+      grep -A1 '^name = "pio"$' Cargo.lock | grep -qx 'version = "0.1.0"'
+      # Workspace edition is 2024, so autobins stays on when [[bin]] is
+      # added. Disable auto-discovery so the explicit bin is the only
+      # lanzaboote_stub target. cargo test must not compile that UEFI
+      # bin as rustc --test (uefi panic_impl vs rust-std).
+      sed -i '/^\[package\]$/a autobins = false' stub/Cargo.toml
+      cat >> stub/Cargo.toml <<'TOML'
+
+[[bin]]
+name = "lanzaboote_stub"
+path = "src/main.rs"
+test = false
+doctest = false
+bench = false
+TOML
+      grep -qx 'autobins = false' stub/Cargo.toml
+      grep -qx 'test = false' stub/Cargo.toml
     '';
   };
 

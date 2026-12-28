@@ -66,6 +66,9 @@ fn ed25519_host_keys() -> &'static Mutex<HashMap<String, Vec<u8>>> {
 /// Bound from the binary after [`PgPool::connect`]. No psql subprocess. No ELF constructor.
 static AUTH_PG: OnceLock<PgPool> = OnceLock::new();
 
+/// In-memory NIP-98 event ids when PostgreSQL is not bound (lab / dest tests).
+static NIP98_REPLAY_MEMORY: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+
 /// Bind the process PostgreSQL 18 peer. Call once after connect. No ELF constructor.
 pub fn bind_auth_pg_pool(pool: PgPool) {
     let _ = AUTH_PG.set(pool);
@@ -191,8 +194,32 @@ pub fn revoke_session_pg(pool: &PgPool, session_id: &str) -> Result<(), AuthErro
 }
 
 /// First NIP-98 accept: 64-hex event id only. Uses [`PgPool::insert_auth_replay`].
+///
+/// When no pool is bound, records in process memory so session POST still
+/// rejects a replayed id inside the skew window.
 pub fn accept_nip98_replay(event_id: &str, expires_unix: i64) -> Option<String> {
-    accept_nip98_replay_pg(auth_pg()?, event_id, expires_unix)
+    if let Some(pool) = auth_pg() {
+        return accept_nip98_replay_pg(pool, event_id, expires_unix);
+    }
+    accept_nip98_replay_memory(event_id, expires_unix)
+}
+
+fn nip98_replay_memory() -> &'static Mutex<HashMap<String, i64>> {
+    NIP98_REPLAY_MEMORY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn accept_nip98_replay_memory(event_id: &str, expires_unix: i64) -> Option<String> {
+    let id = crate::pg::nip98_event_id_only(event_id)?;
+    let now = i64::try_from(now_unix()).unwrap_or(0);
+    let mut map = nip98_replay_memory()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    map.retain(|_, exp| *exp > now);
+    if map.contains_key(&id) {
+        return None;
+    }
+    map.insert(id.clone(), expires_unix);
+    Some(id)
 }
 
 /// First NIP-98 accept on a given [`PgPool`]. No psql subprocess. Never an INSERT tag.
@@ -418,6 +445,7 @@ pub fn auth_error_kind(err: &AuthError) -> &'static str {
         AuthError::AuthOff => "auth_off",
         AuthError::Config => "config",
         AuthError::Csrf => "csrf",
+        AuthError::Replay => "replay",
     }
 }
 
@@ -459,6 +487,8 @@ pub enum AuthError {
     Config,
     /// Missing/mismatched double-submit CSRF token on a state-changing route.
     Csrf,
+    /// NIP-98 event id already accepted inside the skew window.
+    Replay,
 }
 
 impl fmt::Display for AuthError {
@@ -477,6 +507,7 @@ impl fmt::Display for AuthError {
             Self::AuthOff => write!(f, "auth mode is off"),
             Self::Config => write!(f, "auth config error"),
             Self::Csrf => write!(f, "CSRF token missing or mismatch"),
+            Self::Replay => write!(f, "replayed NIP-98 event id"),
         }
     }
 }
@@ -566,6 +597,12 @@ pub fn verify_nip98_event_unlisted(
 
     if !authorized_method.eq_ignore_ascii_case(expected_method) {
         return Err(AuthError::MethodMismatch);
+    }
+
+    let event_id = event.id.to_hex();
+    let expires = i64::try_from(created.saturating_add(max_skew_secs)).unwrap_or(i64::MAX);
+    if accept_nip98_replay(&event_id, expires).is_none() {
+        return Err(AuthError::Replay);
     }
 
     let hex_pubkey = event.pubkey.to_hex().to_ascii_lowercase();
@@ -754,9 +791,20 @@ pub fn decode_session_cookie_pg(
     })
 }
 
+/// Whether the session cookie should set Secure for this request origin.
+///
+/// HTTPS clearnet: true. HTTP onion: false (do not force Secure when listen
+/// mode is HTTPS). Other http: false.
+pub fn session_cookie_secure(scheme: &str, host: &str) -> bool {
+    if host_is_onion_authority(host) {
+        return false;
+    }
+    scheme.eq_ignore_ascii_case("https")
+}
+
 /// Build `Set-Cookie` value for session (HttpOnly; SameSite=Lax; Path=/).
 ///
-/// `Secure` is set when `secure` is true (HTTPS listen). SameSite=Lax is always
+/// `Secure` is set when `secure` is true (HTTPS clearnet). SameSite=Lax is always
 /// present (mitigates many cross-site POSTs; CSRF double-submit is defense-in-depth).
 pub fn session_set_cookie_header(cookie_value: &str, max_age_secs: u64, secure: bool) -> String {
     let secure_flag = if secure { "; Secure" } else { "" };
@@ -934,29 +982,75 @@ pub fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+fn host_without_port(host: &str) -> &str {
+    let host = host.trim();
+    if host.is_empty() {
+        return host;
+    }
+    if let Some(rest) = host.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return &host[..=end];
+        }
+        return host;
+    }
+    if let Some((name, maybe_port)) = host.rsplit_once(':')
+        && maybe_port.chars().all(|c| c.is_ascii_digit())
+        && !maybe_port.is_empty()
+    {
+        if name.contains(':') {
+            return host;
+        }
+        return name;
+    }
+    host
+}
+
+fn host_is_onion_authority(host: &str) -> bool {
+    host_without_port(host)
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase()
+        .ends_with(".onion")
+}
+
+fn host_is_loopback_or_unspecified(host: &str) -> bool {
+    let h = host_without_port(host)
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    matches!(
+        h.as_str(),
+        "" | "localhost" | "127.0.0.1" | "::1" | "0.0.0.0" | "::"
+    )
+}
+
 /// Build absolute request URL for NIP-98 `u` matching.
+///
+/// Onion Host always binds `http://<onion>...` and ignores `public_base_url`.
+/// A non-loopback Host binds scheme plus that Host. `public_base_url` wins
+/// only for loopback or missing Host (reverse-proxy lab).
 pub fn absolute_request_url(
     public_base_url: Option<&str>,
     scheme: &str,
     host: &str,
     path_and_query: &str,
 ) -> String {
-    if let Some(base) = public_base_url {
-        let base = base.trim().trim_end_matches('/');
-        let path = if path_and_query.starts_with('/') {
-            path_and_query
-        } else {
-            // defensive
-            path_and_query
-        };
-        return format!("{base}{path}");
-    }
     let host = host.trim();
     let path = if path_and_query.is_empty() {
         "/"
     } else {
         path_and_query
     };
+    if host_is_onion_authority(host) {
+        return format!("http://{host}{path}");
+    }
+    if !host_is_loopback_or_unspecified(host) {
+        return format!("{scheme}://{host}{path}");
+    }
+    if let Some(base) = public_base_url {
+        let base = base.trim().trim_end_matches('/');
+        return format!("{base}{path}");
+    }
     format!("{scheme}://{host}{path}")
 }
 

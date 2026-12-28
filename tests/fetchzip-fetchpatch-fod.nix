@@ -7,6 +7,11 @@
 # dest ci. Applies dest pkgs that already include
 # fetchurlBootNativeBuildInputsOverlay. Does not copy wrapBoot.
 #
+# Success token is context-free so flake.nix builtins.toFile and
+# dest-eval-contracts toFile can nix build at dest client 0. wrapBoot
+# builder is dest bash; interpolating drv.builder into the token keeps
+# derivation context and toFile refuses it.
+#
 #   nix --option builders '' --option max-jobs 0 --option cores 0 build .#checks.x86_64-linux.fetchzip-fetchpatch-fod
 #
 # Instantiate only. Do not just deploy.
@@ -40,12 +45,26 @@ let
   builderOf = drv: drv.builder or "missing";
   modeOf = drv: drv.outputHashMode or "missing";
 
+  # Flatten compare still uses builderOf (builtin:fetchurl is context-free).
+  # toFile cannot hold wrapBoot bash derivation context.
+  builderLabel =
+    drv:
+    let
+      raw = builderOf drv;
+    in
+    if raw == "builtin:fetchurl" then
+      "builtin:fetchurl"
+    else if raw == "missing" then
+      "missing"
+    else
+      builtins.unsafeDiscardStringContext (baseNameOf raw);
+
   describe =
     drv:
     "name="
     + (drv.name or "missing")
     + " builder="
-    + (builderOf drv)
+    + (builderLabel drv)
     + " outputHashMode="
     + (modeOf drv)
     + " unpack="
@@ -121,4 +140,6 @@ else if patchBuilder == "builtin:fetchurl" && !(postFetchSet patch) then
     + "); postFetch dropped; must preserve postFetch instead of flattening to builtin:fetchurl flat mode"
   )
 else
-  "fetchzip-fetchpatch-fod-ok zip=" + (describe zip) + " patch=" + (describe patch)
+  builtins.unsafeDiscardStringContext (
+    "fetchzip-fetchpatch-fod-ok zip=" + (describe zip) + " patch=" + (describe patch)
+  )

@@ -11,6 +11,9 @@
 {
   imports = [
     ../../nix/shared-host-base.nix
+    # dest-only: recovery L2 owns nix/surmount-2-nixos-modules.nix, which
+    # currently omits this module. Do not import ../modules (mail stack).
+    ../../modules/eternal-terminal.nix
   ];
 
   # Shared disabledModules live in nix/shared-host-base.nix.
@@ -213,7 +216,8 @@
       };
     };
 
-    # Firewall: SSH (TCP 22) only. Eternal Terminal is disabled on this base profile.
+    # Firewall: SSH (TCP 22). Eternal Terminal (TCP 2022) is opened by
+    # modules/eternal-terminal.nix when hardening.eternalTerminal.enable.
     networking.firewall = {
       enable = true;
       logRefusedConnections = true;
@@ -249,7 +253,7 @@
         enable = true;
         allowPasswordAuth = false;
         qemuGuestAgent.enable = false;
-        eternalTerminal.enable = false;
+        eternalTerminal.enable = true;
       };
       logging.enable = true;
       remoteBuilder = {

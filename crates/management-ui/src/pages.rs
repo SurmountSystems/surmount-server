@@ -196,7 +196,17 @@ async fn page_data_from_state(state: &AppState, path: &str, chip: StalwartChip) 
     )
 }
 
-/// Technical auth detail for System / Login (env names allowed here).
+/// Public login note. No env names, no runbook paths, no unfinished-work notes.
+fn auth_login_copy(mode: &str) -> String {
+    match mode {
+        "nostr" => {
+            "Auth is Nostr: NIP-98 plus a session cookie. Empty allowlist is fail-closed. nsec never on the server.".into()
+        }
+        _ => "Auth is off. Console is open without login. Not public-safe alone.".into(),
+    }
+}
+
+/// Technical auth detail for System (env names allowed here, not on public login).
 fn auth_system_detail(mode: &str) -> String {
     match mode {
         "nostr" => "Auth mode=nostr: NIP-98 + session cookie (rust-nostr, not JS NDK). \
@@ -2722,7 +2732,7 @@ pub fn render_login_page(data: &AdminPageData, services_host: &str, csp_nonce: &
     let path = data.path.clone();
     let nav = nav_classes(&path);
     let mode = data.auth_mode.clone();
-    let mode_note = auth_system_detail(&data.auth_mode);
+    let mode_note = auth_login_copy(&data.auth_mode);
     let challenge_url = "/api/v1/auth/challenge".to_string();
     let session_path = "/api/v1/auth/session".to_string();
     let services = services_host.to_string();
@@ -2850,8 +2860,7 @@ async function surmountNostrLogin() {
                                 </li>
                             </ol>
                             <p class="note">
-                                "Allowlist: SURMOUNT_NOSTR_ALLOWLIST (npub or hex). Empty allowlist = fail-closed. \
-Session sets CSRF cookie; cookie-authenticated POSTs need X-CSRF-Token."
+                                "Empty allowlist is fail-closed. Session sets a CSRF cookie. Cookie-authenticated POSTs need X-CSRF-Token."
                             </p>
                             <script nonce=nonce>{script}</script>
                         </div>
@@ -2861,9 +2870,7 @@ Session sets CSRF cookie; cookie-authenticated POSTs need X-CSRF-Token."
                     view! {
                         <div>
                             <p class="note">
-                                "Auth is off (default for just dev). Console is open without login. \
-Not public-safe alone. To gate: set SURMOUNT_AUTH_MODE=nostr, SURMOUNT_NOSTR_ALLOWLIST, \
-SURMOUNT_SESSION_SECRET."
+                                "Auth is off. Console is open without login. Not public-safe alone."
                             </p>
                             <p>
                                 <a href="/">"Back to overview"</a>
@@ -4803,6 +4810,45 @@ mod tests {
                 && lower.contains("not oauth"),
             "User mail app settings in dad words: not STARTTLS, not OAuth"
         );
+    }
+
+    /// Named contract: public GET /login HTML omits allowlist env names,
+    /// runbook paths, and unfinished-work / scaffold notes. Gated /system may
+    /// still name env vars (see system_holds_env_detail_overview_does_not).
+    #[test]
+    fn login_html_omits_internal_ops_and_allowlist_env() {
+        let banned = [
+            "SURMOUNT_NOSTR_ALLOWLIST",
+            "SURMOUNT_NOSTR_ALLOWLIST_FILE",
+            "SURMOUNT_AUTH_MODE",
+            "SURMOUNT_SESSION_SECRET",
+            "docs/OPS.md",
+            "docs/SECURITY.md",
+            "Open residual",
+            "do not invent here",
+            "key-loss recovery",
+            "durable session store",
+            "first-operator bootstrap",
+            "bootstrap UX",
+            "just dev",
+            "Q-AUTH-1",
+            "Scaffold:",
+        ];
+        for mode in ["nostr", "off"] {
+            let mut data = sample_data("/login");
+            data.auth_mode = mode.into();
+            let html = render_login_page(&data, "services.example.test", "test-nonce");
+            let decoded = html
+                .replace("&#39;", "'")
+                .replace("&quot;", "\"")
+                .replace("&amp;", "&");
+            for banned_s in banned {
+                assert!(
+                    !decoded.contains(banned_s),
+                    "login HTML auth_mode={mode} must omit {banned_s}"
+                );
+            }
+        }
     }
 
     /// Named contract: User session with next=/ lands on /mail.

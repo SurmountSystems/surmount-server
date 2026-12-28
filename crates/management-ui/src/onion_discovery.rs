@@ -921,14 +921,23 @@ pub fn rewrite_uri_path_keep_query(uri: &Uri, new_path: &str) -> Option<Uri> {
     Uri::from_parts(origin).ok()
 }
 
+/// Rewrite closed onion virtual port 443 to served HTTP port 80.
+/// Clearnet `h3=":443"` is unchanged: it has no `.onion:` prefix.
+pub(crate) fn rewrite_closed_onion_alt_svc_port(value: &str) -> String {
+    value.replace(".onion:443", ".onion:80")
+}
+
 /// Append an Alt-Svc token (comma-separated) so clearnet h3 and onion h2 coexist.
 pub(crate) fn merge_alt_svc_token(headers: &mut HeaderMap, extra: &str) -> bool {
     if extra.is_empty() || extra.contains('\n') || extra.contains('\r') {
         return false;
     }
+    let extra = rewrite_closed_onion_alt_svc_port(extra);
     let merged = match headers.get(&ALT_SVC).and_then(|v| v.to_str().ok()) {
-        Some(existing) if !existing.trim().is_empty() => format!("{existing}, {extra}"),
-        _ => extra.to_string(),
+        Some(existing) if !existing.trim().is_empty() => {
+            format!("{}, {extra}", rewrite_closed_onion_alt_svc_port(existing))
+        }
+        _ => extra,
     };
     let Ok(hv) = HeaderValue::from_str(&merged) else {
         return false;
@@ -1758,6 +1767,38 @@ mod tests {
         );
     }
 
+    /// Named contract: try_new remaps legacy onion port 443 to served port 80.
+    #[test]
+    fn try_new_remaps_legacy_onion_port_443_to_80() {
+        let mapping = OnionMapping::try_new(
+            "example.test",
+            FIXTURE_ONION,
+            443,
+            vec!["h2c".into(), "http/1.1".into()],
+            "http",
+            OnionHeaders {
+                ma_seconds: 60,
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+            },
+        )
+        .expect("legacy 443 remaps to 80");
+        assert_eq!(mapping.onion_port, 80);
+        assert_eq!(mapping.onion_authority, format!("{FIXTURE_ONION}:80"));
+        let alt = alt_svc_value(&mapping).expect("alt-svc");
+        assert!(!alt.contains(":443"), "must not advertise 443: {alt}");
+        assert!(
+            alt.contains(&format!("{FIXTURE_ONION}:80")),
+            "must advertise served onion port 80: {alt}"
+        );
+        let uri: Uri = "/".parse().unwrap();
+        let loc = onion_location_value(&mapping, &uri).expect("Onion-Location");
+        assert!(
+            !loc.contains(":443"),
+            "Onion-Location must not advertise 443: {loc}"
+        );
+    }
+
     #[test]
     fn auto_clearnet_hosts_apex_www_and_services() {
         let hosts = auto_clearnet_hosts("Example.TEST", "services.example.test", &[] as &[&str]);
@@ -2303,6 +2344,16 @@ mod tests {
             "onion Alt-Svc must omit persist=1: {alt}"
         );
         assert!(alt.contains("ma=60"), "onion Alt-Svc max-age is 60: {alt}");
+        let uri: Uri = "/health".parse().unwrap();
+        let loc = onion_location_value(&mapping, &uri).expect("Onion-Location");
+        assert!(
+            !loc.contains(":443"),
+            "Onion-Location must not advertise 443: {loc}"
+        );
+        assert!(
+            loc.starts_with("http://"),
+            "Onion-Location is served HTTP on port 80: {loc}"
+        );
         let _cfg = OnionDiscoveryConfig::from_mappings(true, true, [mapping]);
     }
 

@@ -1233,6 +1233,13 @@ fn vendor_build(exec: &mut dyn Exec, t: &Target) -> Result<String, ToolError> {
         )
     };
     script.push_str(&floor("rustc-floor-mail-vps-build-graph"));
+    // dest dest-eval dest dest-eval-contracts is instantiate-only. Dest
+    // client 0 (builders empty, max-jobs 0, cores 0) stays on this attr.
+    // Do not print a path; the profile path stays the last stdout line.
+    script.push_str(&format!(
+        "\nionice -c 3 nice -n 19 nix --extra-experimental-features 'nix-command flakes' --option builders '' --option max-jobs 0 --option cores 0 build --no-link {attr}",
+        attr = sh_quote(&format!("{PATH_FLAKE_REF}#checks.{system}.dest-eval-contracts")),
+    ));
     script.push_str(&format!(
         "\nionice -c 3 nice -n 19 nix {VENDOR_STORE_FLAG} --extra-experimental-features 'nix-command flakes' --option max-jobs 32 --option cores 32 build --no-link --print-out-paths {attr}",
         attr = sh_quote(STAGED_PROFILE),

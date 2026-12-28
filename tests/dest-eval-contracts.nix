@@ -54,6 +54,9 @@
 # Named dest dest-eval file: tests/fetchzip-fetchpatch-fod.nix
 # This load inspects fetchzip and fetchpatch drv attributes at eval
 # (outputHashMode, builder, unpack, postFetch). It does not realize FODs.
+# Success token is context-free (wrapBoot bash builder is labeled without
+# derivation context) so dest-eval-contracts builtins.toFile can nix
+# build at dest client 0.
 # Named dest dest-eval contract in tests/surmount-2-nix-store-signing.nix:
 # surmount_2_nix_store_signing_ok_dest_secret_key_files_host_path
 # Named dest dest-eval contracts in tests/deploy-rs-temp-path.nix:

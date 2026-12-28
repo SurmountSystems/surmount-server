@@ -24,6 +24,7 @@ let
 
   onionSites = import ./lib/onion-sites.nix { inherit lib; };
   publicOnion = import ./lib/public-onion-sites.nix { inherit lib; };
+  artiHardening = import ./lib/arti-hardening.nix { inherit lib; };
 
   inherit (onionSites)
     declaredPublicHttpPorts
@@ -662,6 +663,28 @@ else
       in
       !(svc.enable or false) || (svc.authorizedClients or { }) != { };
 
+    mergedServices = attrByPath [ "surmount" "arti" "services" ] { } config;
+
+    mergedServicePortsOk =
+      name: svc:
+      (moduleServicesRaw ? ${name})
+      && artiHardening.listenersAllowed {
+        listeners = svc.listeners or [ ];
+        declaredPorts = moduleServicesRaw.${name}.declaredPorts;
+      };
+
+    mergedPortsAndNamesOk = lib.all (
+      n: mergedServicePortsOk n (mergedServices.${n} or { })
+    ) (attrNames mergedServices);
+
+    mergedRestrictedAccessOk = lib.all (
+      n:
+      let
+        svc = mergedServices.${n} or { };
+      in
+      !isRestrictedDiscoveryRequired n || (svc.access or "public") == "restricted"
+    ) restrictedDiscoveryNames;
+
     catalogAssertions = [
       {
         assertion = lib.all (svc: serviceExposesOnlyDeclaredPorts svc) (attrValues moduleServicesRaw);
@@ -690,6 +713,14 @@ else
           ])
           || lib.all restrictedClientsPresent restrictedDiscoveryNames;
         message = "surmount arti restricted-discovery service has empty authorizedClients";
+      }
+      {
+        assertion = mergedRestrictedAccessOk;
+        message = "surmount arti merged restricted-discovery service access must stay restricted";
+      }
+      {
+        assertion = mergedPortsAndNamesOk;
+        message = "surmount arti merged listeners must match catalog declaredPorts and must not include forbidden or extra-catalog ports";
       }
     ];
   in

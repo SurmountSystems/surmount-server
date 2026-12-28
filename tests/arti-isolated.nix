@@ -6,6 +6,9 @@
 #   arti_package_enables_restricted_discovery
 #   arti_module_contains_no_shell_helpers
 #   arti_launch_never_regenerates_missing_identity
+#   arti_override_cannot_weaken_restricted_discovery
+#   arti_override_cannot_drop_restricted_discovery_toml
+#   arti_override_cannot_open_undeclared_or_forbidden_ports
 #
 # Call from flake (L2-REG checks.x86_64-linux.arti-isolated):
 #   import ./tests/arti-isolated.nix { inherit pkgs lib; }
@@ -446,6 +449,201 @@ let
               err = "";
             };
 
+      assertionOverrideFails =
+        extra: errMsg:
+        if !isolatedDeclared then
+          {
+            ok = false;
+            err = "isolated options missing; cannot prove override fails eval";
+          }
+        else
+          let
+            r = builtins.tryEval ((evalIsolated extra).config.assertions);
+            failed =
+              if !r.success then
+                [ "eval-threw" ]
+              else
+                filter (a: !(a.assertion or true)) r.value;
+          in
+          if failed == [ ] && r.success then
+            {
+              ok = false;
+              err = errMsg;
+            }
+          else
+            {
+              ok = true;
+              err = "";
+            };
+
+      weakenRestrictedAttempt =
+        if !isolatedDeclared then
+          {
+            ok = false;
+            err = "isolated options missing; cannot prove access=public fails eval";
+          }
+        else
+          let
+            names = [
+              "probes"
+              "management-admin"
+              "replication"
+            ];
+            leaked = filter (
+              n:
+              let
+                r = builtins.tryEval (
+                  (evalIsolated {
+                    surmount.arti.services.${n}.access = lib.mkForce "public";
+                  }).config.assertions
+                );
+                failed =
+                  if !r.success then
+                    [ "eval-threw" ]
+                  else
+                    filter (a: !(a.assertion or true)) r.value;
+              in
+              failed == [ ] && r.success
+            ) names;
+          in
+          if leaked != [ ] then
+            {
+              ok = false;
+              err = "access=public override must fail evaluation for ${concatStringsSep ", " leaked}";
+            }
+          else
+            {
+              ok = true;
+              err = "";
+            };
+
+      tomlFromSys =
+        sys: name:
+        let
+          etc = sys.config.environment.etc or { };
+          key = "surmount/arti/${name}.toml";
+        in
+        if etc ? ${key} then asStr (etc.${key}.text or etc.${key}.source or "") else "";
+
+      dropRestrictedTomlAttempt =
+        if !isolatedDeclared then
+          {
+            ok = false;
+            err = "isolated options missing; cannot prove restricted_discovery cannot be dropped";
+          }
+        else
+          let
+            names = [
+              "probes"
+              "management-admin"
+              "replication"
+            ];
+            leaked = filter (
+              n:
+              let
+                r = builtins.tryEval (evalIsolated {
+                  surmount.arti.services.${n}.access = lib.mkForce "public";
+                });
+              in
+              if !r.success then
+                false
+              else
+                let
+                  failed = filter (a: !(a.assertion or true)) (r.value.config.assertions or [ ]);
+                  tomlR = builtins.tryEval (tomlFromSys r.value n);
+                  toml = if tomlR.success then toLower tomlR.value else "";
+                in
+                failed == [ ]
+                && tomlR.success
+                && !(hasInfix "restricted_discovery" toml && hasInfix "enabled = true" toml)
+            ) names;
+          in
+          if leaked != [ ] then
+            {
+              ok = false;
+              err = "access=public must fail eval or keep restricted_discovery.toml for ${concatStringsSep ", " leaked}";
+            }
+          else
+            {
+              ok = true;
+              err = "";
+            };
+
+      mkPortListener = virtualPort: protocol: {
+        inherit virtualPort protocol;
+        targetPort = virtualPort;
+      };
+
+      directoryListenersOverride = extraListeners: {
+        surmount.arti.services.directory.listeners = lib.mkForce (
+          [ (mkPortListener 80 "http") ] ++ extraListeners
+        );
+      };
+
+      forbidden443Attempt = assertionOverrideFails (directoryListenersOverride [
+        (mkPortListener 443 "https")
+      ]) "directory listeners including 443 must fail evaluation";
+
+      forbidden8080Attempt = assertionOverrideFails (directoryListenersOverride [
+        (mkPortListener 8080 "http")
+      ]) "directory listeners including 8080 must fail evaluation";
+
+      undeclared993Attempt = assertionOverrideFails (directoryListenersOverride [
+        (mkPortListener 993 "imaps")
+      ]) "directory listeners including undeclared 993 must fail evaluation";
+
+      extraCatalogNameAttempt = assertionOverrideFails {
+        surmount.arti.services.xtraonion = {
+          enable = true;
+          index = 50;
+          identity.expectedOnion = dummyOnion;
+          listeners = [ (mkPortListener 443 "https") ];
+        };
+      } "attrsOf name outside the catalog with 443 must fail evaluation";
+
+      mergedVirtualPorts =
+        svc: map (l: l.virtualPort) (svc.listeners or [ ]);
+
+      mergedFixedPortsOk =
+        e != null
+        && lib.all (
+          n:
+          let
+            svc = (e.config.surmount.arti.services or { }).${n} or { };
+            declared = catalog.fixedServices.${n}.declaredPorts;
+          in
+          !(svc.enable or false) || mergedVirtualPorts svc == declared
+        ) catalog.fixedNames;
+
+      mergedNoForbiddenPorts =
+        e != null
+        && !(lib.any (
+          n:
+          let
+            svc = (e.config.surmount.arti.services or { }).${n} or { };
+          in
+          (svc.enable or false)
+          && lib.any (p: builtins.elem p catalog.neverExposePorts) (mergedVirtualPorts svc)
+        ) (attrNames (e.config.surmount.arti.services or { })));
+
+      mergedRestrictedAccessOk =
+        e != null
+        && lib.all (
+          n:
+          let
+            svc = (e.config.surmount.arti.services or { }).${n} or { };
+          in
+          !(svc.enable or false) || (svc.access or "public") == "restricted"
+        ) catalog.restrictedDiscoveryNames;
+
+      mergedDirectoryPortsOk =
+        e != null
+        && mergedVirtualPorts (e.config.surmount.arti.services.directory or { }) == [ 80 ];
+
+      mergedProbesPortsOk =
+        e != null
+        && mergedVirtualPorts (e.config.surmount.arti.services.probes or { }) == [ 9444 ];
+
       genericArtiUnitStillTheDaemon =
         e != null
         && (
@@ -576,12 +774,29 @@ let
         }
         {
           name = "arti_catalog_exposes_only_declared_ports";
-          ok = catalogPortsOk && catalogNoForbidden && catalog.containsNoShellHelpers or false;
+          ok =
+            catalogPortsOk
+            && catalogNoForbidden
+            && catalog.containsNoShellHelpers or false
+            && mergedFixedPortsOk
+            && mergedNoForbiddenPorts
+            && mergedDirectoryPortsOk
+            && mergedProbesPortsOk;
           err =
             if !catalogPortsOk then
               "catalog helper arti_catalog_exposes_only_declared_ports is false"
             else if !catalogNoForbidden then
               "catalog declaredPorts includes a never-expose port"
+            else if !(catalog.containsNoShellHelpers or false) then
+              "catalog contains shell helpers"
+            else if !mergedFixedPortsOk then
+              "merged enabled catalog listeners must equal catalog.fixedServices declaredPorts"
+            else if !mergedNoForbiddenPorts then
+              "merged enabled listeners include a never-expose port"
+            else if !mergedDirectoryPortsOk then
+              "merged directory listeners must be [ 80 ]"
+            else if !mergedProbesPortsOk then
+              "merged probes listeners must be [ 9444 ]"
             else
               "catalog contains shell helpers";
         }
@@ -590,6 +805,8 @@ let
           ok =
             catalogRestrictedOk
             && emptyClientsAttempt.ok
+            && weakenRestrictedAttempt.ok
+            && mergedRestrictedAccessOk
             && (
               !isolatedDeclared
               || (
@@ -603,6 +820,10 @@ let
               "catalog helper arti_private_services_require_restricted_discovery is false"
             else if !emptyClientsAttempt.ok then
               emptyClientsAttempt.err
+            else if !weakenRestrictedAttempt.ok then
+              weakenRestrictedAttempt.err
+            else if !mergedRestrictedAccessOk then
+              "merged probes, management-admin, and replication must keep access = restricted"
             else if isolatedDeclared && !(hasInfix "restricted_discovery" (toLower probesToml)) then
               "probes toml must render restricted_discovery.enabled = true"
             else if isolatedDeclared && hasInfix "restricted_discovery" (toLower directoryToml) then
@@ -676,6 +897,67 @@ let
               "launch must not pass --generate if-needed"
             else
               "missing identity must fail launch";
+        }
+        {
+          name = "arti_override_cannot_weaken_restricted_discovery";
+          ok = weakenRestrictedAttempt.ok && mergedRestrictedAccessOk;
+          err =
+            if !weakenRestrictedAttempt.ok then
+              weakenRestrictedAttempt.err
+            else if !mergedRestrictedAccessOk then
+              "default eval must keep probes, management-admin, and replication access = restricted"
+            else
+              "restricted-discovery access override contract failed";
+        }
+        {
+          name = "arti_override_cannot_drop_restricted_discovery_toml";
+          ok =
+            dropRestrictedTomlAttempt.ok
+            && (
+              !isolatedDeclared
+              || (
+                hasInfix "restricted_discovery" (toLower probesToml)
+                && hasInfix "enabled = true" (toLower probesToml)
+                && !(hasInfix "restricted_discovery" (toLower directoryToml))
+              )
+            );
+          err =
+            if !dropRestrictedTomlAttempt.ok then
+              dropRestrictedTomlAttempt.err
+            else if isolatedDeclared && !(hasInfix "restricted_discovery" (toLower probesToml)) then
+              "default probes toml must render restricted_discovery.enabled = true"
+            else if isolatedDeclared && hasInfix "restricted_discovery" (toLower directoryToml) then
+              "directory (public) toml must not enable restricted_discovery"
+            else
+              "restricted_discovery toml override contract failed";
+        }
+        {
+          name = "arti_override_cannot_open_undeclared_or_forbidden_ports";
+          ok =
+            forbidden443Attempt.ok
+            && forbidden8080Attempt.ok
+            && undeclared993Attempt.ok
+            && extraCatalogNameAttempt.ok
+            && mergedDirectoryPortsOk
+            && mergedProbesPortsOk
+            && mergedNoForbiddenPorts;
+          err =
+            if !forbidden443Attempt.ok then
+              forbidden443Attempt.err
+            else if !forbidden8080Attempt.ok then
+              forbidden8080Attempt.err
+            else if !undeclared993Attempt.ok then
+              undeclared993Attempt.err
+            else if !extraCatalogNameAttempt.ok then
+              extraCatalogNameAttempt.err
+            else if !mergedDirectoryPortsOk then
+              "merged default directory listeners must be [ 80 ]"
+            else if !mergedProbesPortsOk then
+              "merged default probes listeners must be [ 9444 ]"
+            else if !mergedNoForbiddenPorts then
+              "merged default listeners include a never-expose port"
+            else
+              "undeclared or forbidden port override contract failed";
         }
       ];
 

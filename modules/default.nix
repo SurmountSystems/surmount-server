@@ -7,6 +7,8 @@
     ./secrets.nix
     ./networking.nix
     ./hardening.nix
+    # Disjoint mutual recovery SSH (host-path identity, never store keys).
+    ./mutual-recovery-ssh.nix
     # Eternal Terminal (etserver) for reconnecting operator SSH.
     ./eternal-terminal.nix
     # Persistent size-capped journald paper trail (sshd VERBOSE, journal group).
