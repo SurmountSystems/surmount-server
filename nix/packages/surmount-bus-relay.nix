@@ -74,6 +74,25 @@ let
     cargoExtraArgs = "-p surmount-bus-relay";
   };
 
+  # PostgreSQL 18 -> linux-pam -> w3m -> man-db -> gnulib fetches its
+  # source with gitMinimal. Stock gitMinimal builds with nixpkgs Rust
+  # 1.99.1. Build that Git with the same pinned Rust 1.101.0 toolchain as
+  # the relay. gitMinimal ignores a cargo override (it uses
+  # buildPackages.cargo), so derive the minimal Git from pkgs.git.
+  pinnedGitMinimal = pkgs.git.override {
+    withManual = false;
+    osxkeychainSupport = false;
+    pythonSupport = false;
+    perlSupport = false;
+    withpcre2 = false;
+    inherit (rustToolchain) rustc cargo;
+  };
+  postgresql = (pkgs.extend (
+    _final: _prev: {
+      gitMinimal = pinnedGitMinimal;
+    }
+  )).postgresql_18;
+
   cargoArtifacts = craneLib'.buildDepsOnly commonArgs;
 in
 craneLib'.buildPackage (
@@ -81,7 +100,7 @@ craneLib'.buildPackage (
   // {
     inherit cargoArtifacts;
     doCheck = true;
-    nativeBuildInputs = [ pkgs.postgresql_18 ];
+    nativeBuildInputs = [ postgresql ];
     cargoTestExtraArgs = "-p surmount-bus-relay";
     # reqwest 0.13 rustls builds a platform verifier inside Client::build,
     # also for the loopback mock receiver in tests/delivery_mock.rs.
