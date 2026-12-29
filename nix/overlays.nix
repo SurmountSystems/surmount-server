@@ -1764,6 +1764,10 @@ let
     // (import ./bind-check-overlay.nix final prev)
     // (import ./eternal-terminal-check-overlay.nix final prev)
     // (import ./sqlite-walsetlk-check-overlay.nix final prev)
+    # sshguard 2.6.0: expect timeout 1 plus sleep 1 plus sshg-blocker
+    # -p 1 races test-sshg-blocker 4. Keep doCheck true. Do not skip
+    # the 13-test suite.
+    // (import ./sshguard-check-overlay.nix final prev)
     # cargo-llvm-cov keeps doCheck true and skips only issue520 and
     # real1 (fixture-only on rustc 1.101.0 / Cargo v2).
     // (import ./cargo-llvm-cov-check-overlay.nix final prev)
@@ -2056,6 +2060,41 @@ let
       systemdOverlaid = prev.systemd.override {
         "p11-kit" = p11kitOverlaid;
       };
+      # Overlay systemdOverlaid keeps systemdDropJinja mesonFlags,
+      # including -Dbootloader=disabled, so lib/systemd/boot/efi is
+      # absent. lzbt-systemd integration setup_toplevel copies
+      # linuxx64.efi.stub from TEST_SYSTEMD. Join overlay systemd
+      # (p11-kit wrap) with the same cache.nixos.org systemd 262.2
+      # NAR pin as hosts/surmount-2/configuration.nix. Do not pass
+      # -Dbootloader=enabled. Do not rebuild systemd meson. Do not
+      # assign this to overlay pkgs.systemd (PID 1 stays overlay).
+      systemdEfiFromNar =
+        let
+          upstreamSystemdNar = prev.fetchurl {
+            url = "https://cache.nixos.org/nar/0r5h1g7zm0kaymd4rc60vkyd7i1j9hzdpvw0dzp7c5ysgq009y02.nar.zst";
+            hash = "sha256-PxsNrPZh8alKSIIS9eYzq7ynLm60RKBGxEYGyBS0Iq0=";
+          };
+        in
+        prev.runCommand "systemd-262.2-boot-efi" { nativeBuildInputs = [ prev.zstd ]; } ''
+          zstd -d -c ${upstreamSystemdNar} | ${prev.nix}/bin/nix-store --restore unpacked
+          efi=unpacked/lib/systemd/boot/efi
+          for f in systemd-bootx64.efi linuxx64.efi.stub addonx64.efi.stub; do
+            if [ ! -s "$efi/$f" ]; then
+              echo "$f missing or empty in the upstream systemd NAR" >&2
+              exit 1
+            fi
+          done
+          mkdir -p "$out"
+          cp -a "$efi" "$out/efi"
+        '';
+      systemdOverlaidWithUkiStub = prev.symlinkJoin {
+        name = "${systemdOverlaid.name}-uki-stub";
+        paths = [ systemdOverlaid ];
+        postBuild = ''
+          mkdir -p $out/lib/systemd/boot/efi
+          cp -a ${systemdEfiFromNar}/efi/. $out/lib/systemd/boot/efi/
+        '';
+      };
       # Dest remaining rustc-wrapper-1.99.1 via stalwart-mail-1.3.2
       # aws-lc-5.15.0-go-modules: buildGoModule (module.nix) takes
       # gitMinimal as a formal and puts it on go-modules
@@ -2312,10 +2351,13 @@ let
             inherit sbsigntool rustc cargo rustc-unwrapped;
             # Crane callPackage closed over mkPkgsBare systemd
             # (p11-kit 0.26.5 fetchFromGitHub, git-minimal
-            # dk15nhg8, rustc-wrapper-1.99.1). Inherit overlay
-            # systemd so TEST_SYSTEMD uses overlay p11-kit /
-            # wrap gitMinimal.
-            systemd = systemdOverlaid;
+            # dk15nhg8, rustc-wrapper-1.99.1). Overlay systemdOverlaid
+            # has no lib/systemd/boot (meson -Dbootloader=disabled).
+            # Pass the UKI-stub join so TEST_SYSTEMD has
+            # linuxx64.efi.stub, addonx64.efi.stub, and
+            # systemd-bootx64.efi. Overlay pkgs.systemd stays
+            # systemdOverlaid.
+            systemd = systemdOverlaidWithUkiStub;
             pkgsRust = prev // {
               inherit
                 rustc

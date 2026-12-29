@@ -10,6 +10,7 @@ let
 
   allowedText = builtins.readFile ../crates/surmount-rustc-floor-check/testdata/allowed-1.101.0.txt;
   pkgText = builtins.readFile ../nix/packages/lzbt-systemd.nix;
+  overlayText = builtins.readFile ../nix/overlays.nix;
   craneText = builtins.readFile ../nix/crane-rust.nix;
   toolchainText = builtins.readFile ../nix/rust-toolchain.nix;
 
@@ -50,6 +51,12 @@ else if !hasInfix "env.TEST_SYSTEMD = systemd" pkgText then
   throw "lzbt-systemd.nix must use overlay systemd as TEST_SYSTEMD"
 else if !hasInfix "systemd-bootx64.efi" pkgText then
   throw "lzbt-systemd.nix must keep systemd-bootx64.efi on the overlay systemd package"
+else if !hasInfix "linuxx64.efi.stub" overlayText then
+  throw "overlays.nix must put linuxx64.efi.stub on lzbt-systemd TEST_SYSTEMD"
+else if !hasInfix "addonx64.efi.stub" overlayText then
+  throw "overlays.nix must put addonx64.efi.stub on lzbt-systemd TEST_SYSTEMD"
+else if !hasInfix "systemdOverlaidWithUkiStub" overlayText then
+  throw "overlays.nix must pass systemdOverlaidWithUkiStub to lzbt-systemd"
 else if hasInfix "fromRustupToolchainFile" pkgText then
   throw "lzbt-systemd.nix must not use rust-overlay fromRustupToolchainFile"
 else if hasInfix "rust-bin." pkgText then

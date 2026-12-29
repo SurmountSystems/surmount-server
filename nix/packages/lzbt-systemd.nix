@@ -17,6 +17,9 @@
 # package. Keep the existing EFI NAR pin there. Do not copy it here.
 # lzbt install --systemd ${systemd} uses
 # ${systemd}/lib/systemd/boot/efi/systemd-bootx64.efi.
+# Overlay lzbt-systemd.override must pass systemdOverlaidWithUkiStub so
+# TEST_SYSTEMD has lib/systemd/boot/efi/linuxx64.efi.stub. Overlay meson
+# systemd is -Dbootloader=disabled. Keep env.TEST_SYSTEMD = systemd.
 #
 # Call as: pkgs.callPackage ./lzbt-systemd.nix {
 #   inherit craneLib pkgsRust;

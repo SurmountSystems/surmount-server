@@ -33,4 +33,5 @@
   (surmountOverlay system)
   surmountNoHaskell
   glibcHeaderGenOverlay
+  (import ./bitcoind-32.2-overlay.nix)
 ]

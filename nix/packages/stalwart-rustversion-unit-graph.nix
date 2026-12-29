@@ -11,6 +11,9 @@
 # cargo hashed --extern. Do not put --extern rustversion in NIX_RUSTFLAGS.
 # Do not extraRustcFlags-alone. Do not CARGO_ENCODED_RUSTFLAGS --extern.
 # Do not pick dest OUT_DIR .so (that is rustversion build.rs output).
+# dest-own hashed extra-filename omitted. dest wrap dest-owns unhashed
+# librustversion.so. cargo unit-graph path proc-macro --extern kept
+# (cargo still passes hashed --extern rustversion=).
 #
 # Finder must work when cargoDepsCopy is empty: reuse dest rustversion_src,
 # dest $NIX_BUILD_TOP/stalwart-mail-1.3.2-vendor, dest /build/*vendor*,
@@ -25,8 +28,10 @@
 # there). Then patch dest encoding_rs, dest constant_time_eq, dest
 # castaway Cargo.toml so dest cargo unit graph includes rustversion as
 # a real proc-macro and dest cargo passes hashed --extern rustversion=
-# to dest dep rustc. Compiling rustversion as a crate root is not
-# enough. extraRustcFlags-alone is still the miss.
+# to dest dep rustc. encoding_rs/build.rs rustversion must not remain
+# crates-io-only dest-own hashed extra-filename dest-own. Compiling
+# rustversion as a crate root is not enough. extraRustcFlags-alone is
+# still the miss.
 # encoding_rs has [dependencies.rustversion] dest crates-io and
 # [build-dependencies.rustversion]. dest cargo 1.101.0 fails when
 # those two use different source paths. Rewrite both to dest same

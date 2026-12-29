@@ -22,6 +22,18 @@
 # select leptos = "=0.8.20". Re-prefetch this hash from the 79e0cae
 # frontend/web lock. The build phase passes --offline and does not run
 # cargo update.
+#
+# Extra official-dist rust-std wasm32-unknown-unknown, same pattern as
+# nix/packages/lanzaboote-stub.nix rustStdUefi / uefiSysroot. rustc
+# --print cfg --target wasm32-unknown-unknown is not rust-std. Host-gnu
+# wrap prints a target-libdir; that directory is absent without this
+# rustlib. Do not rustc-unwrapped.overrideAttrs. Manifest:
+# https://static.rust-lang.org/dist/channel-rust-1.101.0.toml
+# (accessed: 2026-12-29). [pkg.rust-std.target.wasm32-unknown-unknown]
+# xz_url = https://static.rust-lang.org/dist/2026-12-24/rust-std-1.101.0-wasm32-unknown-unknown.tar.xz
+# xz_hash (sha256 hex) = 1ab16d107993f17138ce172dcb414fa9d382b05e937e6467847008dff3bf801a
+# Nix fetchurl SRI of that hex (dest `nix hash convert --hash-algo sha256 --to sri`):
+# sha256-GrFtEHmT8XE4zhcty0FPqdOCsF6TfmRnhHAI3/O/gBo=
 {
   lib,
   pkgs,
@@ -33,9 +45,52 @@
   # nixpkgs lld (same store path as llvmPackages.lld). wasm32 rustc
   # execs the binary name `lld`. Not Python, GHC, or ShellCheck.
   lld,
+  stdenv,
+  fetchurl,
+  # Official dist rustc 1.101.0 unwrapped (host-gnu rust-std). Extra
+  # wasm32 rust-std is a compile-only rustlib tree joined as --sysroot.
+  rustc-unwrapped ? (
+    (import ../mail-host-rust.nix {
+      system = stdenv.hostPlatform.system;
+    }).callPackage
+      ../official-dist-rustc-1.101.0.nix
+      { }
+  ),
 }:
 
 let
+  wasmStdSrc =
+    if stdenv.hostPlatform.system != "x86_64-linux" then
+      throw "official dist rust-std 1.101.0 wasm32: wasm32-unknown-unknown tarball only (got ${stdenv.hostPlatform.system})"
+    else
+      fetchurl {
+        url = "https://static.rust-lang.org/dist/2026-12-24/rust-std-1.101.0-wasm32-unknown-unknown.tar.xz";
+        hash = "sha256-GrFtEHmT8XE4zhcty0FPqdOCsF6TfmRnhHAI3/O/gBo=";
+      };
+  # Extra wasm32 rust-std is a compile-only rustlib tree, not
+  # rustc-unwrapped.overrideAttrs (that names remaining rustc-1.101.0).
+  rustStdWasm = pkgs.runCommand "rust-std-wasm32-unknown-unknown-1.101.0" { } ''
+    mkdir -p "$out/lib/rustlib"
+    mkdir -p rust-std-wasm
+    tar -xf ${wasmStdSrc} -C rust-std-wasm
+    cp -a rust-std-wasm/rust-std-1.101.0-wasm32-unknown-unknown/rust-std-wasm32-unknown-unknown/lib/rustlib/wasm32-unknown-unknown \
+      "$out/lib/rustlib/"
+    if [ ! -d "$out/lib/rustlib/wasm32-unknown-unknown" ]; then
+      echo "official dist rust-std wasm32-unknown-unknown missing after install" >&2
+      exit 1
+    fi
+  '';
+  # Join dest rustc-unwrapped with extra wasm32 rustlib so
+  # CARGO_BUILD_TARGET=wasm32-unknown-unknown finds libcore. rustc
+  # --print cfg --target wasm32-unknown-unknown is not that path.
+  wasmSysroot = pkgs.symlinkJoin {
+    name = "surmount-rust-sysroot-wasm32";
+    paths = [
+      rustc-unwrapped
+      rustStdWasm
+    ];
+  };
+
   # wasm-bindgen-cli 0.2.130 from ./wasm-bindgen-cli.nix only.
   # buildWasmBindgenCli from the mail-host channel closes over that
   # channel's rustPlatform. Re-call it with this rustPlatform so the
@@ -174,9 +229,14 @@ in
   # buildTrunkPackage forwards this attrset to buildDepsOnly. That
   # derivation is splora-web-deps (the wasm-streams link). The trunk
   # derivation appends binaryen, trunk, and wasm-bindgen-cli onto this
-  # list; it does not replace it.
+  # list; it does not replace it. rustStdWasm is extra rustlib for
+  # CARGO_BUILD_TARGET only (UEFI analog rustStdUefi). Keep lld.
+  # One place only (lanzaboote-stub analog). Do not also set this in
+  # env: Nix stdenv forbids env overlapping derivation arguments.
+  CARGO_BUILD_RUSTFLAGS = "--sysroot ${wasmSysroot}";
   nativeBuildInputs = [
     lld
+    rustStdWasm
   ];
   wasm-bindgen-cli = wasmBindgenCli;
   passthru = {

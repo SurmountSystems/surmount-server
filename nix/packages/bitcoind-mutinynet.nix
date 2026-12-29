@@ -8,8 +8,8 @@
   lib,
 }:
 assert lib.assertMsg (
-  bitcoind.version == "32.1"
-) "bitcoind-mutinynet stays on Bitcoin Core 32.1 (got ${bitcoind.version})";
+  bitcoind.version == "32.2"
+) "bitcoind-mutinynet stays on Bitcoin Core 32.2 (got ${bitcoind.version})";
 bitcoind.overrideAttrs (old: {
   pname = "bitcoind-mutinynet";
   patches = (old.patches or [ ]) ++ [
@@ -19,6 +19,6 @@ bitcoind.overrideAttrs (old: {
   # and take hours. This package is the spacing change. Skip that suite.
   doCheck = false;
   meta = (old.meta or { }) // {
-    description = "Bitcoin Core 32.1 with mutinynet signet target spacing of 30 seconds";
+    description = "Bitcoin Core 32.2 with mutinynet signet target spacing of 30 seconds";
   };
 })

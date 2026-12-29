@@ -48,6 +48,26 @@
 # Named dest dest-eval token: cargo-llvm-cov-check-overlay-ok
 # Named dest dest-eval file: tests/cargo-llvm-cov-check-overlay.nix
 # This load does not nix build cargo-llvm-cov.
+# tests/splora-web-wasm32-std.nix is a required toToken load, not optionalToken.
+# dest-eval-contracts stays instantiate-only.
+# Named dest dest-eval token: splora-web-wasm32-std-ok
+# Named dest dest-eval file: tests/splora-web-wasm32-std.nix
+# This load does not nix build splora-web or dest dest-nix mail-vps.
+# tests/sshguard-check-overlay.nix is a required toToken load, not optionalToken.
+# dest-eval-contracts stays instantiate-only.
+# Named dest dest-eval token: sshguard-check-overlay-ok
+# Named dest dest-eval file: tests/sshguard-check-overlay.nix
+# This load does not nix build sshguard.
+# tests/bitcoind-32.2.nix is a required toToken load, not optionalToken.
+# dest-eval-contracts stays instantiate-only.
+# Named dest dest-eval token: bitcoind-32.2-ok
+# Named dest dest-eval file: tests/bitcoind-32.2.nix
+# This load does not nix build bitcoind.
+# tests/stalwart-rustversion-unit-graph.nix is a required toToken load, not optionalToken.
+# dest-eval-contracts stays instantiate-only.
+# Named dest dest-eval token: stalwart-rustversion-unit-graph-ok
+# Named dest dest-eval file: tests/stalwart-rustversion-unit-graph.nix
+# This load does not nix build stalwart-mail.
 # tests/fetchzip-fetchpatch-fod.nix is a required toToken load, not optionalToken.
 # dest-eval-contracts stays instantiate-only.
 # Named dest dest-eval token: fetchzip-fetchpatch-fod-ok
@@ -78,6 +98,14 @@
 # stalwart_cold_backup_tool_present
 # Named dest dest-eval token in tests/cargo-llvm-cov-check-overlay.nix:
 # cargo-llvm-cov-check-overlay-ok
+# Named dest dest-eval token in tests/splora-web-wasm32-std.nix:
+# splora-web-wasm32-std-ok
+# Named dest dest-eval token in tests/sshguard-check-overlay.nix:
+# sshguard-check-overlay-ok
+# Named dest dest-eval token in tests/bitcoind-32.2.nix:
+# bitcoind-32.2-ok
+# Named dest dest-eval token in tests/stalwart-rustversion-unit-graph.nix:
+# stalwart-rustversion-unit-graph-ok
 # Named dest dest-eval contracts in tests/nix-mount-preflight.nix:
 # nix_mount_preflight_ok_public_config_skips_when_no_nix
 # nix_mount_preflight_ok_rejects_bind_alias_fixture
@@ -336,6 +364,26 @@ let
   # dest-eval-contracts stays instantiate-only. This load does not nix
   # build cargo-llvm-cov.
   cargoLlvmCov = toToken (load ./cargo-llvm-cov-check-overlay.nix);
+  # Named dest dest-eval token: splora-web-wasm32-std-ok
+  # Named dest dest-eval file: tests/splora-web-wasm32-std.nix
+  # dest-eval-contracts stays instantiate-only. This load does not nix
+  # build splora-web and does not dest dest-nix mail-vps.
+  sploraWebWasm32Std = toToken (load ./splora-web-wasm32-std.nix);
+  # Named dest dest-eval token: sshguard-check-overlay-ok
+  # Named dest dest-eval file: tests/sshguard-check-overlay.nix
+  # dest-eval-contracts stays instantiate-only. This load does not nix
+  # build sshguard.
+  sshguardCheckOverlay = toToken (load ./sshguard-check-overlay.nix);
+  # Named dest dest-eval token: bitcoind-32.2-ok
+  # Named dest dest-eval file: tests/bitcoind-32.2.nix
+  # dest-eval-contracts stays instantiate-only. This load does not nix
+  # build bitcoind.
+  bitcoind322 = toToken (load ./bitcoind-32.2.nix);
+  # Named dest dest-eval token: stalwart-rustversion-unit-graph-ok
+  # Named dest dest-eval file: tests/stalwart-rustversion-unit-graph.nix
+  # dest-eval-contracts stays instantiate-only. This load does not nix
+  # build stalwart-mail.
+  stalwartRustversionUnitGraph = toToken (load ./stalwart-rustversion-unit-graph.nix);
   # Named dest dest-eval token: mail-vps-rustc-floor-pinned-drv-ok
   # Named dest dest-eval file: tests/mail-vps-rustc-floor-pinned-drv.nix
   # dest-eval-contracts stays instantiate-only. This load does not nix
@@ -473,6 +521,10 @@ let
     switchToConfigurationNgRust
     surmount1Modernize
     cargoLlvmCov
+    sploraWebWasm32Std
+    sshguardCheckOverlay
+    bitcoind322
+    stalwartRustversionUnitGraph
     mailVpsRustcFloor
     haServiceBackends
     haCertificatesDns

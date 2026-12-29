@@ -298,6 +298,25 @@
             "hash"
             "name"
           ];
+          # Lazy unoverlaid curl for wrapBoot needsPost. mkPkgsBare is
+          # import nixpkgs { inherit system; } with no Surmount overlays,
+          # so this curl and its fetchpatch use stock nixpkgs fetchers
+          # and cannot recurse into wrapBoot. Do not use prev.curlMinimal
+          # (libev fetchpatch cycle). Do not use i686 busybox (no wget
+          # applet; dest dest-full 2026-12-29 8:53 PM MT, 67 patch FODs).
+          # Do not interpolate prev.unzip, prev.patchutils, pkgs.curl, or
+          # prev.stdenv.bootstrapTools. Forced only when a needsPost FOD
+          # interpolates wrapBootCurl.
+          unoverlaidPkgs = mkPkgsBare "x86_64-linux";
+          wrapBootCurl = unoverlaidPkgs.curl;
+          wrapBootCacert = unoverlaidPkgs.cacert;
+          # fetchpatch postFetch needs lsdiff/filterdiff.
+          # Do not interpolate prev.patchutils (fetchpatch cycle).
+          # fetchpatch FODs use stdenv-spliced patchutils_0_3_3. Default
+          # unoverlaid patchutils is 0.3.4; filterdiff --clean keeps git
+          # headers (0005 dest dest-log 2026-12-29). Do not interpolate
+          # prev.patchutils.
+          wrapBootPatchutils = unoverlaidPkgs.patchutils_0_3_3;
           # Do not use lib.filterAttrs. That evaluates every attribute
           # value. fetchzip nativeBuildInputs includes glibcLocalesUtf8.
           # Forcing that while wrapping fetchzip infinite-recurses through
@@ -405,7 +424,7 @@
                     [ args.url ]
                   else
                     [ ];
-                sslCertFile = "${prev.cacert}/etc/ssl/certs/ca-bundle.crt";
+                sslCertFile = "${wrapBootCacert}/etc/ssl/certs/ca-bundle.crt";
                 drv =
                   if !needsPost then
                     boot (selectBootArgs args)
@@ -413,13 +432,20 @@
                     prev.stdenvNoCC.mkDerivation {
                       name = nameVal;
                       urls = urlList;
-                      outputHashMode = "recursive";
+                      # fetchpatch FODs are flat (libxslt 0005 dest dest-log
+                      # 2026-12-29 specified sha256-aXrO is a flat file
+                      # hash). fetchzip is recursive. Do not force recursive.
+                      outputHashMode =
+                        if recursiveHashVal || ((args.outputHashMode or "") == "recursive") then
+                          "recursive"
+                        else
+                          (args.outputHashMode or "flat");
                       outputHash = outputHashVal;
                       outputHashAlgo = outputHashAlgoVal;
                       preferLocalBuild = true;
                       postFetch = postFetchVal;
-                      unpack = true;
-                      recursiveHash = true;
+                      unpack = recursiveHashVal || ((args.outputHashMode or "") == "recursive");
+                      recursiveHash = recursiveHashVal || ((args.outputHashMode or "") == "recursive");
                       downloadToTemp = true;
                       SSL_CERT_FILE = sslCertFile;
                       # Do not pass args.nativeBuildInputs: that forces
@@ -428,7 +454,13 @@
                       # unzip CVE patches are fetchpatch, so wrapBoot
                       # needsPost plus unzip is infinite recursion
                       # (zstd source -> unzip -> fetchpatch -> unzip).
-                      nativeBuildInputs = [ ];
+                      # Unoverlaid nixpkgs curl (mkPkgsBare) puts curl on
+                      # PATH. TLS stays on. Do not pass
+                      # --no-check-certificate.
+                      nativeBuildInputs = [
+                        wrapBootCurl.bin
+                        wrapBootPatchutils
+                      ];
                       dontUnpack = true;
                       dontConfigure = true;
                       dontBuild = true;
@@ -440,16 +472,22 @@
                         curlBin="$(command -v curl || true)"
                         export SSL_CERT_FILE="${sslCertFile}"
                         if [ -z "$curlBin" ] || [ ! -x "$curlBin" ]; then
-                          echo "error: curl missing on PATH" >&2
+                          echo "error: wrapBoot unoverlaid curl missing on PATH" >&2
                           exit 1
                         fi
                         success=
+                        # googlesource ?format=TEXT is a glob. Unquoted
+                        # $urls plus nullglob yields zero URLs.
+                        set -f
                         for u in $urls; do
-                          if "$curlBin" --location --max-redirs 20 --retry 3 --fail --output "$downloadedFile" "$u"; then
+                          if "$curlBin" --location --max-redirs 20 --retry 3 --fail --cacert "$SSL_CERT_FILE" --output "$downloadedFile" "$u"; then
                             success=1
                             break
+                          else
+                            echo "error: wrapBoot curl exit $? for $u" >&2
                           fi
                         done
+                        set +f
                         if [ -z "$success" ]; then
                           echo "error: cannot download $name from any url" >&2
                           exit 1
@@ -563,6 +601,8 @@
         splora-web = self.packages.${system}.splora-web;
         # Wrapped Ookla CLI. Unfree allowlist is only ookla-speedtest.
         speedtest = self.packages.${system}.speedtest;
+        # Bitcoin Core 32.2 source pin. Mutinynet is a separate package.
+        bitcoind = self.packages.${system}.bitcoind;
         # Package set without the python3 throw. noHaskell wrap copies
         # qemu.ga and patchelfs with this set's runCommand/glibc.
         # Do not interpolate prev.qemu.ga or prev.glibc after python3
@@ -1028,9 +1068,13 @@
           # Flake-pinned just for GHA (`nix shell .#just -c just ci`) and local
           # bootstrap without a host just install.
           just = pkgs.just;
+          # Bitcoin Core 32.2 source pin. Stock doCheck stays.
+          bitcoind = pkgs.callPackage ./nix/packages/bitcoind.nix { };
           # Mutinynet-only bitcoind. Does not replace pkgs.bitcoind.
-          # testnet3 and testnet4 stay on the stock 32.1 package.
-          bitcoind-mutinynet = pkgs.callPackage ./nix/packages/bitcoind-mutinynet.nix { };
+          # testnet3 and testnet4 stay on the stock 32.2 package.
+          bitcoind-mutinynet = pkgs.callPackage ./nix/packages/bitcoind-mutinynet.nix {
+            bitcoind = self.packages.${system}.bitcoind;
+          };
           # Official Lean v4.37.1 linux x86_64 release. Not pkgs.lean4.
           surmount-lean4 = pkgs.callPackage ./nix/packages/lean4.nix { };
           # Crane source-build of lanzaboote lzbt-systemd on rustc 1.101.0.
