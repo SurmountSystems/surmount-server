@@ -6,8 +6,9 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use surmount_scram::{
-    AVAIL_FLOOR_KIB, Cfg, LogMode, Plan, Proc, is_hog, is_protected, log_plan, log_plan_now,
-    parse_meminfo, parse_status, plan_scram, read_snapshot, should_log_watch,
+    AVAIL_FLOOR_KIB, Cfg, DISK_CEILING_PCT, DiskUsage, LogMode, Plan, Proc, calc_used_pct, is_hog,
+    is_protected, log_plan, log_plan_now, parse_meminfo, parse_status, plan_scram, read_disk_usage,
+    read_snapshot, sample_disks, should_log_watch,
 };
 
 fn proc(pid: i32, uid: u32, rss_kib: u64, comm: &str) -> Proc {
@@ -102,6 +103,7 @@ fn grok_oss_and_tmux_never_in_kill_list() {
             proc(23, 1002, 60_000_000, "tmux: server"),
             proc(24, 1002, 10_000, "rustc"),
         ],
+        disks: vec![],
     };
     let plan = plan_scram(&snap, &cfg);
     assert_eq!(plan.pids, vec![24]);
@@ -116,6 +118,7 @@ fn idle_when_enough_ram() {
     let snap = surmount_scram::Snapshot {
         mem_available_kib: AVAIL_FLOOR_KIB + 1,
         procs: vec![proc(9, 1002, 80_000_000, "lean")],
+        disks: vec![],
     };
     assert_eq!(plan_scram(&snap, &cfg), Plan::default());
 }
@@ -131,6 +134,7 @@ fn pressure_kills_largest_hog_not_mail() {
             proc(12, 1002, 90_000_000, "lean"),
             proc(13, 30001, 5_000, "rustc"),
         ],
+        disks: vec![],
     };
     let plan = plan_scram(&snap, &cfg);
     assert_eq!(plan.pids, vec![12, 11, 13]);
@@ -144,6 +148,7 @@ fn empty_hog_list_still_requests_slice() {
     let snap = surmount_scram::Snapshot {
         mem_available_kib: 100,
         procs: vec![proc(1, 0, 1, "sshd")],
+        disks: vec![],
     };
     let plan = plan_scram(&snap, &cfg);
     assert!(plan.pids.is_empty());
@@ -207,6 +212,7 @@ fn kill_plan() -> Plan {
     Plan {
         pids: vec![24],
         slice: Some("user-1002.slice".into()),
+        tripped_disks: vec![],
     }
 }
 
@@ -214,6 +220,7 @@ fn transition_plan() -> Plan {
     Plan {
         pids: vec![12, 11],
         slice: Some("user-1002.slice".into()),
+        tripped_disks: vec![],
     }
 }
 
@@ -327,4 +334,227 @@ fn cli_exposes_avail_floor_poll_interval_and_log_idle() {
         help.contains("--log-idle"),
         "CLI must expose --log-idle, got {help}"
     );
+    assert!(
+        help.contains("--watch-disk"),
+        "CLI must expose --watch-disk, got {help}"
+    );
+    assert!(
+        help.contains("--disk-ceiling-pct"),
+        "CLI must expose --disk-ceiling-pct, got {help}"
+    );
+}
+
+fn disk(path: &str, total_gib: u64, avail_gib: u64) -> DiskUsage {
+    let gib = 1024u64 * 1024 * 1024;
+    let total_bytes = total_gib * gib;
+    let avail_bytes = avail_gib * gib;
+    DiskUsage {
+        path: PathBuf::from(path),
+        used_pct: calc_used_pct(total_bytes, avail_bytes),
+        avail_gib,
+        total_bytes,
+        avail_bytes,
+    }
+}
+
+#[test]
+fn calc_used_pct_handles_zero_boundaries_and_large_volumes() {
+    assert_eq!(calc_used_pct(0, 0), 0);
+    assert_eq!(calc_used_pct(0, 100), 0);
+    assert_eq!(calc_used_pct(100, 100), 0);
+    assert_eq!(calc_used_pct(100, 200), 0);
+    assert_eq!(calc_used_pct(1000, 101), 89);
+    assert_eq!(calc_used_pct(1000, 100), 90);
+    assert_eq!(calc_used_pct(1000, 50), 95);
+    assert_eq!(calc_used_pct(1000, 0), 100);
+    assert_eq!(calc_used_pct(u64::MAX, 0), 100);
+    assert_eq!(calc_used_pct(u64::MAX, u64::MAX), 0);
+}
+
+#[test]
+fn cfg_default_disk_guard_fields() {
+    let cfg = Cfg::default();
+    assert!(cfg.watch_disks.is_empty());
+    assert_eq!(cfg.disk_ceiling_pct, 90);
+    assert_eq!(DISK_CEILING_PCT, 90);
+}
+
+#[test]
+fn disk_trips_at_exact_ceiling_and_above_with_plentiful_ram() {
+    let cfg = cfg_uid(1002);
+    let exact = disk("/mnt/hdd", 100, 10); // 90% used
+    assert_eq!(exact.used_pct, 90);
+    let snap_exact = surmount_scram::Snapshot {
+        mem_available_kib: AVAIL_FLOOR_KIB * 4,
+        procs: vec![
+            proc(10, 0, 50_000_000, "stalwart-mail"),
+            proc(11, 1002, 10_000, "rustc"),
+            proc(12, 1002, 90_000_000, "lean"),
+        ],
+        disks: vec![exact.clone()],
+    };
+    let plan_exact = plan_scram(&snap_exact, &cfg);
+    assert!(!plan_exact.is_idle());
+    assert_eq!(plan_exact.pids, vec![12, 11]);
+    assert_eq!(plan_exact.slice.as_deref(), Some("user-1002.slice"));
+    assert_eq!(plan_exact.tripped_disks, vec![exact]);
+
+    let above = disk("/nix", 100, 4); // 96% used
+    assert_eq!(above.used_pct, 96);
+    let snap_above = surmount_scram::Snapshot {
+        mem_available_kib: AVAIL_FLOOR_KIB * 4,
+        procs: vec![proc(20, 30001, 5_000, "rustc")],
+        disks: vec![above.clone()],
+    };
+    let plan_above = plan_scram(&snap_above, &cfg);
+    assert!(!plan_above.is_idle());
+    assert_eq!(plan_above.pids, vec![20]);
+    assert_eq!(plan_above.tripped_disks, vec![above]);
+}
+
+#[test]
+fn disk_stays_idle_below_ceiling_with_plentiful_ram() {
+    let cfg = cfg_uid(1002);
+    let healthy = disk("/mnt/hdd", 100, 11); // 89% used
+    assert_eq!(healthy.used_pct, 89);
+    let snap = surmount_scram::Snapshot {
+        mem_available_kib: AVAIL_FLOOR_KIB * 4,
+        procs: vec![proc(12, 1002, 90_000_000, "lean")],
+        disks: vec![healthy],
+    };
+    let plan = plan_scram(&snap, &cfg);
+    assert_eq!(plan, Plan::default());
+    assert!(plan.is_idle());
+    let mut buf = Vec::new();
+    let wrote = log_plan(
+        &mut buf,
+        &cfg,
+        &plan,
+        snap.mem_available_kib,
+        LogMode::Watch { last: None },
+    )
+    .unwrap();
+    assert!(!wrote);
+    assert!(buf.is_empty());
+}
+
+#[test]
+fn multi_mount_trips_and_logs_offending_mount_usage_and_pids() {
+    let cfg = cfg_uid(1002);
+    let healthy = disk("/", 100, 60); // 40% used
+    let full = disk("/mnt/hdd", 1000, 40); // 96% used, 40 GiB avail
+    assert_eq!(healthy.used_pct, 40);
+    assert_eq!(full.used_pct, 96);
+    assert_eq!(full.avail_gib, 40);
+
+    let snap = surmount_scram::Snapshot {
+        mem_available_kib: AVAIL_FLOOR_KIB * 4,
+        procs: vec![
+            proc(31, 1002, 20_000, "rustc"),
+            proc(32, 1002, 80_000, "lake"),
+        ],
+        disks: vec![healthy, full.clone()],
+    };
+    let plan = plan_scram(&snap, &cfg);
+    assert_eq!(plan.pids, vec![32, 31]);
+    assert_eq!(plan.slice.as_deref(), Some("user-1002.slice"));
+    assert_eq!(plan.tripped_disks, vec![full]);
+
+    let mut buf = Vec::new();
+    let wrote = log_plan(
+        &mut buf,
+        &cfg,
+        &plan,
+        snap.mem_available_kib,
+        LogMode::Watch { last: None },
+    )
+    .unwrap();
+    assert!(wrote);
+    let line = String::from_utf8(buf).unwrap();
+    assert_eq!(line.lines().count(), 1, "expected one log line, got {line:?}");
+    assert!(line.contains("/mnt/hdd"), "must name tripped mount: {line}");
+    assert!(line.contains("96%"), "must include used_pct: {line}");
+    assert!(line.contains("40"), "must include avail_gib: {line}");
+    assert!(line.contains("[32, 31]"), "must include killed pids: {line}");
+    assert!(
+        line.contains("user-1002.slice"),
+        "must include slice: {line}"
+    );
+    assert!(
+        !line.contains("tripped_disks=[/ "),
+        "healthy mount must not appear in tripped_disks: {line}"
+    );
+}
+
+#[test]
+fn missing_or_unmounted_path_handled_cleanly_without_crashing() {
+    let dir = scratch();
+    let missing = dir.join("does-not-exist-mountpoint");
+
+    let err = read_disk_usage(&missing);
+    assert!(err.is_err(), "missing mountpoint must return Err");
+
+    let ok = read_disk_usage(&dir).expect("existing directory must succeed via statvfs");
+    assert_eq!(ok.path, dir);
+    assert!(ok.total_bytes > 0);
+    assert!(ok.used_pct <= 100);
+
+    let (disks, errs) = sample_disks(&[missing.clone(), dir.clone()]);
+    assert_eq!(disks.len(), 1);
+    assert_eq!(disks[0].path, dir);
+    assert_eq!(errs.len(), 1);
+    assert_eq!(errs[0].0, missing);
+
+    // End-to-end CLI check: --now with a missing mount and a valid mount
+    // against a fake proc tree with plenty of RAM and empty passwd warns on
+    // stderr and exits 0 without crashing.
+    let proc_dir = scratch();
+    fs::write(proc_dir.join("meminfo"), "MemAvailable:    99999999 kB\n").unwrap();
+    let passwd_file = scratch().join("passwd");
+    fs::write(&passwd_file, "").unwrap();
+
+    let out = bin()
+        .env("SURMOUNT_SCRAM_PROC", &proc_dir)
+        .env("SURMOUNT_SCRAM_PASSWD", &passwd_file)
+        .args([
+            "--now",
+            "--disk-ceiling-pct",
+            "100",
+            "--watch-disk",
+            missing.to_str().unwrap(),
+            "--watch-disk",
+            dir.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run surmount-scram --now");
+    assert!(
+        out.status.success(),
+        "missing mount must not crash CLI; status={:?} stderr={}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(missing.to_str().unwrap()),
+        "stderr must warn about missing path, got: {stderr}"
+    );
+    assert!(
+        stderr.contains("MemAvailable=99999999"),
+        "stderr must still emit plan line after warning, got: {stderr}"
+    );
+}
+
+#[test]
+fn cli_rejects_invalid_disk_ceiling_pct() {
+    for bad in ["0", "101", "256", "-1", "abc"] {
+        let out = bin()
+            .args(["--now", "--disk-ceiling-pct", bad])
+            .output()
+            .expect("run surmount-scram with bad --disk-ceiling-pct");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "--disk-ceiling-pct {bad} must fail with exit 2"
+        );
+    }
 }

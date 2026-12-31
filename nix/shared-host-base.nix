@@ -7,6 +7,78 @@
   pkgs,
   ...
 }:
+let
+  anthropicBlacklistDomains = [
+    # From horizon's /etc/hosts "MIKE ANTHROPIC BLACKLIST"
+    "anthropic.com"
+    "www.anthropic.com"
+    "api.anthropic.com"
+    "console.anthropic.com"
+    "docs.anthropic.com"
+    "support.anthropic.com"
+    "privacy.anthropic.com"
+    "s-cdn.anthropic.com"
+    "statsig.anthropic.com"
+    "sentry.anthropic.com"
+    "claude.ai"
+    "www.claude.ai"
+    "support.claude.com"
+    "api.claude.ai"
+    # Additional Anthropic/Claude endpoints
+    "claude.com"
+    "www.claude.com"
+    "platform.claude.com"
+    "console.claude.com"
+    "assets-proxy.anthropic.com"
+    "claudeusercontent.com"
+    "www.claudeusercontent.com"
+    "docs.claude.com"
+    "code.claude.com"
+  ];
+
+  # Verified 2026-12-30 against https://docs.claude.com/en/api/ip-addresses
+  # and ARIN RDAP (org Anthropic, PBC). Do not block 209.249.57.0/24 (ARIN
+  # lists Mitel Networks) or phased-out 34.162.x Google Cloud ranges.
+  anthropicIpv4Cidrs = [
+    "160.79.104.0/21" # ARIN NET-160-79-104-0-1, Anthropic; covers inbound 160.79.104.0/23
+    "153.61.208.0/20" # Anthropic outbound; ARIN AP-2440 Anthropic, PBC
+    "153.61.224.0/22" # Anthropic inbound; ARIN AP-2440 Anthropic, PBC
+    "216.73.216.0/22" # ARIN AWS-ANTHROPIC, org Anthropic, PBC
+  ];
+
+  anthropicIpv6Cidrs = [
+    "2607:6bc0::/48" # Anthropic inbound, announced by AS399358
+    "2607:6bc0:11::/48" # Announced by AS399358, ARIN ANTHROPIC-V6
+  ];
+
+  mkDropRule =
+    bin: cidr:
+    "while ${bin} -w -D OUTPUT -d ${cidr} -j DROP 2>/dev/null; do :; done; ${bin} -w -I OUTPUT 1 -d ${cidr} -j DROP";
+
+  mkStopRule =
+    bin: cidr: "while ${bin} -w -D OUTPUT -d ${cidr} -j DROP 2>/dev/null; do :; done || true";
+
+  anthropicExtraHosts = lib.concatStringsSep "\n" (
+    [ "# BEGIN ANTHROPIC BLACKLIST" ]
+    ++ lib.concatMap (d: [
+      "0.0.0.0 ${d}"
+      ":: ${d}"
+    ]) anthropicBlacklistDomains
+    ++ [ "# END ANTHROPIC BLACKLIST" ]
+  );
+
+  anthropicFirewallExtraCommands = lib.concatStringsSep "\n" (
+    [ "# SER-44: drop outbound traffic to Anthropic/Claude IP ranges." ]
+    ++ map (mkDropRule "iptables") anthropicIpv4Cidrs
+    ++ map (mkDropRule "ip6tables") anthropicIpv6Cidrs
+  );
+
+  anthropicFirewallExtraStopCommands = lib.concatStringsSep "\n" (
+    [ "# SER-44: remove Anthropic/Claude outbound drop rules on firewall stop." ]
+    ++ map (mkStopRule "iptables") anthropicIpv4Cidrs
+    ++ map (mkStopRule "ip6tables") anthropicIpv6Cidrs
+  );
+in
 {
   imports = [
     ./mail-vps-disable-toothspin.nix
@@ -117,4 +189,22 @@
     sysstat
     ripgrep
   ];
+
+  # SER-44: sinkhole Anthropic/Claude hostnames on surmount-1 (mail-vps) and
+  # surmount-2. No local wildcard DNS resolver runs on either host.
+  networking.extraHosts = lib.mkAfter anthropicExtraHosts;
+
+  # SER-44: drop outbound traffic to Anthropic/Claude IP ranges via iptables
+  # firewall extraCommands instead of networking.nftables.tables. Both hosts
+  # run the iptables (nf_tables) firewall backend today and nftables.service
+  # is inactive, so networking.nftables.tables would never be loaded. Gated on
+  # !config.networking.nftables.enable so nftables-only evals (such as
+  # t73-no-haskell-mail-host-closure) do not trip firewall-nftables.nix's
+  # assertion that extraCommands and extraStopCommands are empty.
+  networking.firewall.extraCommands = lib.mkIf (!config.networking.nftables.enable) (
+    lib.mkAfter anthropicFirewallExtraCommands
+  );
+  networking.firewall.extraStopCommands = lib.mkIf (!config.networking.nftables.enable) (
+    lib.mkAfter anthropicFirewallExtraStopCommands
+  );
 }

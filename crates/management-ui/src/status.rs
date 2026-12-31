@@ -1275,9 +1275,13 @@ mod tests {
         assert!(json["systems"].as_array().unwrap().len() >= 5);
     }
 
+    static HA_SNAPSHOT_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     /// Named contract: GET / calls the shipped handler and is 200 non-empty.
     #[tokio::test]
     async fn serve_systems_status_root_is_200_from_real_handler() {
+        let _guard = HA_SNAPSHOT_TEST_LOCK.lock().await;
+        install_ha_snapshot(None);
         let cfg = AppConfig::example_test();
         let payload = systems_status_from_config(&cfg);
         let resp = serve_systems_status(&cfg, "/", None);
@@ -1296,6 +1300,8 @@ mod tests {
     /// Named contract: JSON is the handler payload, not a hardcoded live blob.
     #[tokio::test]
     async fn serve_systems_status_json_matches_handler_payload() {
+        let _guard = HA_SNAPSHOT_TEST_LOCK.lock().await;
+        install_ha_snapshot(None);
         let cfg = AppConfig::example_test();
         let expected = serde_json::to_value(systems_status_from_config(&cfg)).unwrap();
         let resp = serve_systems_status(&cfg, "/status.json", None);
@@ -1851,6 +1857,7 @@ Id=sshd.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\n",
     /// Public HTML hides topology; HA fields stay on the admin surface.
     #[tokio::test]
     async fn status_renders_active_slot_and_epoch() {
+        let _guard = HA_SNAPSHOT_TEST_LOCK.lock().await;
         let cfg = AppConfig::example_test();
         let handle = start_ha_status(&cfg);
         handle.abort();
@@ -1912,6 +1919,7 @@ Id=sshd.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\n",
     /// Spec 10: admin JSON and HTML contain node, slot, epoch, lag, uptime, 24h availability.
     #[tokio::test]
     async fn status_reports_node_slot_epoch_lag_uptime() {
+        let _guard = HA_SNAPSHOT_TEST_LOCK.lock().await;
         let cfg = AppConfig::example_test();
         let now = unix_now();
         let samples = vec![ProbeSample {
@@ -1989,6 +1997,7 @@ Id=sshd.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\n",
     /// Spec 10: public HTML/JSON omit private onions, nodes, epochs, lag, private services.
     #[tokio::test]
     async fn status_public_surface_hides_private_topology() {
+        let _guard = HA_SNAPSHOT_TEST_LOCK.lock().await;
         let cfg = AppConfig::example_test();
         let mut snap = sample_ha_snapshot(unix_now());
         snap.services.push(HaServiceStatus {
@@ -2079,6 +2088,7 @@ Id=sshd.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\n",
     /// Spec 10: data older than 30 seconds is marked stale, not healthy.
     #[tokio::test]
     async fn status_marks_stale_snapshot() {
+        let _guard = HA_SNAPSHOT_TEST_LOCK.lock().await;
         let cfg = AppConfig::example_test();
         let now = unix_now();
         let mut snap = sample_ha_snapshot(now.saturating_sub(HA_STALE_AFTER_SECS + 1));

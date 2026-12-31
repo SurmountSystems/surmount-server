@@ -12,14 +12,16 @@ let
   inherit (lib) mkIf mkDefault;
   scram = "${pkgs.surmount-scram}/bin/surmount-scram";
   idleFlag = lib.optionalString cfg.scram.logIdle " --log-idle";
-  execStart = "${scram} --watch --avail-floor-gib ${toString cfg.scram.availFloorGiB} --poll-interval-secs ${toString cfg.scram.pollIntervalSecs}${idleFlag}";
+  diskCeilingFlag = " --disk-ceiling-pct ${toString cfg.scram.diskCeilingPct}";
+  watchDiskFlags = lib.concatMapStrings (p: " --watch-disk ${p}") cfg.scram.watchDisks;
+  execStart = "${scram} --watch --avail-floor-gib ${toString cfg.scram.availFloorGiB} --poll-interval-secs ${toString cfg.scram.pollIntervalSecs}${idleFlag}${diskCeilingFlag}${watchDiskFlags}";
 in
 {
   config = mkIf cfg.enable {
     environment.systemPackages = [ pkgs.surmount-scram ];
 
     systemd.services.surmount-scram = {
-      description = "Surmount scram: SIGKILL builder hogs when RAM is nearly gone";
+      description = "Surmount scram: SIGKILL builder hogs when RAM or disk is nearly gone";
       wantedBy = [ "multi-user.target" ];
       after = [ "local-fs.target" ];
       serviceConfig = {

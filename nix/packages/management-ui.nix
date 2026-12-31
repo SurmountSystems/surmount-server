@@ -23,7 +23,7 @@ let
     filter =
       path: type:
       (craneLib'.filterCargoSources path type)
-      || (builtins.match ".*\\.(html|css|js|svg|png|toml|json)$" path != null)
+      || (builtins.match ".*\\.(html|css|js|svg|png|toml|json|sql)$" path != null)
       # Extra-Host NIP-05 fixture: testdata/.../.well-known/nostr.json.
       # filterCargoSources drops dotdirs.
       || (type == "directory" && baseNameOf path == ".well-known");
@@ -48,6 +48,11 @@ craneLib'.buildPackage (
   commonArgs
   // {
     inherit cargoArtifacts;
+    # Run all unit tests and non-PostgreSQL integration tests with doCheck = true.
+    # heartwood_t7 and pg_datastore boot a live PostgreSQL 18 cluster via
+    # SURMOUNT_PG_BIN on dest; pkgs.postgresql_18 pulls Python into its build
+    # closure, which mail-vps forbids.
+    cargoTestExtraArgs = "--lib --bins --test ha_trust_fail_closed --test login_html_hygiene --test nip98_origin_and_replay --test onion_cleartext_x_real_ip --test onion_listener_vhost --test onion_reload --test onion_vhost_host";
     # reqwest rustls still loads the OS CA bundle inside Client::build.
     SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
     meta = {

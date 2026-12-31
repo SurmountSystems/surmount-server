@@ -2137,7 +2137,7 @@ mod tests {
         assert!(!cfg.onion_discovery.onion_location_enabled);
         assert!(!cfg.onion_discovery.alt_svc_enabled);
         let services = cfg.onion_discovery.lookup("services.example.test").unwrap();
-        assert_eq!(services.onion_scheme, "https");
+        assert_eq!(services.onion_scheme, "http");
     }
 
     /// Named contract: path set but missing material => hostname_missing (not invent).

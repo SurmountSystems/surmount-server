@@ -54,10 +54,15 @@ fn sqlite_is_not_the_product_store() {
         lib.contains("pub mod pg"),
         "lib.rs must export pub mod pg so the PostgreSQL 18 store is the library surface"
     );
-    std::env::set_var("SURMOUNT_STORAGE_BACKEND", "sqlite");
+    // SAFETY: integration test binary; env var is restored immediately below.
+    unsafe {
+        std::env::set_var("SURMOUNT_STORAGE_BACKEND", "sqlite");
+    }
     let pg = Pg18::boot();
     let _ = pg.psql("SELECT 1");
-    std::env::remove_var("SURMOUNT_STORAGE_BACKEND");
+    unsafe {
+        std::env::remove_var("SURMOUNT_STORAGE_BACKEND");
+    }
 }
 
 #[test]

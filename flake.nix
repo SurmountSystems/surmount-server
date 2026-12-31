@@ -636,7 +636,7 @@
             filter =
               path: type:
               (craneLib.filterCargoSources path type)
-              || (builtins.match ".*\\.(html|css|js|svg|png|toml|json|txt|md|sh|nix)$" path != null)
+              || (builtins.match ".*\\.(html|css|js|svg|png|toml|json|sql|txt|md|sh|nix)$" path != null)
               || (builtins.match ".*authorized_keys$" path != null)
               # Extra-Host NIP-05 fixture: testdata/.../.well-known/nostr.json.
               # filterCargoSources drops dotdirs.
@@ -650,7 +650,7 @@
             filter =
               path: type:
               (craneLib.filterCargoSources path type)
-              || (builtins.match ".*\\.(html|css|js|svg|png|toml|json|txt|md|sh|nix)$" path != null)
+              || (builtins.match ".*\\.(html|css|js|svg|png|toml|json|sql|txt|md|sh|nix)$" path != null)
               || (builtins.match ".*authorized_keys$" path != null)
               || (type == "directory" && baseNameOf path == ".well-known")
               || (type == "regular" && baseNameOf path == "justfile");

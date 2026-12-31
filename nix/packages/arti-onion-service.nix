@@ -102,6 +102,8 @@ let
   # ["tor-hsservice/restricted-discovery"] (stable on this tag).
   # onion-service-client is also a default feature; hsc stays experimental;
   # keymgr is a no-op flag kept because the spec names it.
+  # onion-service-cli-extra is required alongside hsc on 2.9.0 because
+  # cli_tests crate::util and the hsc ctor-migrate subcommand are gated on it.
   onionServiceFeatures = [
     "onion-service-service"
     "hs-pow-full"
@@ -109,6 +111,7 @@ let
     "onion-service-client"
     "hsc"
     "keymgr"
+    "onion-service-cli-extra"
   ];
 in
 assert lib.assertMsg (
@@ -138,11 +141,23 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   # Working around a bug in cargo that appears with cargo-auditable, see
   # https://github.com/rust-secure-code/cargo-auditable/issues/124.
+  # cargo-auditable 0.7.7 forwards arti's enabled feature names unqualified
+  # across the workspace when it runs cargo metadata: arti hsc ->
+  # experimental-api -> visibility. equix 0.8.2 hides its optional visibility
+  # dependency behind "dep:visibility", so it has no visibility feature and
+  # cargo metadata fails. Adding an empty `visibility = []` feature under
+  # [features] in crates/equix/Cargo.toml lets cargo metadata accept the name
+  # without enabling equix's visibility dependency or bucket-array. Audit of
+  # all 74 Arti crates found equix is the only collision.
   postPatch = ''
     substituteInPlace crates/arti/Cargo.toml \
       --replace-fail '"http"' '"dep:http"' \
       --replace-fail '"tokio-util"' '"dep:tokio-util"' \
       --replace-fail '"opentelemetry-appender-tracing",' ""
+    substituteInPlace crates/equix/Cargo.toml \
+      --replace-fail \
+        ${lib.escapeShellArg "\n[features]\n"} \
+        ${lib.escapeShellArg "\n[features]\nvisibility = []\n"}
   '';
 
   buildAndTestSubdir = "crates/arti";

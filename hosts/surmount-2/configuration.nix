@@ -38,6 +38,32 @@
       autoEnrollKeys.enable = false;
       package = pkgs.lzbt-systemd;
     };
+
+    # SER-46: targeted Linux 6.18.71 for CVE-2026-157840 (ConfusedTCP).
+    # Pinned nixpkgs ships linux_6_18 = 6.18.67; do not bump flake.lock for this.
+    # linuxPackages.kernel is the mainline.nix package. Its .override accepts
+    # argsOverride, which mainline.nix merges after it sets src, version and
+    # modDirVersion, so buildLinux runs again with 6.18.71 and regenerates
+    # configurePhase, preUnpack, postInstall and stripExclude with
+    # lib/modules/6.18.71. overrideAttrs only renamed the derivation and left
+    # modDirVersion 6.18.67 baked into those phases, which failed the build.
+    # The Surmount linuxPackages overlay (CONFIG_RUST unset, bpf_doc.py
+    # postPatch) is kept because it wraps the kernel with overrideAttrs.
+    boot.kernelPackages =
+      let
+        kernel = pkgs.linuxPackages.kernel.override (prevArgs: {
+          argsOverride = (prevArgs.argsOverride or { }) // {
+            version = "6.18.71";
+            modDirVersion = "6.18.71";
+            src = pkgs.fetchurl {
+              url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.xz";
+              hash = "sha256-0RyBFHxixeeUl6WyHFPhV8x2/8p2i2d/UthDNmSJZTY=";
+            };
+          };
+        });
+      in
+      pkgs.linuxPackages.extend (_final: _prev: { kernel = kernel; });
+
     # Lanzaboote's lzbt reads ${systemd.package}/lib/systemd/boot/efi/systemd-bootx64.efi
     # and installs it as the UEFI boot loader. The mail-host systemd overlay builds
     # systemd with -Dbootloader=disabled (bootloader=enabled needs pyelftools, and
@@ -268,6 +294,13 @@
         availFloorGiB = 32;
         logIdle = false;
         pollIntervalSecs = 1;
+        watchDisks = [
+          "/mnt/hdd"
+          "/nix"
+          "/"
+          "/tmp"
+        ];
+        diskCeilingPct = 90;
       };
     };
 

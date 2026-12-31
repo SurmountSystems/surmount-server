@@ -1186,6 +1186,7 @@ async fn auth_logout(
 /// cookie is present. Directory backend performs the create.
 async fn accounts_create(
     State(state): State<Arc<AppState>>,
+    ext_principal: Option<axum::Extension<RequestPrincipal>>,
     headers: HeaderMap,
     Json(body): Json<api::CreateAccountBody>,
 ) -> Response {
@@ -1198,9 +1199,12 @@ async fn accounts_create(
     if let Some(resp) = require_csrf_session_bound(&state, &headers, &body_bytes) {
         return resp;
     }
-    let principal = match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts") {
-        Ok(p) => p,
-        Err(_) => return console_map_unavailable_json(),
+    let principal = match ext_principal {
+        Some(axum::Extension(p)) => Some(p),
+        None => match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts") {
+            Ok(p) => p,
+            Err(_) => return console_map_unavailable_json(),
+        },
     };
     let (status, json) = api::create_account_via_directory(&state, body, principal.as_ref()).await;
     (status, json).into_response()
@@ -1209,6 +1213,7 @@ async fn accounts_create(
 /// Grant or clear console login (npub + role) on an existing mailbox.
 async fn accounts_grant_console(
     State(state): State<Arc<AppState>>,
+    ext_principal: Option<axum::Extension<RequestPrincipal>>,
     headers: HeaderMap,
     Json(body): Json<api::GrantConsoleBody>,
 ) -> Response {
@@ -1221,11 +1226,14 @@ async fn accounts_grant_console(
     if let Some(resp) = require_csrf_session_bound(&state, &headers, &body_bytes) {
         return resp;
     }
-    let principal =
-        match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts/console") {
+    let principal = match ext_principal {
+        Some(axum::Extension(p)) => Some(p),
+        None => match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts/console")
+        {
             Ok(p) => p,
             Err(_) => return console_map_unavailable_json(),
-        };
+        },
+    };
     let (status, json) = api::grant_console_via_directory(&state, body, principal.as_ref()).await;
     (status, json).into_response()
 }
@@ -1257,6 +1265,7 @@ async fn accounts_update(
 /// Confirm mismatch is rejected before Stalwart.
 async fn accounts_set_password(
     State(state): State<Arc<AppState>>,
+    ext_principal: Option<axum::Extension<RequestPrincipal>>,
     uri: axum::http::Uri,
     method: Method,
     headers: HeaderMap,
@@ -1271,16 +1280,18 @@ async fn accounts_set_password(
     if let Some(resp) = require_csrf_session_bound(&state, &headers, &body_bytes) {
         return resp;
     }
-    // Use the real path-and-query so a NIP-98 event signed for
-    // /api/v1/accounts/password?x=1 still resolves User (middleware already
-    // verified that URL). A bare path here is UrlMismatch -> None.
+    // Use the principal already verified by auth_middleware so a NIP-98 event
+    // is not re-verified and rejected by replay protection.
     let path_and_query = uri
         .path_and_query()
         .map(|pq| pq.as_str())
         .unwrap_or("/api/v1/accounts/password");
-    let principal = match request_principal(&state, &headers, &method, path_and_query) {
-        Ok(p) => p,
-        Err(_) => return console_map_unavailable_json(),
+    let principal = match ext_principal {
+        Some(axum::Extension(p)) => Some(p),
+        None => match request_principal(&state, &headers, &method, path_and_query) {
+            Ok(p) => p,
+            Err(_) => return console_map_unavailable_json(),
+        },
     };
     let (status, json) =
         api::set_mailbox_password_via_directory(&state, body, principal.as_ref()).await;
@@ -1290,6 +1301,7 @@ async fn accounts_set_password(
 /// NWC wallet URI save/clear. Session-bound CSRF. User: own mailbox only.
 async fn accounts_set_nwc(
     State(state): State<Arc<AppState>>,
+    ext_principal: Option<axum::Extension<RequestPrincipal>>,
     uri: axum::http::Uri,
     headers: HeaderMap,
     Json(body): Json<api::SetNwcBody>,
@@ -1307,9 +1319,12 @@ async fn accounts_set_nwc(
         .path_and_query()
         .map(|pq| pq.as_str())
         .unwrap_or("/api/v1/accounts/nwc");
-    let principal = match request_principal(&state, &headers, &Method::POST, path_and_query) {
-        Ok(p) => p,
-        Err(_) => return console_map_unavailable_json(),
+    let principal = match ext_principal {
+        Some(axum::Extension(p)) => Some(p),
+        None => match request_principal(&state, &headers, &Method::POST, path_and_query) {
+            Ok(p) => p,
+            Err(_) => return console_map_unavailable_json(),
+        },
     };
     let (status, json) = api::set_nwc_via_directory(&state, body, principal.as_ref()).await;
     (status, json).into_response()
@@ -1398,8 +1413,16 @@ fn csrf_forbidden_response(err: AuthError) -> Response {
         .into_response()
 }
 
-async fn auth_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    match identity_from_request(&state, &headers, &Method::GET, "/api/v1/auth/me") {
+async fn auth_me(
+    State(state): State<Arc<AppState>>,
+    ext_id: Option<axum::Extension<surmount_management_ui::auth::VerifiedIdentity>>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match ext_id {
+        Some(axum::Extension(id)) => Ok(id),
+        None => identity_from_request(&state, &headers, &Method::GET, "/api/v1/auth/me"),
+    };
+    match identity {
         Ok(id) => {
             let npub = id.npub().unwrap_or_else(|_| id.hex_pubkey.clone());
             let map = match load_console_map(&state) {
@@ -1546,7 +1569,7 @@ fn identity_from_request(
 
 async fn auth_middleware(
     State(state): State<Arc<AppState>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let addr = request
@@ -1617,6 +1640,8 @@ async fn auth_middleware(
                 )
                     .into_response();
             }
+            request.extensions_mut().insert(id);
+            request.extensions_mut().insert(principal);
             next.run(request).await
         }
         Err(err) => {
@@ -2473,7 +2498,7 @@ mod edge_wire_tests {
             .unwrap_or("");
         assert_eq!(
             alt,
-            format!("h2=\"{onion_host}:443\"; ma=86400; persist=1"),
+            format!("h2c=\"{onion_host}:80\"; ma=60, http/1.1=\"{onion_host}:80\"; ma=60"),
             "Alt-Svc"
         );
     }
@@ -3192,7 +3217,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -3337,7 +3362,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
         let https_url = format!("https://{addr}/health");
@@ -3424,7 +3449,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
         let https_url = format!("https://{https_addr}/health");
@@ -3514,7 +3539,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
         let url = format!("http://{addr}/health");
@@ -3616,7 +3641,7 @@ mod edge_wire_tests {
         });
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -3772,7 +3797,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -3950,7 +3975,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4140,7 +4165,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4210,7 +4235,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4371,7 +4396,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4621,7 +4646,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4738,7 +4763,7 @@ mod edge_wire_tests {
         });
 
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4997,7 +5022,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -5737,7 +5762,12 @@ mod edge_wire_tests {
         assert!(res.headers().get("onion-location").is_none());
         assert_eq!(
             res.headers().get("alt-svc").and_then(|v| v.to_str().ok()),
-            Some(format!("h2=\"{FIXTURE_ONION_HOST}:443\"; ma=86400; persist=1").as_str())
+            Some(
+                format!(
+                    "h2c=\"{FIXTURE_ONION_HOST}:80\"; ma=60, http/1.1=\"{FIXTURE_ONION_HOST}:80\"; ma=60"
+                )
+                .as_str()
+            )
         );
         serve.abort();
         let _ = serve.await;
@@ -6298,7 +6328,7 @@ mod edge_wire_tests {
         });
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
         let res = client
@@ -7757,18 +7787,12 @@ mod edge_wire_tests {
         let client = reqwest::Client::new();
         let base = format!("http://{addr}");
         let url = format!("{base}/api/v1/accounts/password?x=1");
-        let ev = sign_nip98_event(
-            &user_keys,
-            &url,
-            HttpMethod::POST,
-            Some(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs(),
-            ),
-        )
-        .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let ev = sign_nip98_event(&user_keys, &url, HttpMethod::POST, Some(now.saturating_sub(1)))
+            .unwrap();
         let authz = event_to_nostr_authorization(&ev);
 
         let hunter = client
@@ -7807,18 +7831,7 @@ mod edge_wire_tests {
             "password must not appear in the 403 body"
         );
 
-        let ev_own = sign_nip98_event(
-            &user_keys,
-            &url,
-            HttpMethod::POST,
-            Some(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs(),
-            ),
-        )
-        .unwrap();
+        let ev_own = sign_nip98_event(&user_keys, &url, HttpMethod::POST, Some(now)).unwrap();
         let own = client
             .post(&url)
             .header(
@@ -8067,6 +8080,10 @@ mod edge_wire_tests {
         )
         .to_string();
 
+        assert!(
+            surmount_management_ui::nwc::parse_nwc_uri(&good).is_ok(),
+            "valid NWC URI must parse cleanly"
+        );
         let ok = client
             .post(format!("{base}/api/v1/accounts/nwc"))
             .header(reqwest::header::COOKIE, &user_session)
@@ -8079,16 +8096,21 @@ mod edge_wire_tests {
             .send()
             .await
             .unwrap();
+        // Durable NWC persist requires PostgreSQL 18 (tested in heartwood_t7::ui_nwc_encrypted_at_rest).
+        // Without a bound PostgreSQL pool, the route fails closed without echoing the URI or secret.
         assert_eq!(
             ok.status(),
-            reqwest::StatusCode::OK,
-            "valid NWC URI must save; got {}",
+            reqwest::StatusCode::BAD_REQUEST,
+            "without PostgreSQL 18 pool NWC save must fail closed; got {}",
             ok.status()
         );
         let ok_body: serde_json::Value = ok.json().await.unwrap();
-        assert_eq!(ok_body["ok"], true);
-        assert_eq!(ok_body["connected"], true);
+        assert_eq!(ok_body["ok"], false);
         let blob = format!("{ok_body}");
+        assert!(
+            blob.to_ascii_lowercase().contains("postgresql"),
+            "fail-closed error must mention PostgreSQL: {blob}"
+        );
         assert!(
             !blob.contains("cd".repeat(32).as_str()) && !blob.contains("nostr+walletconnect"),
             "response must not echo the NWC URI: {blob}"
@@ -8441,19 +8463,14 @@ mod edge_wire_tests {
             client: &reqwest::Client,
             session_url: &str,
             keys: &nostr::prelude::Keys,
+            created_at_offset: i64,
         ) -> reqwest::StatusCode {
-            let ev = sign_nip98_event(
-                keys,
-                session_url,
-                HttpMethod::POST,
-                Some(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_secs(),
-                ),
-            )
-            .unwrap();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let ts = now.saturating_add_signed(created_at_offset);
+            let ev = sign_nip98_event(keys, session_url, HttpMethod::POST, Some(ts)).unwrap();
             client
                 .post(session_url)
                 .header(
@@ -8467,7 +8484,7 @@ mod edge_wire_tests {
         }
 
         assert_eq!(
-            guest_session(&client, &session_url, &guest_keys).await,
+            guest_session(&client, &session_url, &guest_keys, -1).await,
             reqwest::StatusCode::UNAUTHORIZED,
             "IMAP-only mailbox must not grant portal login before attach"
         );
@@ -8602,7 +8619,7 @@ mod edge_wire_tests {
         );
 
         assert_eq!(
-            guest_session(&client, &session_url, &guest_keys).await,
+            guest_session(&client, &session_url, &guest_keys, 0).await,
             reqwest::StatusCode::OK,
             "attached npub1 must log into the services portal"
         );

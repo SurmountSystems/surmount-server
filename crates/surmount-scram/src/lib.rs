@@ -1,15 +1,20 @@
-//! Last line of defense for the mail host: if RAM is almost gone, SIGKILL
-//! builder hogs (Lean/Lake/rustc/nixbld). Never mail, sshd, UI, et, grok-oss,
-//! tmux, or self.
+//! Last line of defense for the mail host: if RAM is almost gone or a watched
+//! disk reaches its usage ceiling, SIGKILL builder hogs (Lean/Lake/rustc/nixbld).
+//! Never mail, sshd, UI, et, grok-oss, tmux, or self.
 //!
-//! Threshold is **host** `MemAvailable`, not a process RSS target. Tests use
-//! a fake proc tree; they never signal live PIDs.
+//! Thresholds are **host** `MemAvailable` and filesystem `statvfs` usage, not a
+//! process RSS target. Tests use a fake proc tree; they never signal live PIDs.
 
+#[cfg(unix)]
+use std::ffi::CString;
 use std::fs;
 use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub const AVAIL_FLOOR_KIB: u64 = 16 * 1024 * 1024; // 16 GiB
+pub const DISK_CEILING_PCT: u8 = 90;
 pub const NIXBLD_UID_MIN: u32 = 30000;
 pub const NIXBLD_UID_MAX: u32 = 34999;
 
@@ -44,9 +49,19 @@ pub struct Proc {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiskUsage {
+    pub path: PathBuf,
+    pub used_pct: u8,
+    pub avail_gib: u64,
+    pub total_bytes: u64,
+    pub avail_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub mem_available_kib: u64,
     pub procs: Vec<Proc>,
+    pub disks: Vec<DiskUsage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +70,8 @@ pub struct Cfg {
     pub nixbuilder_uid: Option<u32>,
     pub poll_interval_secs: u64,
     pub log_idle: bool,
+    pub watch_disks: Vec<PathBuf>,
+    pub disk_ceiling_pct: u8,
 }
 
 impl Default for Cfg {
@@ -64,6 +81,8 @@ impl Default for Cfg {
             nixbuilder_uid: None,
             poll_interval_secs: 1,
             log_idle: false,
+            watch_disks: Vec::new(),
+            disk_ceiling_pct: DISK_CEILING_PCT,
         }
     }
 }
@@ -72,11 +91,12 @@ impl Default for Cfg {
 pub struct Plan {
     pub pids: Vec<i32>,
     pub slice: Option<String>,
+    pub tripped_disks: Vec<DiskUsage>,
 }
 
 impl Plan {
     pub fn is_idle(&self) -> bool {
-        self.pids.is_empty() && self.slice.is_none()
+        self.pids.is_empty() && self.slice.is_none() && self.tripped_disks.is_empty()
     }
 }
 
@@ -141,15 +161,93 @@ pub fn is_hog(p: &Proc, cfg: &Cfg) -> bool {
     (NIXBLD_UID_MIN..=NIXBLD_UID_MAX).contains(&p.uid)
 }
 
+pub fn calc_used_pct(total_bytes: u64, avail_bytes: u64) -> u8 {
+    if total_bytes == 0 || avail_bytes >= total_bytes {
+        return 0;
+    }
+    let used = u128::from(total_bytes - avail_bytes);
+    let total = u128::from(total_bytes);
+    let pct = used * 100 / total;
+    u8::try_from(pct.min(100)).unwrap_or(100)
+}
+
+#[cfg(unix)]
+pub fn read_disk_usage(path: &Path) -> io::Result<DiskUsage> {
+    const GIB_BYTES: u64 = 1024 * 1024 * 1024;
+    let c_path = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path contains interior NUL byte",
+        )
+    })?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: c_path is NUL-terminated and stat points to valid writable storage.
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: libc::statvfs succeeded and initialized stat.
+    let stat = unsafe { stat.assume_init() };
+    let frsize = if stat.f_frsize != 0 {
+        u128::from(stat.f_frsize)
+    } else {
+        u128::from(stat.f_bsize)
+    };
+    let total_u128 = u128::from(stat.f_blocks).saturating_mul(frsize);
+    let avail_u128 = u128::from(stat.f_bavail).saturating_mul(frsize);
+    let total_bytes = u64::try_from(total_u128).unwrap_or(u64::MAX);
+    let avail_bytes = u64::try_from(avail_u128).unwrap_or(u64::MAX);
+    let used_pct = calc_used_pct(total_bytes, avail_bytes);
+    let avail_gib = avail_bytes / GIB_BYTES;
+    Ok(DiskUsage {
+        path: path.to_path_buf(),
+        used_pct,
+        avail_gib,
+        total_bytes,
+        avail_bytes,
+    })
+}
+
+#[cfg(not(unix))]
+pub fn read_disk_usage(_path: &Path) -> io::Result<DiskUsage> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "statvfs is only supported on Unix",
+    ))
+}
+
+pub fn sample_disks(paths: &[PathBuf]) -> (Vec<DiskUsage>, Vec<(PathBuf, String)>) {
+    let mut disks = Vec::new();
+    let mut errs = Vec::new();
+    for path in paths {
+        match read_disk_usage(path) {
+            Ok(usage) => disks.push(usage),
+            Err(e) => errs.push((path.clone(), e.to_string())),
+        }
+    }
+    (disks, errs)
+}
+
 pub fn plan_scram(snap: &Snapshot, cfg: &Cfg) -> Plan {
-    if snap.mem_available_kib >= cfg.avail_floor_kib {
+    let ram_tripped = snap.mem_available_kib < cfg.avail_floor_kib;
+    let tripped_disks: Vec<DiskUsage> = snap
+        .disks
+        .iter()
+        .filter(|d| d.used_pct >= cfg.disk_ceiling_pct)
+        .cloned()
+        .collect();
+    if !ram_tripped && tripped_disks.is_empty() {
         return Plan::default();
     }
     let mut hogs: Vec<&Proc> = snap.procs.iter().filter(|p| is_hog(p, cfg)).collect();
     hogs.sort_by_key(|b| std::cmp::Reverse(b.rss_kib));
     let pids: Vec<i32> = hogs.iter().map(|p| p.pid).collect();
     let slice = cfg.nixbuilder_uid.map(|u| format!("user-{u}.slice"));
-    Plan { pids, slice }
+    Plan {
+        pids,
+        slice,
+        tripped_disks,
+    }
 }
 
 pub fn read_snapshot(proc_root: &Path, cfg: &Cfg) -> io::Result<Snapshot> {
@@ -163,6 +261,7 @@ pub fn read_snapshot(proc_root: &Path, cfg: &Cfg) -> io::Result<Snapshot> {
             return Ok(Snapshot {
                 mem_available_kib,
                 procs,
+                disks: Vec::new(),
             });
         }
         Err(e) => return Err(e),
@@ -184,6 +283,7 @@ pub fn read_snapshot(proc_root: &Path, cfg: &Cfg) -> io::Result<Snapshot> {
     Ok(Snapshot {
         mem_available_kib,
         procs,
+        disks: Vec::new(),
     })
 }
 
@@ -255,11 +355,35 @@ pub fn log_plan(
     if !should {
         return Ok(false);
     }
-    writeln!(
-        w,
-        "surmount-scram: MemAvailable={avail} KiB floor={} KiB pids={:?} slice={:?}",
-        cfg.avail_floor_kib, plan.pids, plan.slice
-    )?;
+    if plan.tripped_disks.is_empty() {
+        writeln!(
+            w,
+            "surmount-scram: MemAvailable={avail} KiB floor={} KiB pids={:?} slice={:?}",
+            cfg.avail_floor_kib, plan.pids, plan.slice
+        )?;
+    } else {
+        let disks: Vec<String> = plan
+            .tripped_disks
+            .iter()
+            .map(|d| {
+                format!(
+                    "{} {}% avail={}GiB",
+                    d.path.display(),
+                    d.used_pct,
+                    d.avail_gib
+                )
+            })
+            .collect();
+        writeln!(
+            w,
+            "surmount-scram: MemAvailable={avail} KiB floor={} KiB disk_ceiling={}% tripped_disks=[{}] pids={:?} slice={:?}",
+            cfg.avail_floor_kib,
+            cfg.disk_ceiling_pct,
+            disks.join(", "),
+            plan.pids,
+            plan.slice
+        )?;
+    }
     Ok(true)
 }
 

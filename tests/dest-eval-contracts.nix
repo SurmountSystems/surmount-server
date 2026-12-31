@@ -68,6 +68,10 @@
 # Named dest dest-eval token: stalwart-rustversion-unit-graph-ok
 # Named dest dest-eval file: tests/stalwart-rustversion-unit-graph.nix
 # This load does not nix build stalwart-mail.
+# Contract: no custom bash rustc wrapper, no NIX_LDFLAGS forcing
+# libjemalloc.so (DF_STATIC_TLS) onto proc-macros, rustc 1.101.0 overlay
+# floor, doCheck=true, JEMALLOC_OVERRIDE via tikv-jemalloc-sys. mill wrap
+# leftover strings fail dest dest-eval.
 # tests/fetchzip-fetchpatch-fod.nix is a required toToken load, not optionalToken.
 # dest-eval-contracts stays instantiate-only.
 # Named dest dest-eval token: fetchzip-fetchpatch-fod-ok
@@ -106,6 +110,9 @@
 # bitcoind-32.2-ok
 # Named dest dest-eval token in tests/stalwart-rustversion-unit-graph.nix:
 # stalwart-rustversion-unit-graph-ok
+# dest-eval-contracts still proves rustc 1.101.0 floor, doCheck=true,
+# no custom bash rustc wrapper, and no NIX_LDFLAGS forcing libjemalloc.so
+# onto proc-macros. mill wrap leftover strings fail dest dest-eval.
 # Named dest dest-eval contracts in tests/nix-mount-preflight.nix:
 # nix_mount_preflight_ok_public_config_skips_when_no_nix
 # nix_mount_preflight_ok_rejects_bind_alias_fixture
@@ -382,7 +389,11 @@ let
   # Named dest dest-eval token: stalwart-rustversion-unit-graph-ok
   # Named dest dest-eval file: tests/stalwart-rustversion-unit-graph.nix
   # dest-eval-contracts stays instantiate-only. This load does not nix
-  # build stalwart-mail.
+  # build stalwart-mail. Contract: no custom bash rustc wrapper,
+  # no NIX_LDFLAGS forcing libjemalloc.so (DF_STATIC_TLS) onto
+  # proc-macros, rustc 1.101.0 overlay floor, doCheck=true,
+  # JEMALLOC_OVERRIDE via tikv-jemalloc-sys. mill wrap leftover strings
+  # fail dest dest-eval.
   stalwartRustversionUnitGraph = toToken (load ./stalwart-rustversion-unit-graph.nix);
   # Named dest dest-eval token: mail-vps-rustc-floor-pinned-drv-ok
   # Named dest dest-eval file: tests/mail-vps-rustc-floor-pinned-drv.nix
@@ -486,6 +497,156 @@ let
   # nix/packages/vaultwarden.nix with { inherit lib; } (pin, not drv).
   # This load does not dest cargo and does not copy rsa_key.
   vaultwardenPg = toToken (load ./vaultwarden-pg.nix);
+  # SER-44: Anthropic/Claude egress block (hosts sinkhole + iptables OUTPUT DROP)
+  # on both mail-vps (surmount-1) and surmount-2. Instantiate-only.
+  # Named dest dest-eval token: anthropic-egress-block-ok
+  anthropicEgressBlock =
+    let
+      domains = [
+        "anthropic.com"
+        "www.anthropic.com"
+        "api.anthropic.com"
+        "console.anthropic.com"
+        "docs.anthropic.com"
+        "support.anthropic.com"
+        "privacy.anthropic.com"
+        "s-cdn.anthropic.com"
+        "statsig.anthropic.com"
+        "sentry.anthropic.com"
+        "claude.ai"
+        "www.claude.ai"
+        "support.claude.com"
+        "api.claude.ai"
+        "claude.com"
+        "www.claude.com"
+        "platform.claude.com"
+        "console.claude.com"
+        "assets-proxy.anthropic.com"
+        "claudeusercontent.com"
+        "www.claudeusercontent.com"
+        "docs.claude.com"
+        "code.claude.com"
+      ];
+      ipv4Cidrs = [
+        "160.79.104.0/21"
+        "153.61.208.0/20"
+        "153.61.224.0/22"
+        "216.73.216.0/22"
+      ];
+      ipv6Cidrs = [
+        "2607:6bc0::/48"
+        "2607:6bc0:11::/48"
+      ];
+      mkDropRule =
+        bin: cidr:
+        "while ${bin} -w -D OUTPUT -d ${cidr} -j DROP 2>/dev/null; do :; done; ${bin} -w -I OUTPUT 1 -d ${cidr} -j DROP";
+      mkStopRule =
+        bin: cidr: "while ${bin} -w -D OUTPUT -d ${cidr} -j DROP 2>/dev/null; do :; done || true";
+      expectedHostLines =
+        [
+          "# BEGIN ANTHROPIC BLACKLIST"
+          "# END ANTHROPIC BLACKLIST"
+        ]
+        ++ builtins.concatLists (
+          map (d: [
+            "0.0.0.0 ${d}"
+            ":: ${d}"
+          ]) domains
+        );
+      expectedFwRules =
+        map (mkDropRule "iptables") ipv4Cidrs ++ map (mkDropRule "ip6tables") ipv6Cidrs;
+      expectedStopRules =
+        map (mkStopRule "iptables") ipv4Cidrs ++ map (mkStopRule "ip6tables") ipv6Cidrs;
+      forbiddenCidrs = [
+        "209.249.57.0/24"
+        "34.162."
+      ];
+      checkHost =
+        hostName: cfg:
+        let
+          extraHosts = cfg.networking.extraHosts or "";
+          hostLines = builtins.filter builtins.isString (builtins.split "\n" extraHosts);
+          missingHosts = builtins.filter (line: !(builtins.elem line hostLines)) expectedHostLines;
+          fwEnable = cfg.networking.firewall.enable or false;
+          extraCommands = cfg.networking.firewall.extraCommands or "";
+          stopCommands = cfg.networking.firewall.extraStopCommands or "";
+          missingFw = builtins.filter (rule: !(hasInfix rule extraCommands)) expectedFwRules;
+          missingStop = builtins.filter (rule: !(hasInfix rule stopCommands)) expectedStopRules;
+          badCidrs = builtins.filter (cidr: hasInfix cidr extraCommands) forbiddenCidrs;
+        in
+        if fwEnable != true then
+          throw "anthropic-egress-block: ${hostName} networking.firewall.enable must be true"
+        else if missingHosts != [ ] then
+          throw (
+            "anthropic-egress-block: ${hostName} networking.extraHosts missing: "
+            + builtins.concatStringsSep ", " missingHosts
+          )
+        else if missingFw != [ ] then
+          throw (
+            "anthropic-egress-block: ${hostName} networking.firewall.extraCommands missing: "
+            + builtins.concatStringsSep " | " missingFw
+          )
+        else if missingStop != [ ] then
+          throw (
+            "anthropic-egress-block: ${hostName} networking.firewall.extraStopCommands missing: "
+            + builtins.concatStringsSep " | " missingStop
+          )
+        else if badCidrs != [ ] then
+          throw (
+            "anthropic-egress-block: ${hostName} extraCommands must not block: "
+            + builtins.concatStringsSep ", " badCidrs
+          )
+        else
+          true;
+      mailVpsOk = checkHost "mail-vps" flake.nixosConfigurations.mail-vps.config;
+      surmount2Ok = checkHost "surmount-2" flake.nixosConfigurations.surmount-2.config;
+    in
+    assert mailVpsOk;
+    assert surmount2Ok;
+    "anthropic-egress-block-ok";
+  # SER-46 contract: Linux 6.18.71 modDirVersion must be regenerated in the
+  # kernel derivation on both mail-vps (surmount-1) and surmount-2. This
+  # contract fails if the kernel override goes back to overrideAttrs or
+  # otherwise leaves 6.18.67 baked into the kernel derivation.
+  # Named dest dest-eval token: kernel-6.18.71-moddirversion-ok
+  kernel61871ModDirVersion =
+    let
+      checkHost =
+        hostName: cfg:
+        let
+          kernel = cfg.boot.kernelPackages.kernel;
+          version = kernel.version or null;
+          modDirVersion = kernel.modDirVersion or null;
+          passthruModDirVersion = kernel.passthru.modDirVersion or null;
+          drvText = builtins.toJSON kernel.drvAttrs;
+        in
+        if version != "6.18.71" then
+          throw (
+            "kernel-6.18.71-moddirversion: ${hostName} boot.kernelPackages.kernel.version must be 6.18.71, got "
+            + builtins.toJSON version
+          )
+        else if modDirVersion != "6.18.71" then
+          throw (
+            "kernel-6.18.71-moddirversion: ${hostName} boot.kernelPackages.kernel.modDirVersion must be 6.18.71, got "
+            + builtins.toJSON modDirVersion
+          )
+        else if passthruModDirVersion != "6.18.71" then
+          throw (
+            "kernel-6.18.71-moddirversion: ${hostName} boot.kernelPackages.kernel.passthru.modDirVersion must be 6.18.71, got "
+            + builtins.toJSON passthruModDirVersion
+          )
+        else if hasInfix "6.18.67" drvText then
+          throw "kernel-6.18.71-moddirversion: ${hostName} kernel .drv still contains 6.18.67"
+        else if !(hasInfix "lib/modules/6.18.71" drvText) then
+          throw "kernel-6.18.71-moddirversion: ${hostName} kernel .drv is missing lib/modules/6.18.71"
+        else
+          true;
+      mailVpsOk = checkHost "mail-vps" flake.nixosConfigurations.mail-vps.config;
+      surmount2Ok = checkHost "surmount-2" flake.nixosConfigurations.surmount-2.config;
+    in
+    assert mailVpsOk;
+    assert surmount2Ok;
+    "kernel-6.18.71-moddirversion-ok";
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -539,6 +700,8 @@ let
     sploraPgMetadata
     managementUiPg
     vaultwardenPg
+    anthropicEgressBlock
+    kernel61871ModDirVersion
   ];
   joined = builtins.concatStringsSep " " parts;
 in

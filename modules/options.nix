@@ -1513,6 +1513,26 @@ in
           Transition and kill still write. --now still writes one line.
         '';
       };
+      watchDisks = mkOption {
+        type = types.listOf types.str;
+        default = [
+          "/"
+          "/nix"
+          "/tmp"
+        ];
+        description = ''
+          Filesystem mountpoints monitored by surmount-scram. Default
+          [ "/" "/nix" "/tmp" ]. Dest (surmount-2) adds /mnt/hdd.
+        '';
+      };
+      diskCeilingPct = mkOption {
+        type = types.ints.between 1 100;
+        default = 90;
+        description = ''
+          Disk usage percent (1..100) at or above which surmount-scram
+          SIGKILLs builder hogs. Default 90.
+        '';
+      };
     };
 
     # Optional Lean/Lake compute. Default off. Same class of cgroup guards

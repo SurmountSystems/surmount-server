@@ -250,6 +250,7 @@ pub fn nwc_connected_on(pool: &PgPool, mailbox: &str) -> Result<bool, String> {
 /// contain the plaintext URI.
 pub fn save_nwc_uri(path: &Path, mailbox: &str, uri: &str) -> Result<(), String> {
     let _ = path;
+    let _ = parse_nwc_uri(uri)?;
     let pool = nwc_pg()?;
     save_nwc_uri_on(&pool, mailbox, uri)
 }
