@@ -1,11 +1,14 @@
 # Git flake eval of nixosConfigurations.surmount-2: the
-# surmount.busRelay.enable option exists and is false without host-local.
-# Quotes webhook-key as the default HMAC credential name, PostgreSQL
-# live store tables (bus.seen, bus.events, bus.dead, bus.dynamic_routes),
-# and per-host Ed25519 path. No systemd oneshot writes HMAC or Ed25519
-# when enable is false. git+file so gitignored host-local is not
-# imported. Never a path: flake of this checkout. Does not instantiate
-# the surmount-2 toplevel.
+# surmount.busRelay.enable option exists, defaults to false, and stays
+# false unless host-local-surmount-2 enables it (e.g., when
+# dest-eval-contracts runs from a staged path: flake with
+# host-local-surmount-2). Quotes webhook-key as the default HMAC
+# credential name, PostgreSQL live store tables (bus.seen, bus.events,
+# bus.dead, bus.dynamic_routes), and per-host Ed25519 path. No systemd
+# oneshot writes HMAC or Ed25519. When enable is false, the relay unit
+# must be absent; when host-local-surmount-2 legitimately enables it,
+# the relay unit must exist. Does not instantiate the surmount-2
+# toplevel.
 #
 #   nix --option builders '' --option max-jobs 0 eval --raw --file tests/bus-relay-surmount-2.nix
 #
@@ -28,12 +31,50 @@ let
     dynamic_routes = "bus.dynamic_routes";
   };
   keyDesc = toString (opts.surmount.busRelay.keyFile.description or "");
+  hostLocalPath = ./.. + "/host-local-surmount-2";
+  hasHostLocal = builtins.pathExists hostLocalPath;
+  flakeRoot = builtins.unsafeDiscardStringContext (toString (flake.outPath or ./..));
+  hostLocalPrefixes = [
+    (builtins.unsafeDiscardStringContext (toString hostLocalPath))
+    "${flakeRoot}/host-local-surmount-2"
+  ];
+  isHostLocalFile =
+    file:
+    let
+      s = builtins.unsafeDiscardStringContext (toString file);
+    in
+    builtins.any (
+      prefix:
+      s == prefix
+      || lib.hasPrefix (prefix + "/") s
+      || lib.hasPrefix (prefix + ":") s
+      || lib.hasPrefix (prefix + "#") s
+    ) hostLocalPrefixes;
+  enableDefs = opts.surmount.busRelay.enable.definitionsWithLocations or [ ];
+  defValue =
+    d:
+    let
+      v = d.value or null;
+    in
+    if builtins.isAttrs v && (v._type or null) == "override" then v.content else v;
+  nonHostLocalDefs = builtins.filter (d: !(isHostLocalFile (d.file or ""))) enableDefs;
+  nonHostLocalTrueDefs = builtins.filter (d: defValue d == true) nonHostLocalDefs;
+  allEnableDefsFromHostLocal = nonHostLocalDefs == [ ];
+  hostLocalEnabled =
+    cfg.surmount.busRelay.enable == true
+    && hasHostLocal
+    && enableDefs != [ ]
+    && allEnableDefsFromHostLocal;
 in
 if !(opts.surmount ? busRelay) then
   throw "nixosConfigurations.surmount-2 git flake eval: options.surmount.busRelay is missing (import bus-relay into the surmount-2 module list)"
 else if !(opts.surmount.busRelay ? enable) then
   throw "nixosConfigurations.surmount-2 git flake eval: options.surmount.busRelay.enable is missing"
-else if cfg.surmount.busRelay.enable != false then
+else if (opts.surmount.busRelay.enable.default or null) != false then
+  throw "nixosConfigurations.surmount-2 git flake eval: options.surmount.busRelay.enable.default must be false"
+else if nonHostLocalTrueDefs != [ ] then
+  throw "nixosConfigurations.surmount-2 git flake eval: config.surmount.busRelay.enable must not be set true outside host-local-surmount-2"
+else if cfg.surmount.busRelay.enable != false && !hostLocalEnabled then
   throw "nixosConfigurations.surmount-2 git flake eval: config.surmount.busRelay.enable must be false without host-local"
 else if !(opts.surmount.busRelay ? keyFile) then
   throw "nixosConfigurations.surmount-2 git flake eval: options.surmount.busRelay.keyFile is missing"
@@ -59,7 +100,9 @@ else if cfg.systemd.services ? surmount-bus-relay-init-key then
   throw "nixosConfigurations.surmount-2 git flake eval: no systemd oneshot may write HMAC on enable"
 else if cfg.systemd.services ? surmount-bus-relay-init-ed25519 then
   throw "nixosConfigurations.surmount-2 git flake eval: no systemd oneshot may write Ed25519 on enable"
-else if cfg.systemd.services ? surmount-bus-relay then
+else if !cfg.surmount.busRelay.enable && (cfg.systemd.services ? surmount-bus-relay) then
   throw "nixosConfigurations.surmount-2 git flake eval: relay unit must be absent when enable is false"
+else if hostLocalEnabled && !(cfg.systemd.services ? surmount-bus-relay) then
+  throw "nixosConfigurations.surmount-2 host-local eval: relay unit must exist when host-local-surmount-2 enables busRelay"
 else
   "bus-relay-surmount-2-ok webhook-key default HMAC"

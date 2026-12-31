@@ -772,22 +772,37 @@
             (
               { ... }:
               {
-                nixpkgs.overlays =
-                  (import ./nix/mail-host-overlays.nix {
-                    inherit
-                      surmountPins
-                      surmountTzdata
-                      surmountOverlay
-                      surmountNoHaskell
-                      glibcHeaderGenOverlay
-                      ;
-                    system = "x86_64-linux";
-                  })
-                  ++ [ fetchurlBootNativeBuildInputsOverlay ];
+                nixpkgs.overlays = import ./nix/mail-host-overlays.nix {
+                  inherit
+                    surmountPins
+                    surmountTzdata
+                    surmountOverlay
+                    surmountNoHaskell
+                    glibcHeaderGenOverlay
+                    ;
+                  system = "x86_64-linux";
+                };
               }
             )
           ]
-          ++ hostLocalModules;
+          ++ hostLocalModules
+          ++ [
+            (
+              { lib, ... }:
+              {
+                # Mirror surmount-2: apply fetchurlBootNativeBuildInputsOverlay
+                # and surmountDestPkgsWrap after mail-host overlays and
+                # host-local so glibc surmount-glibc-gen-as-const, p11-kit,
+                # fetchgit/fetchFromGitHub, nix-prefetch-git, maturin,
+                # kmodigest/linux, switch-to-configuration(-ng), splora-web,
+                # and surmount-deploy-host stay on official-dist 1.101.0.
+                nixpkgs.overlays = lib.mkAfter [
+                  fetchurlBootNativeBuildInputsOverlay
+                  surmountDestPkgsWrap
+                ];
+              }
+            )
+          ];
         };
 
         surmount-mail = self.nixosConfigurations.mail-vps;
@@ -1911,10 +1926,15 @@
           # wraps is pinned. Host-local services (qemu-ga, splora) are in
           # the graph when the flake source has host-local: the deploy
           # pipeline builds this check from the staged path: flake.
+          # Use pkgsRustFloor.cargo (mail-host-rust callPackage official-dist
+          # cargo 1.101.0, 5cwbq9p2) matching the other four pkgsRustFloor
+          # roots, tests/mail-vps-rustc-floor-pinned-drv.nix, and the
+          # mail-vps / surmount-2 overlays (officialDistCargo is mkPkgsBare
+          # callPackage 6p0dc7id for horizon packages.*).
           rustcFloorBuildGraphPins = [
             pkgsRustFloor.rustc-unwrapped
             pkgsRustFloor.rustc
-            officialDistCargo
+            pkgsRustFloor.cargo
             pkgsRustFloor.clippy
             pkgsRustFloor.rustfmt
           ];

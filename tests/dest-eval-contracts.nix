@@ -647,6 +647,49 @@ let
     assert mailVpsOk;
     assert surmount2Ok;
     "kernel-6.18.71-moddirversion-ok";
+  # Pure-Nix automated storage hygiene contract on both mail-vps (surmount-1)
+  # and surmount-2: automatic daily GC (>14d), automatic store optimisation,
+  # min-free >= 100 GiB, and max-free >= min-free. Instantiate-only.
+  # Named dest dest-eval token: storage-hygiene-ok
+  storageHygiene =
+    let
+      minFreeFloor = 100 * 1024 * 1024 * 1024;
+      checkHost =
+        hostName: cfg:
+        let
+          gcAuto = cfg.nix.gc.automatic or false;
+          gcOptions = cfg.nix.gc.options or "";
+          optimiseAuto = cfg.nix.optimise.automatic or false;
+          minFree = cfg.nix.settings.min-free or null;
+          maxFree = cfg.nix.settings.max-free or null;
+        in
+        if gcAuto != true then
+          throw "storage-hygiene: ${hostName} nix.gc.automatic must be true"
+        else if !(hasInfix "--delete-older-than 14d" gcOptions) then
+          throw (
+            "storage-hygiene: ${hostName} nix.gc.options must contain --delete-older-than 14d, got "
+            + builtins.toJSON gcOptions
+          )
+        else if optimiseAuto != true then
+          throw "storage-hygiene: ${hostName} nix.optimise.automatic must be true"
+        else if !(builtins.isInt minFree) || minFree < minFreeFloor then
+          throw (
+            "storage-hygiene: ${hostName} nix.settings.min-free must be >= ${toString minFreeFloor} (100 GiB), got "
+            + builtins.toJSON minFree
+          )
+        else if !(builtins.isInt maxFree) || maxFree < minFree then
+          throw (
+            "storage-hygiene: ${hostName} nix.settings.max-free must be >= nix.settings.min-free (${toString minFree}), got "
+            + builtins.toJSON maxFree
+          )
+        else
+          true;
+      mailVpsOk = checkHost "mail-vps" flake.nixosConfigurations.mail-vps.config;
+      surmount2Ok = checkHost "surmount-2" flake.nixosConfigurations.surmount-2.config;
+    in
+    assert mailVpsOk;
+    assert surmount2Ok;
+    "storage-hygiene-ok";
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -702,6 +745,7 @@ let
     vaultwardenPg
     anthropicEgressBlock
     kernel61871ModDirVersion
+    storageHygiene
   ];
   joined = builtins.concatStringsSep " " parts;
 in

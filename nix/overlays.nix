@@ -5773,45 +5773,62 @@ let
     }
     // lib.optionalAttrs (prev ? surmount-deploy-host) {
       # Flake packages.surmount-deploy-host is mkPkgsBare: wrap PATH
-      # cargo is unpinned 6p0dc7id, builder git is rustc-wrapper-1.99.1.
-      # Rebuild with overlay git, overlay rustPlatform, and
-      # mail-host-rust callPackage cargo. pkgsRust must match: the
-      # crate joins rust-toolchain from pkgsRust.rustc plus pkgs.clippy.
+      # cargo is unpinned 6p0dc7id, builder git is rustc-wrapper-1.99.1,
+      # and wrap PATH systemd/util-linux/curl/rsync came from unoverlaid
+      # mkPkgsBare (p11-kit pjsf2qp5, xmlto, kbd, systemtap, gnulib,
+      # python3 uv-build/ast-serialize -> maturin -> rustc-wrapper-1.99.1).
+      # Use overlaid final pkgs (no mkPkgsBare / surmountQemuGaSrc) and
+      # redirect only official-dist-cargo-1.101.0.nix to mailHostRust so
+      # horizonCargo keeps the pinned 1.101.0 cargo identity (5cwbq9p2).
       surmount-deploy-host =
-        let
-          mailRustPkgs = (prev.surmountQemuGaSrc or prev) // {
-            inherit
-              cargo
-              rustc
-              rustc-unwrapped
-              rustc-wrapper
-              clippy
-              rustfmt
-              cargo-auditable
-              cargo-auditable-cargo-wrapper
-              ;
-            rustPlatform = rustPlatformMail;
-            callPackage = mailHostRust.callPackage;
+        if !(prev.surmount-deploy-host ? override) then
+          prev.surmount-deploy-host
+        else
+          let
+            mailDeployPkgs = final // {
+              inherit
+                cargo
+                rustc
+                rustc-unwrapped
+                rustc-wrapper
+                clippy
+                rustfmt
+                cargo-auditable
+                cargo-auditable-cargo-wrapper
+                ;
+              rustPlatform = rustPlatformMail;
+              systemd = systemdOverlaid;
+              callPackage =
+                path: args:
+                if builtins.baseNameOf (toString path) == "official-dist-cargo-1.101.0.nix" then
+                  mailHostRust.callPackage path args
+                else
+                  final.callPackage path args;
+            };
+          in
+          prev.surmount-deploy-host.override {
+            git = final.git;
+            pkgs = mailDeployPkgs;
+            pkgsRust = mailDeployPkgs;
+            pkg-config = final.pkg-config;
+            # Overlay nix is the 2.36.0 binary tarball (no functional tests).
+            # mkPkgsBare nix_2_36 closed over nix-functional-tests git
+            # rustc-wrapper-1.99.1.
+            deployHostNix = final.nix;
           };
-        in
-        prev.surmount-deploy-host.override {
-          git = final.git;
-          pkgs = mailRustPkgs;
-          pkgsRust = mailRustPkgs;
-          # Overlay nix is the 2.36.0 binary tarball (no functional tests).
-          # mkPkgsBare nix_2_36 closed over nix-functional-tests git
-          # rustc-wrapper-1.99.1.
-          deployHostNix = final.nix;
-        };
     }
     // lib.optionalAttrs (prev ? artiOnionService) {
       # flake packages.arti-onion-service is mkPkgsBare.makeRustPlatform
       # plus pkgsRust rustc/cargo, so auditable-cargo closed over host
       # cargo-auditable (rustc-wrapper-1.99.1). Rebuild on rustPlatformMail
       # so arti uses overlay cargo-auditable (wrap 1.101.0).
-      artiOnionService = prev.artiOnionService.override {
-        rustPlatform = rustPlatformMail;
-      };
+      artiOnionService =
+        if !(prev.artiOnionService ? override) then
+          prev.artiOnionService
+        else
+          prev.artiOnionService.override {
+            rustPlatform = rustPlatformMail;
+          };
     }
     // lib.optionalAttrs (prev ? splora-web) {
       # flake packages.splora-web is mkPkgsBare.makeRustPlatform plus
@@ -5821,14 +5838,17 @@ let
       # Rebuild on rustPlatformMail (wrap 1.101.0) and pin
       # nativeBuildInputs onto overlay wasm-bindgen-cli.
       splora-web =
-        (prev.splora-web.override {
-          rustPlatform = rustPlatformMail;
-        }).overrideAttrs
-          (old: {
-            nativeBuildInputs = builtins.map (
-              p: if (p.pname or "") == "wasm-bindgen-cli" then wasm-bindgen-cli else p
-            ) (old.nativeBuildInputs or [ ]);
-          });
+        if !(prev.splora-web ? override) then
+          prev.splora-web
+        else
+          (prev.splora-web.override {
+            rustPlatform = rustPlatformMail;
+          }).overrideAttrs
+            (old: {
+              nativeBuildInputs = builtins.map (
+                p: if (p.pname or "") == "wasm-bindgen-cli" then wasm-bindgen-cli else p
+              ) (old.nativeBuildInputs or [ ]);
+            });
     }
     // lib.optionalAttrs (lzbtSystemdOverlay != null) {
       inherit lzbt;
@@ -5840,10 +5860,14 @@ let
       # (1.3.2). callPackage auto-fills rustPlatform from mkPkgsBare
       # (1.99.1). Wrap rustPlatformMail. prev.stalwart-mail-v1 closed
       # over unoverlaid aws-lc. Pass overlay aws-lc. Do not edit T6.
-      stalwart-mail-v1 = prev.stalwart-mail-v1.override {
-        rustPlatform = rustPlatformMail;
-        inherit aws-lc;
-      };
+      stalwart-mail-v1 =
+        if !(prev.stalwart-mail-v1 ? override) then
+          prev.stalwart-mail-v1
+        else
+          prev.stalwart-mail-v1.override {
+            rustPlatform = rustPlatformMail;
+            inherit aws-lc;
+          };
     }
     // (import ./pcsclite-service-overlay.nix final prev);
 
@@ -6517,10 +6541,86 @@ let
         }
       );
     }
+    // lib.optionalAttrs (prev ? surmount-deploy-host) {
+      # Retarget surmount-deploy-host wrap PATH (systemd, util-linux,
+      # rsync, jq, gnutar, bash, coreutils, gnused, gnugrep, curl) onto
+      # overlaid dest packages instead of unoverlaid mkPkgsBare
+      # (surmountQemuGaSrc), while keeping horizonCargo on
+      # mailHostRust.callPackage official-dist 1.101.0 (5cwbq9p2).
+      surmount-deploy-host =
+        if !(prev.surmount-deploy-host ? override) then
+          prev.surmount-deploy-host
+        else
+          let
+            destDeployPkgs =
+              final
+              // {
+                inherit
+                  cargo
+                  rustc
+                  rustc-unwrapped
+                  clippy
+                  rustfmt
+                  cargo-auditable
+                  ;
+                rustc-wrapper = rustc;
+                rustPlatform = rustPlatformDestWithMaturin;
+                systemd = systemdOverlaid;
+                callPackage =
+                  path: args:
+                  if builtins.baseNameOf (toString path) == "official-dist-cargo-1.101.0.nix" then
+                    mailHostRust.callPackage path args
+                  else
+                    final.callPackage path args;
+              }
+              // lib.optionalAttrs (utilLinuxOverlaid != null) {
+                util-linux = utilLinuxOverlaid;
+              };
+          in
+          prev.surmount-deploy-host.override {
+            git = final.git;
+            pkgs = destDeployPkgs;
+            pkgsRust = pkgsRustDest;
+            pkg-config = final.pkg-config;
+            deployHostNix = final.nix;
+          };
+    }
+    // lib.optionalAttrs (prev ? splora-web) {
+      # Retarget splora-web (on mail-vps management-ui) onto dest
+      # rustPlatformDestWithMaturin and dest-wrapped trunk so
+      # pkgsSploraWeb trunk does not pull mailHostRust nix-prefetch-git
+      # 1786q0bk / git-minimal srq3p946 (rustc-wrapper-1.100.1).
+      splora-web =
+        if !(prev.splora-web ? override) then
+          prev.splora-web
+        else
+          let
+            trunkWrapped =
+              if prev ? trunk && prev.trunk ? override then
+                prev.trunk.override { rustPlatform = rustPlatformDestWithMaturin; }
+              else
+                null;
+            wasmBindgenWrapped = if prev ? wasm-bindgen-cli then prev.wasm-bindgen-cli else null;
+          in
+          (prev.splora-web.override {
+            rustPlatform = rustPlatformDestWithMaturin;
+          }).overrideAttrs
+            (old: {
+              nativeBuildInputs = builtins.map (
+                p:
+                if trunkWrapped != null && (p.pname or "") == "trunk" then
+                  trunkWrapped
+                else if wasmBindgenWrapped != null && (p.pname or "") == "wasm-bindgen-cli" then
+                  wasmBindgenWrapped
+                else
+                  p
+              ) (old.nativeBuildInputs or [ ]);
+            });
+    }
     // lib.optionalAttrs (prev ? pythonPackagesExtensions) {
       # Extend python package overrides. Do not rebind python3 /
-      # python3Packages / python. uv-build maturin-build-hook uses
-      # dest rustPlatformDestWithMaturin.
+      # python3Packages / python. uv-build and ast-serialize
+      # maturin-build-hook use dest rustPlatformDestWithMaturin.
       pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
         (
           _pyfinal: pyprev:
@@ -6528,6 +6628,18 @@ let
             uv-build = pyprev.uv-build.override {
               rustPlatform = rustPlatformDestWithMaturin;
             };
+          }
+          // lib.optionalAttrs (pyprev ? ast-serialize) {
+            ast-serialize =
+              if !(pyprev.ast-serialize ? override) then
+                pyprev.ast-serialize
+              else
+                pyprev.ast-serialize.override (
+                  old:
+                  lib.optionalAttrs (old ? rustPlatform) {
+                    rustPlatform = rustPlatformDestWithMaturin;
+                  }
+                );
           }
         )
       ];

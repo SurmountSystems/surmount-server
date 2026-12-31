@@ -165,7 +165,21 @@ in
       "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
       "surmount-builder-1:2wSqYlhUy5k5Sd7qixG6sHxkOt6CU3IIL8Ty3ZKC01I="
     ];
+    # Automated storage hygiene: keep at least 100 GiB free and collect
+    # up to 250 GiB free when triggered. Plain (non-force) min-free so
+    # modules/ha-resources.nix mkForce still wins on surmount-2 when HA
+    # resources are enabled, while mail-vps and base surmount-2 get 100 GiB.
+    min-free = 100 * 1024 * 1024 * 1024;
+    max-free = 250 * 1024 * 1024 * 1024;
   };
+
+  nix.gc = {
+    automatic = true;
+    dates = "daily";
+    options = "--delete-older-than 14d";
+  };
+
+  nix.optimise.automatic = true;
 
   nixpkgs.config.allowUnfree = false;
 
