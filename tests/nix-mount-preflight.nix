@@ -18,6 +18,7 @@ let
   lib = flake.inputs.nixpkgs.lib;
   dest = flake.nixosConfigurations.surmount-2;
   destFs = dest.config.fileSystems;
+  hasHostLocal = builtins.pathExists (./.. + "/host-local-surmount-2");
 
   # Synthetic. Distinct from dest live /mnt/hdd UUID and from each other.
   hddUuid = "00000000-0000-4000-a000-000000000002";
@@ -64,8 +65,8 @@ let
   bindFixture = dest.extendModules {
     modules = [
       {
-        fileSystems."/mnt/hdd" = hddFs;
-        fileSystems."/nix" = nixBind;
+        fileSystems."/mnt/hdd" = lib.mkForce hddFs;
+        fileSystems."/nix" = lib.mkForce nixBind;
       }
     ];
   };
@@ -73,8 +74,8 @@ let
   dedicatedFixture = dest.extendModules {
     modules = [
       {
-        fileSystems."/mnt/hdd" = hddFs;
-        fileSystems."/nix" = nixDedicated;
+        fileSystems."/mnt/hdd" = lib.mkForce hddFs;
+        fileSystems."/nix" = lib.mkForce nixDedicated;
       }
     ];
   };
@@ -90,8 +91,33 @@ let
   ) dedicatedFailed;
 
   nix_mount_preflight_ok_public_config_skips_when_no_nix =
-    if destFs ? "/nix" then
-      throw "nix-mount-preflight: public dest without host-local must not have /nix"
+    if !hasHostLocal then
+      if destFs ? "/nix" then
+        throw "nix-mount-preflight: public dest without host-local must not have /nix"
+      else
+        true
+    else if destFs ? "/nix" then
+      let
+        nix = destFs."/nix";
+        rootDev = destFs."/".device or "";
+        hddDev = destFs."/mnt/hdd".device or "";
+        nixDev = nix.device or "";
+      in
+      assert refuseBindAlias "host-local dest" destFs;
+      if (nix.fsType or "") != "ext4" then
+        throw "nix-mount-preflight: host-local dest /nix fsType must be ext4"
+      else if !(nix.neededForBoot or false) then
+        throw "nix-mount-preflight: host-local dest /nix neededForBoot must be true"
+      else if lib.elem "bind" (nix.options or [ ]) then
+        throw "nix-mount-preflight: host-local dest /nix must not be a bind"
+      else if (nix.depends or [ ]) == [ "/mnt/hdd" ] then
+        throw "nix-mount-preflight: host-local dest /nix must not depend on /mnt/hdd"
+      else if nixDev == rootDev then
+        throw "nix-mount-preflight: host-local dest /nix device must differ from /"
+      else if nixDev == hddDev then
+        throw "nix-mount-preflight: host-local dest /nix device must differ from /mnt/hdd"
+      else
+        true
     else
       true;
 

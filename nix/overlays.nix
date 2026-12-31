@@ -4549,44 +4549,45 @@ let
       # Stock qemu.ga 11.1.2 nativeBuildInputs include python3 (quoted
       # a349d4b3). final.python3 throws. prev.qemu.ga is still
       # self.callPackage, so interpolating it evaluates the throw.
-      # Copy channel qemu.ga from prev.surmountQemuGaSrc (a package set
-      # without the python3 throw). prev.runCommand uses prev.stdenv
-      # which still evaluates unfixed glibc. Use the src set's
-      # runCommand, patchelf, and runtime libs. Wrap so t73b walks
-      # those, not qemu's python3. Do not use autoPatchelfHook.
+      # Copy qemu.ga from prev.surmountQemuGaSrc extended with
+      # destPkgsWrapOverlay (no python3 throw, official-dist rustc 1.101.0)
+      # with toolsOnly + guestAgentSupport + enableDocs = false so
+      # unoverlaid mkPkgsBare rustc 1.99.1 derivations do not leak into
+      # mail-vps. prev.runCommand uses prev.stdenv which still evaluates
+      # unfixed glibc. Use srcPkgs.runCommand with srcPkgsWrapped patchelf
+      # and runtime libs. Wrap so t73b walks those, not qemu's python3.
+      # Do not use autoPatchelfHook.
       surmountQemuGa =
         let
           srcPkgs =
             prev.surmountQemuGaSrc
               or (throw "surmountQemuGaSrc is missing; set it to mkPkgsBare / a package set that does not throw python3");
+          srcPkgsWrapped = if srcPkgs ? extend then srcPkgs.extend destPkgsWrapOverlay else srcPkgs;
           qemuGa =
-            (srcPkgs.qemu.override {
-              inherit
-                rutabaga_gfx
-                wrapGAppsHook3
-                pipewire
-                spice
-                ;
+            (srcPkgsWrapped.qemu.override {
+              toolsOnly = true;
+              guestAgentSupport = true;
+              enableDocs = false;
             }).ga;
           qemuGaLibs = [
-            srcPkgs.glibc
-            srcPkgs.glib
-            srcPkgs.systemdLibs
-            srcPkgs.numactl
-            srcPkgs.liburing
+            srcPkgsWrapped.glibc
+            srcPkgsWrapped.glib
+            srcPkgsWrapped.systemdLibs
+            srcPkgsWrapped.numactl
+            srcPkgsWrapped.liburing
           ];
         in
         srcPkgs.runCommand "qemu-ga-11.1.2"
           {
-            nativeBuildInputs = [ srcPkgs.patchelf ];
+            nativeBuildInputs = [ srcPkgsWrapped.patchelf ];
             buildInputs = qemuGaLibs;
           }
           ''
             mkdir -p "$out/bin"
             cp ${qemuGa}/bin/qemu-ga "$out/bin/qemu-ga"
             chmod u+w "$out/bin/qemu-ga"
-            patchelf --set-interpreter ${srcPkgs.glibc}/lib/ld-linux-x86-64.so.2 \
-              --set-rpath ${srcPkgs.lib.makeLibraryPath qemuGaLibs} \
+            patchelf --set-interpreter ${srcPkgsWrapped.glibc}/lib/ld-linux-x86-64.so.2 \
+              --set-rpath ${srcPkgsWrapped.lib.makeLibraryPath qemuGaLibs} \
               "$out/bin/qemu-ga"
             chmod 555 "$out/bin/qemu-ga"
           '';

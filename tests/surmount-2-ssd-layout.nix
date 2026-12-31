@@ -20,6 +20,7 @@ let
   lib = flake.inputs.nixpkgs.lib;
   dest = flake.nixosConfigurations.surmount-2;
   destFs = dest.config.fileSystems;
+  hasHostLocal = builtins.pathExists (./.. + "/host-local-surmount-2");
 
   # Synthetic. Distinct from dest live UUIDs and from nix-mount-preflight fixtures.
   homeUuid = "00000000-0000-4000-a000-0000000000a1";
@@ -75,12 +76,12 @@ let
   goodFixture = dest.extendModules {
     modules = [
       {
-        fileSystems."/mnt/surmount-home" = homePoolFs;
-        fileSystems."/home" = homeBind;
-        fileSystems."/srv" = srvBind;
-        fileSystems."/mnt/surmount-var" = varPoolFs;
-        fileSystems."/var" = varBind;
-        fileSystems."/tmp" = tmpBind;
+        fileSystems."/mnt/surmount-home" = lib.mkForce homePoolFs;
+        fileSystems."/home" = lib.mkForce homeBind;
+        fileSystems."/srv" = lib.mkForce srvBind;
+        fileSystems."/mnt/surmount-var" = lib.mkForce varPoolFs;
+        fileSystems."/var" = lib.mkForce varBind;
+        fileSystems."/tmp" = lib.mkForce tmpBind;
       }
     ];
   };
@@ -88,14 +89,17 @@ let
   omitDependsFixture = dest.extendModules {
     modules = [
       {
-        fileSystems."/mnt/surmount-home" = homePoolFs;
-        fileSystems."/home" = homeBind // {
-          depends = lib.mkForce [ ];
-        };
-        fileSystems."/srv" = srvBind;
-        fileSystems."/mnt/surmount-var" = varPoolFs;
-        fileSystems."/var" = varBind;
-        fileSystems."/tmp" = tmpBind;
+        fileSystems."/mnt/surmount-home" = lib.mkForce homePoolFs;
+        fileSystems."/home" = lib.mkForce (
+          homeBind
+          // {
+            depends = lib.mkForce [ ];
+          }
+        );
+        fileSystems."/srv" = lib.mkForce srvBind;
+        fileSystems."/mnt/surmount-var" = lib.mkForce varPoolFs;
+        fileSystems."/var" = lib.mkForce varBind;
+        fileSystems."/tmp" = lib.mkForce tmpBind;
       }
     ];
   };
@@ -103,16 +107,22 @@ let
   varNoBootFixture = dest.extendModules {
     modules = [
       {
-        fileSystems."/mnt/surmount-home" = homePoolFs;
-        fileSystems."/home" = homeBind;
-        fileSystems."/srv" = srvBind;
-        fileSystems."/mnt/surmount-var" = varPoolFs;
-        fileSystems."/var" = varBind // {
-          neededForBoot = lib.mkForce false;
-        };
-        fileSystems."/tmp" = tmpBind // {
-          neededForBoot = lib.mkForce false;
-        };
+        fileSystems."/mnt/surmount-home" = lib.mkForce homePoolFs;
+        fileSystems."/home" = lib.mkForce homeBind;
+        fileSystems."/srv" = lib.mkForce srvBind;
+        fileSystems."/mnt/surmount-var" = lib.mkForce varPoolFs;
+        fileSystems."/var" = lib.mkForce (
+          varBind
+          // {
+            neededForBoot = lib.mkForce false;
+          }
+        );
+        fileSystems."/tmp" = lib.mkForce (
+          tmpBind
+          // {
+            neededForBoot = lib.mkForce false;
+          }
+        );
       }
     ];
   };
@@ -148,14 +158,41 @@ let
   noBootReject = builtins.tryEval (refuseVarTmpNeededForBoot noBootFs);
 
   surmount_2_ssd_layout_ok_public_config_skips_home_var =
-    if destFs ? "/mnt/surmount-home" then
-      throw "surmount-2-ssd-layout: public dest without overlay must not have /mnt/surmount-home"
-    else if isBind destFs "/home" then
-      throw "surmount-2-ssd-layout: public dest without overlay must not have /home bind"
-    else if destFs ? "/mnt/surmount-var" then
-      throw "surmount-2-ssd-layout: public dest without overlay must not have /mnt/surmount-var"
-    else if isBind destFs "/var" then
-      throw "surmount-2-ssd-layout: public dest without overlay must not have /var bind"
+    if !hasHostLocal then
+      if destFs ? "/mnt/surmount-home" then
+        throw "surmount-2-ssd-layout: public dest without overlay must not have /mnt/surmount-home"
+      else if isBind destFs "/home" then
+        throw "surmount-2-ssd-layout: public dest without overlay must not have /home bind"
+      else if destFs ? "/mnt/surmount-var" then
+        throw "surmount-2-ssd-layout: public dest without overlay must not have /mnt/surmount-var"
+      else if isBind destFs "/var" then
+        throw "surmount-2-ssd-layout: public dest without overlay must not have /var bind"
+      else
+        true
+    else if
+      isBind destFs "/home"
+      && !(lib.elem "/mnt/surmount-home" (destFs."/home".depends or [ ]))
+    then
+      throw "surmount-2-ssd-layout: host-local dest /home bind must depend on /mnt/surmount-home"
+    else if
+      isBind destFs "/srv"
+      && !(lib.elem "/mnt/surmount-home" (destFs."/srv".depends or [ ]))
+    then
+      throw "surmount-2-ssd-layout: host-local dest /srv bind must depend on /mnt/surmount-home"
+    else if
+      isBind destFs "/var"
+      && !(lib.elem "/mnt/surmount-var" (destFs."/var".depends or [ ]))
+    then
+      throw "surmount-2-ssd-layout: host-local dest /var bind must depend on /mnt/surmount-var"
+    else if isBind destFs "/var" && !(destFs."/var".neededForBoot or false) then
+      throw "surmount-2-ssd-layout: host-local dest /var bind must have neededForBoot = true"
+    else if
+      isBind destFs "/tmp"
+      && !(lib.elem "/mnt/surmount-var" (destFs."/tmp".depends or [ ]))
+    then
+      throw "surmount-2-ssd-layout: host-local dest /tmp bind must depend on /mnt/surmount-var"
+    else if isBind destFs "/tmp" && !(destFs."/tmp".neededForBoot or false) then
+      throw "surmount-2-ssd-layout: host-local dest /tmp bind must have neededForBoot = true"
     else
       true;
 
