@@ -106,6 +106,10 @@ let
   # to connect to /run/splora sockets.
   sploraServiceOn = (options.services ? splora) && config.services.splora.enable;
   sploraGroupName = if sploraServiceOn then config.services.splora.group else "splora";
+  # Unset SURMOUNT_STORAGE_BACKEND is not JSON (ConnectConfig::from_env
+  # defaults to Postgresql). Emit json and omit the Unix socket namespace
+  # when postgres is off so live mail-vps activation does not fail.
+  pgOn = config.services.postgresql.enable or false;
 
   allowedSploraInstances = [
     "mainnet"
@@ -226,11 +230,13 @@ let
     "SURMOUNT_MTA_STS_MODE=${ui.mtaStsMode}"
     "SURMOUNT_MTA_STS_MAX_AGE=${toString ui.mtaStsMaxAge}"
     "RUST_LOG=info,surmount_management_ui=debug"
-    # Heartwood 7.3: storage.backend + SURMOUNT_DATABASE_SOCKET.
-    # DATABASE_URL is peer auth over the Unix socket (no password).
-    "SURMOUNT_STORAGE_BACKEND=${ui.storage.backend}"
-    "SURMOUNT_DATABASE_SOCKET=${ui.storage.databaseSocket}"
+    # Heartwood 7.3: product store is postgresql. Runtime env is json until
+    # services.postgresql.enable is true (mail-vps default is off).
+    "SURMOUNT_STORAGE_BACKEND=${if pgOn then ui.storage.backend else "json"}"
     "SURMOUNT_DATABASE_SCHEMA=${ui.storage.schema}"
+  ]
+  ++ lib.optionals pgOn [
+    "SURMOUNT_DATABASE_SOCKET=${ui.storage.databaseSocket}"
     "DATABASE_URL=postgresql:///${ui.storage.database}?host=${ui.storage.databaseSocket}"
   ]
   ++ optional (
@@ -412,7 +418,7 @@ let
     ++ lib.optionals (sploraWebRoot != "") [
       sploraWebRoot
     ]
-    ++ [ ui.storage.databaseSocket ]
+    ++ lib.optionals pgOn [ ui.storage.databaseSocket ]
   );
 
   # EnvironmentFile expects KEY=value lines (e.g. SURMOUNT_SESSION_SECRET=...).
@@ -1088,7 +1094,8 @@ in
       extraGroups = [
         "surmount-tls"
       ]
-      ++ lib.optionals hs.enable [ "surmount-arti" ]
+      ++ lib.optionals hs.enable [ "arti" ]
+      ++ lib.optionals pgOn [ "postgres" ]
       ++ lib.optionals (splora.enable && sploraServiceOn) [ sploraGroupName ];
       description = "Surmount management UI";
     };
@@ -1102,12 +1109,10 @@ in
         # a second database product from this module.
         after = [
           "network.target"
-          "postgresql.service"
         ]
+        ++ lib.optionals pgOn [ "postgresql.service" ]
         ++ lib.optionals ac.nftHelper [ "surmount-nft-ban-helper.socket" ];
-        wants = [
-          "postgresql.service"
-        ]
+        wants = lib.optionals pgOn [ "postgresql.service" ]
         ++ lib.optionals ac.nftHelper [ "surmount-nft-ban-helper.socket" ];
         unitConfig = unitConfig;
         serviceConfig = serviceConfig;

@@ -786,7 +786,10 @@ let
       name = "surmount-arti-publish-hostname-${s.nickname}";
       value = {
         description = "Publish public onion address for ${s.nickname}";
-        after = [ "surmount-arti-hidden-service.service" ];
+        after = [
+          "systemd-tmpfiles-setup.service"
+          "surmount-arti-hidden-service.service"
+        ];
         wantedBy = optionals hs.startDaemon [ "multi-user.target" ];
         serviceConfig = {
           Type = "oneshot";
@@ -1030,9 +1033,12 @@ in
             listenMode=http for the local target. Do not invent TLS-on-onion.
           '';
 
-      users.groups.arti = { };
+      users.groups.arti = {
+        gid = 992;
+      };
       users.users.arti = {
         isSystemUser = true;
+        uid = 994;
         group = "arti";
         home = hs.stateDir;
         createHome = false;
@@ -1068,13 +1074,19 @@ in
         "d ${hs.stateDir} 0750 arti arti -"
         "d ${hs.stateDir}/cache 0750 arti arti -"
         "d ${publishedHostnamesDir} 0750 arti arti -"
+        "Z /var/lib/surmount/secrets/arti 0750 arti arti -"
+        "Z ${hs.stateDir} 0750 arti arti -"
+        "Z ${hs.onionServiceStateDir} 0750 arti arti -"
       ];
 
       systemd.services = {
         surmount-arti-hidden-service = mkIf hs.startDaemon {
           description = "Surmount Arti onion hidden service";
           wantedBy = [ "multi-user.target" ];
-          after = [ "network-online.target" ];
+          after = [
+            "systemd-tmpfiles-setup.service"
+            "network-online.target"
+          ];
           wants = [ "network-online.target" ];
           restartTriggers = [ config.environment.etc."surmount/arti.toml".source ];
           unitConfig = {
@@ -1114,7 +1126,10 @@ in
         surmount-arti-status = {
           description = "Surmount Arti onion address status";
           wantedBy = [ "multi-user.target" ];
-          after = optionals hs.startDaemon [ "surmount-arti-hidden-service.service" ];
+          after = [
+            "systemd-tmpfiles-setup.service"
+          ]
+          ++ optionals hs.startDaemon [ "surmount-arti-hidden-service.service" ];
           serviceConfig = {
             Type = "oneshot";
             User = "arti";
