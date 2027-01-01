@@ -75,7 +75,7 @@ in
   e2e = pkgs.symlinkJoin {
     name = "surmount-e2e";
     paths = [ e2eUnwrapped ];
-    nativeBuildInputs = [ pkgs.makeWrapper ];
+    nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
     postBuild = ''
       wrapProgram $out/bin/surmount-e2e \
         --prefix PATH : ${lib.makeBinPath runtimeLocal}
@@ -97,7 +97,7 @@ in
   e2e-host = pkgs.symlinkJoin {
     name = "surmount-e2e-host";
     paths = [ e2eUnwrapped ];
-    nativeBuildInputs = [ pkgs.makeWrapper ];
+    nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
     postBuild = ''
       # Drop local bin so mainProgram / nix run stays host-only.
       rm -f $out/bin/surmount-e2e

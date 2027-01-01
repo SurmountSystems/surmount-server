@@ -513,14 +513,14 @@ fn print_write_fields(body: &str, keys: &[&str]) {
         return;
     }
     for k in keys {
-        if let Some(v) = data.get(*k) {
-            if !v.is_null() {
-                let shown = match v {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
-                };
-                println!("  {k}={shown}");
-            }
+        if let Some(v) = data.get(*k)
+            && !v.is_null()
+        {
+            let shown = match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            println!("  {k}={shown}");
         }
     }
 }

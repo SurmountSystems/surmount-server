@@ -51,11 +51,29 @@ fn temp_dir(label: &str) -> PathBuf {
 
 fn write_exec(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
-    fs::write(&path, body).unwrap();
-    let mut perm = fs::metadata(&path).unwrap().permissions();
-    perm.set_mode(0o755);
-    fs::set_permissions(&path, perm).unwrap();
+    write_exec_via_child_sh(&path, body);
     path
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: &Path, body: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
 }
 
 struct Harness {
@@ -118,6 +136,11 @@ exit 0
             "dns-zone-namecheap",
             "#!/bin/sh\necho dns-zone-namecheap \"$@\"\nexit 0\n",
         );
+        // deploy-host --dry-run execs ssh and rsync. The Nix check
+        // sandbox has neither binary. These fakes keep that dry-run
+        // off the network, matching the deploy-host crate tests.
+        write_exec(&tools, "fake-ssh", "#!/bin/sh\nexit 0\n");
+        write_exec(&tools, "rsync", "#!/bin/sh\nexit 0\n");
         Self {
             work,
             repo,
@@ -141,6 +164,10 @@ exit 0
         c.env("SURMOUNT_CUTOVER_FREE_443", &self.free443);
         c.env("SURMOUNT_CUTOVER_DNS_ZONE", &self.dns);
         c.env("SURMOUNT_DEPLOY_SECRETS_INSTALL", &self.secrets);
+        let tools = self.work.join("tools");
+        let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string());
+        c.env("PATH", format!("{}:{path}", tools.display()));
+        c.env("SURMOUNT_DEPLOY_SSH", tools.join("fake-ssh"));
         c
     }
 
@@ -458,10 +485,20 @@ fn full_dry_run_reaches_deploy_host() {
         .unwrap();
     let s = combined(&out);
     assert!(out.status.success(), "{s}");
+    // Since 4e55fc2 the deploy-host dry run is `nix build` of the toplevel
+    // only (surmount-deploy-host src/run.rs). It prints this line after the
+    // build and returns before any switch.
     assert!(
-        s.contains("nixos-rebuild") && (s.contains("deploy-host") || s.contains("rsync")),
+        s.contains("would run surmount-deploy-host --dry-run --target example.test"),
         "{s}"
     );
+    assert!(
+        s.contains("deploy-host: nix build finished; the running generation was not switched"),
+        "{s}"
+    );
+    assert!(!s.contains("switch-to-configuration"), "{s}");
+    assert!(!s.contains("nixos-rebuild switch"), "{s}");
+    assert!(!s.contains("running post-switch smoke"), "{s}");
     assert!(!s.contains(PLANT), "{s}");
 }
 

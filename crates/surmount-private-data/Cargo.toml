@@ -2,6 +2,7 @@
 name = "surmount-private-data"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Private-data pattern scanner for git admission (staged, tree, paths)"
 publish = false
@@ -9,6 +10,10 @@ publish = false
 [[bin]]
 name = "surmount-private-data"
 path = "src/main.rs"
+
+[[bin]]
+name = "setup-git-hook"
+path = "src/bin/setup_git_hook.rs"
 
 [lib]
 name = "surmount_private_data"

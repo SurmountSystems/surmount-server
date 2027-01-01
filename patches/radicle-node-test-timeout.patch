@@ -1,0 +1,68 @@
+diff --git a/crates/radicle-node/src/test/node.rs b/crates/radicle-node/src/test/node.rs
+index 07fd8e13..abef3352 100644
+--- a/crates/radicle-node/src/test/node.rs
++++ b/crates/radicle-node/src/test/node.rs
+@@ -107,22 +107,23 @@ impl NodeHandle {
+             .ok();
+ 
+         local_events
+-            .iter()
+-            .find(|e| {
+-                matches!(
+-                    e, Event::PeerConnected { nid } if nid == &remote.id
+-                )
+-            })
++            .wait(
++                |e| matches!(e, Event::PeerConnected { nid } if nid == &remote.id).then_some(()),
++                node::DEFAULT_TIMEOUT,
++            )
+             .unwrap();
+         remote_events
+-            .iter()
+-            .find(|e| {
+-                matches!(
+-                    e,
+-                    Event::PeerConnected { nid } | Event::PeerDisconnected { nid, .. }
+-                    if nid == &self.id
+-                )
+-            })
++            .wait(
++                |e| {
++                    matches!(
++                        e,
++                        Event::PeerConnected { nid } | Event::PeerDisconnected { nid, .. }
++                        if nid == &self.id
++                    )
++                    .then_some(())
++                },
++                node::DEFAULT_TIMEOUT,
++            )
+             .unwrap();
+ 
+         self
+@@ -612,6 +613,8 @@ pub fn converge<'a>(nodes: impl IntoIterator<Item = &'a NodeHandle>) -> BTreeSet
+ 
+     // Then, while there are nodes remaining to converge, check each node to see if
+     // its routing table has all routes. If so, remove it from the remaining nodes.
++    // Bound this wait with DEFAULT_TIMEOUT. An unbounded sleep hang is a test miss.
++    let deadline = time::Instant::now() + node::DEFAULT_TIMEOUT;
+     while !remaining.is_empty() {
+         remaining.retain(|_, node| {
+             let routing = node.routing();
+@@ -626,6 +629,16 @@ pub fn converge<'a>(nodes: impl IntoIterator<Item = &'a NodeHandle>) -> BTreeSet
+             }
+             true
+         });
++        if remaining.is_empty() {
++            break;
++        }
++        if time::Instant::now() >= deadline {
++            panic!(
++                "nodes did not converge within {:?}; remaining nids: {:?}",
++                node::DEFAULT_TIMEOUT,
++                remaining.keys().copied().collect::<Vec<_>>(),
++            );
++        }
+         thread::sleep(Duration::from_millis(100));
+     }
+     all_routes

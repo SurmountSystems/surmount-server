@@ -14,6 +14,10 @@ let
       modules = [
         ../modules/options.nix
         ../modules/hardening.nix
+        # modules/hardening.nix reads pkgs.surmountQemuGa, which only the
+        # mail-host overlay list defines. Take that list from the deployed
+        # config so this eval sees the same package set as mail-vps.
+        { nixpkgs.overlays = flake.nixosConfigurations.mail-vps.config.nixpkgs.overlays; }
         {
           system.stateVersion = "26.05";
           networking.hostName = "sshd-hostkeys-eval";
@@ -63,6 +67,24 @@ let
   t43c-qemu-guest-agent-on-when-enabled =
     let
       e = evalHardening { hardening.qemuGuestAgent.enable = true; };
+      pkg = e.config.services.qemuGuest.package;
+      asList =
+        value:
+        if value == null then
+          [ ]
+        else if builtins.isList value then
+          value
+        else
+          [ value ];
+      nbi = asList (pkg.nativeBuildInputs or [ ]);
+      bi = asList (pkg.buildInputs or [ ]);
+      inputNames = map (p: p.pname or p.name or "") (nbi ++ bi);
+      nbiNames = map (p: p.pname or p.name or "") nbi;
+      nameMatches = needle: name: name == needle || lib.hasPrefix (needle + "-") name;
+      hasInput = needle: builtins.any (name: nameMatches needle name) inputNames;
+      hasPatchelf = builtins.any (name: nameMatches "patchelf" name) nbiNames;
+      hasUdev =
+        hasInput "systemd-minimal-libs" || hasInput "systemdLibs" || hasInput "libudev" || hasInput "udev";
     in
     assert failedAssertions e == [ ];
     assert e.config.surmount.hardening.qemuGuestAgent.enable == true;
@@ -70,6 +92,18 @@ let
     assert builtins.elem "multi-user.target" (
       e.config.systemd.services.qemu-guest-agent.wantedBy or [ ]
     );
+    assert lib.assertMsg hasPatchelf
+      "enabled qemu-ga package nativeBuildInputs must include patchelf; names=${builtins.concatStringsSep "," nbiNames}";
+    assert lib.assertMsg (hasInput "glibc")
+      "enabled qemu-ga package inputs must include glibc; names=${builtins.concatStringsSep "," inputNames}";
+    assert lib.assertMsg (hasInput "glib")
+      "enabled qemu-ga package inputs must include glib; names=${builtins.concatStringsSep "," inputNames}";
+    assert lib.assertMsg (hasInput "numactl")
+      "enabled qemu-ga package inputs must include numactl; names=${builtins.concatStringsSep "," inputNames}";
+    assert lib.assertMsg (hasInput "liburing")
+      "enabled qemu-ga package inputs must include liburing; names=${builtins.concatStringsSep "," inputNames}";
+    assert lib.assertMsg hasUdev
+      "enabled qemu-ga package inputs must include libudev (systemd-minimal-libs or udev); names=${builtins.concatStringsSep "," inputNames}";
     "t43c-qemu-guest-agent-on-when-enabled-ok";
 in
 {

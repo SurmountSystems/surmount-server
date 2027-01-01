@@ -2,6 +2,7 @@
 name = "surmount-dns-zone"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Namecheap forward-zone helper (A/AAAA/TXT/CAA/MX). Dry-run default. --live getHosts/setHosts."
 publish = false

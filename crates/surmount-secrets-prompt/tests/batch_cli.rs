@@ -1,8 +1,10 @@
-//! Hermetic batch-mode CLI tests. No live keyring. Synthetic secrets only.
+//! Hermetic batch-mode CLI tests. oo7 file keyring. Synthetic secrets only.
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+
+use surmount_secrets_prompt::{GNOME_NETWORK_PASSWORD_SCHEMA, search_file_keyring};
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_surmount-secrets-prompt")
@@ -25,22 +27,41 @@ fn temp_dir(label: &str) -> PathBuf {
 
 /// Prepend dummy wipe binaries so store tests never touch the live clipboard.
 fn path_with_wipe_stubs(dir: &std::path::Path) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let bin_dir = dir.join("wipe-stubs");
     fs::create_dir_all(&bin_dir).unwrap();
     let stub = "#!/bin/sh\nset -eu\ncat >/dev/null || true\nexit 0\n";
     for name in ["xclip", "pbcopy", "wl-copy"] {
         let p = bin_dir.join(name);
-        fs::write(&p, stub).unwrap();
-        let mut perm = fs::metadata(&p).unwrap().permissions();
-        perm.set_mode(0o700);
-        fs::set_permissions(&p, perm).unwrap();
+        write_exec_via_child_sh(&p, stub);
     }
     format!(
         "{}:{}",
         bin_dir.display(),
         std::env::var("PATH").unwrap_or_default()
     )
+}
+
+const KEYRING_UNLOCK: &str = "surmount-test-keyring-unlock-9f3c";
+
+/// Trap: if product still execs secret-tool, the log is non-empty and the store fails.
+fn trap_secret_tool(dir: &std::path::Path) -> (PathBuf, PathBuf) {
+    let trap_dir = dir.join("secret-tool-trap");
+    fs::create_dir_all(&trap_dir).unwrap();
+    let st_log = dir.join("secret-tool.log");
+    write_exec_via_child_sh(
+        trap_dir.join("secret-tool"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>{}\necho 'secret-tool must not be the runtime path' >&2; exit 3\n",
+            st_log.display()
+        ),
+    );
+    (trap_dir, st_log)
+}
+
+fn path_with_trap_and_wipe(dir: &std::path::Path) -> (String, PathBuf) {
+    let (trap_dir, st_log) = trap_secret_tool(dir);
+    let wipe = path_with_wipe_stubs(dir);
+    (format!("{}:{}", trap_dir.display(), wipe), st_log)
 }
 
 #[test]
@@ -459,44 +480,19 @@ fn batch_synology_afp_requires_secret_service() {
 
 #[test]
 fn batch_synology_afp_stores_gnome_network_password() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = temp_dir("afp-np");
     let secret_file = dir.join("pass.txt");
     let synth = "SYNTHETIC-AFP-LAN-not-real-aa11";
     fs::write(&secret_file, synth).unwrap();
-
-    let st_log = dir.join("secret-tool.log");
-    let st_stdin = dir.join("secret-tool.stdin");
-    let st = dir.join("secret-tool");
-    fs::write(
-        &st,
-        format!(
-            "#!/bin/sh\n\
-             set -eu\n\
-             printf '%s\\n' \"$*\" >>{log}\n\
-             case \" $* \" in *\" {synth} \"*) echo 'secret-tool mock: password must never appear on argv' >&2; exit 3 ;; esac\n\
-             case \"${{1:-}}\" in store)\n\
-               cat >>{stdin} || true\n\
-               printf '\\n' >>{stdin}\n\
-               exit 0\n\
-             ;; esac\n\
-             echo \"secret-tool mock: unexpected $*\" >&2\n\
-             exit 2\n",
-            log = st_log.display(),
-            stdin = st_stdin.display(),
-            synth = synth,
-        ),
-    )
-    .unwrap();
-    let mut perm = fs::metadata(&st).unwrap().permissions();
-    perm.set_mode(0o700);
-    fs::set_permissions(&st, perm).unwrap();
+    let keyring = dir.join("keyring.keyring");
+    let (path, st_log) = path_with_trap_and_wipe(&dir);
 
     let testnet = "192.0.2.10";
     let out = Command::new(bin())
-        .env("SURMOUNT_SECRET_TOOL", &st)
-        .env("PATH", path_with_wipe_stubs(&dir))
+        .env("PATH", &path)
+        .env("SURMOUNT_OO7_KEYRING", &keyring)
+        .env("SURMOUNT_OO7_KEYRING_SECRET", KEYRING_UNLOCK)
+        .env_remove("SURMOUNT_SECRET_TOOL")
         .args([
             "synology-afp",
             "--host",
@@ -519,44 +515,49 @@ fn batch_synology_afp_stores_gnome_network_password() {
         String::from_utf8_lossy(&out.stdout)
     );
 
-    let log = fs::read_to_string(&st_log).unwrap_or_default();
-    assert!(
-        log.contains("surmount.kind") && log.contains("synology-afp") && log.contains("DS1513"),
-        "must still store surmount.kind synology-afp host DS1513: {log}"
-    );
-    assert!(
-        log.contains("org.gnome.keyring.NetworkPassword"),
-        "must store GNOME NetworkPassword schema: {log}"
-    );
-    assert!(
-        log.contains("protocol") && log.contains("afp"),
-        "NetworkPassword protocol must be afp: {log}"
-    );
-    assert!(
-        !log.contains(&format!("server {testnet}")),
-        "NetworkPassword server must not be IPv4 even when --afp-host is IPv4: {log}"
-    );
-    assert!(
-        log.contains("server DS1513"),
-        "NetworkPassword server must be host id DS1513: {log}"
-    );
-    assert!(
-        log.contains("DS1513.local"),
-        "also remember <host>.local: {log}"
-    );
-    assert!(
-        log.contains("user") && log.contains("hunter"),
-        "NetworkPassword user must be hunter: {log}"
-    );
-    assert!(
-        !log.contains(synth),
-        "password must never appear on secret-tool argv"
-    );
+    let trap = fs::read_to_string(&st_log).unwrap_or_default();
+    assert!(trap.is_empty(), "secret-tool must not be invoked: {trap}");
 
-    let stdin = fs::read_to_string(&st_stdin).unwrap_or_default();
+    let kind_attrs = vec![
+        ("surmount.kind".into(), "synology-afp".into()),
+        ("surmount.host".into(), "DS1513".into()),
+    ];
+    let kind_found = search_file_keyring(&keyring, KEYRING_UNLOCK, &kind_attrs).unwrap();
+    assert_eq!(
+        kind_found.len(),
+        1,
+        "must store surmount.kind synology-afp host DS1513"
+    );
+    assert_eq!(std::str::from_utf8(&kind_found[0].secret).unwrap(), synth);
+
+    let np_host = vec![
+        ("xdg:schema".into(), GNOME_NETWORK_PASSWORD_SCHEMA.into()),
+        ("protocol".into(), "afp".into()),
+        ("server".into(), "DS1513".into()),
+        ("user".into(), "hunter".into()),
+    ];
+    let np = search_file_keyring(&keyring, KEYRING_UNLOCK, &np_host).unwrap();
     assert!(
-        stdin.contains(synth),
-        "password must be on secret-tool stdin, not argv"
+        !np.is_empty(),
+        "must store GNOME NetworkPassword protocol=afp user=hunter server=DS1513"
+    );
+    assert_eq!(std::str::from_utf8(&np[0].secret).unwrap(), synth);
+
+    let np_mdns = vec![
+        ("xdg:schema".into(), GNOME_NETWORK_PASSWORD_SCHEMA.into()),
+        ("server".into(), "DS1513.local".into()),
+    ];
+    let mdns = search_file_keyring(&keyring, KEYRING_UNLOCK, &np_mdns).unwrap();
+    assert!(!mdns.is_empty(), "also remember <host>.local");
+
+    let np_ip = vec![
+        ("xdg:schema".into(), GNOME_NETWORK_PASSWORD_SCHEMA.into()),
+        ("server".into(), testnet.into()),
+    ];
+    let ip_found = search_file_keyring(&keyring, KEYRING_UNLOCK, &np_ip).unwrap();
+    assert!(
+        ip_found.is_empty(),
+        "NetworkPassword server must not be IPv4 even when --afp-host is IPv4"
     );
 
     let combined = format!(
@@ -572,36 +573,18 @@ fn batch_synology_afp_stores_gnome_network_password() {
 
 #[test]
 fn batch_synology_afp_host_only_stores_mdns_network_password() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = temp_dir("afp-np-mdns");
     let secret_file = dir.join("pass.txt");
     let synth = "SYNTHETIC-AFP-LAN-not-real-bb22";
     fs::write(&secret_file, synth).unwrap();
-
-    let st_log = dir.join("secret-tool.log");
-    let st = dir.join("secret-tool");
-    fs::write(
-        &st,
-        format!(
-            "#!/bin/sh\n\
-             set -eu\n\
-             printf '%s\\n' \"$*\" >>{log}\n\
-             case \" $* \" in *\" {synth} \"*) exit 3 ;; esac\n\
-             case \"${{1:-}}\" in store) cat >/dev/null; exit 0 ;; esac\n\
-             exit 2\n",
-            log = st_log.display(),
-            synth = synth,
-        ),
-    )
-    .unwrap();
-    let mut perm = fs::metadata(&st).unwrap().permissions();
-    perm.set_mode(0o700);
-    fs::set_permissions(&st, perm).unwrap();
+    let keyring = dir.join("keyring.keyring");
+    let (path, st_log) = path_with_trap_and_wipe(&dir);
 
     let out = Command::new(bin())
-        .env("SURMOUNT_SECRET_TOOL", &st)
-        .env("PATH", path_with_wipe_stubs(&dir))
+        .env("PATH", &path)
+        .env("SURMOUNT_OO7_KEYRING", &keyring)
+        .env("SURMOUNT_OO7_KEYRING_SECRET", KEYRING_UNLOCK)
+        .env_remove("SURMOUNT_SECRET_TOOL")
         .args([
             "synology-afp",
             "--host",
@@ -621,22 +604,39 @@ fn batch_synology_afp_host_only_stores_mdns_network_password() {
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&out.stdout)
     );
-    let log = fs::read_to_string(&st_log).unwrap_or_default();
-    assert!(
-        log.contains("synology-afp") && log.contains("DS3018xs"),
-        "must store surmount synology-afp DS3018xs: {log}"
+    let trap = fs::read_to_string(&st_log).unwrap_or_default();
+    assert!(trap.is_empty(), "secret-tool must not be invoked: {trap}");
+
+    let kind_attrs = vec![
+        ("surmount.kind".into(), "synology-afp".into()),
+        ("surmount.host".into(), "DS3018xs".into()),
+    ];
+    let kind_found = search_file_keyring(&keyring, KEYRING_UNLOCK, &kind_attrs).unwrap();
+    assert_eq!(
+        kind_found.len(),
+        1,
+        "must store surmount synology-afp DS3018xs"
     );
+    assert_eq!(std::str::from_utf8(&kind_found[0].secret).unwrap(), synth);
+
+    let np_host = vec![
+        ("xdg:schema".into(), GNOME_NETWORK_PASSWORD_SCHEMA.into()),
+        ("server".into(), "DS3018xs".into()),
+    ];
+    let np = search_file_keyring(&keyring, KEYRING_UNLOCK, &np_host).unwrap();
     assert!(
-        log.contains("org.gnome.keyring.NetworkPassword") && log.contains("DS3018xs.local"),
-        "host-only intake should remember mDNS URI form: {log}"
+        !np.is_empty(),
+        "host-only intake should also remember host id"
     );
+
+    let np_mdns = vec![
+        ("xdg:schema".into(), GNOME_NETWORK_PASSWORD_SCHEMA.into()),
+        ("server".into(), "DS3018xs.local".into()),
+    ];
+    let mdns = search_file_keyring(&keyring, KEYRING_UNLOCK, &np_mdns).unwrap();
     assert!(
-        log.contains("server DS3018xs"),
-        "host-only intake should also remember host id: {log}"
-    );
-    assert!(
-        !log.contains(synth),
-        "password must never appear on secret-tool argv"
+        !mdns.is_empty(),
+        "host-only intake should remember mDNS URI form"
     );
 }
 
@@ -666,36 +666,16 @@ fn batch_session_generate() {
     assert!(secret.chars().all(|c| c.is_ascii_hexdigit()));
 }
 
-/// After any secret-tool store, wipe clipboard / PRIMARY / wl-copy.
+/// After any Secret Service store, wipe clipboard / PRIMARY / wl-copy.
 /// Spies on PATH; no live X. Never pipe the secret into the wipe tools.
 #[test]
 fn batch_store_wipes_paste_buffers() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = temp_dir("wipe-clip");
     let secret_file = dir.join("pass.txt");
     let synth = "SYNTHETIC-WIPE-SESSION-not-real-cc33";
     fs::write(&secret_file, synth).unwrap();
-
-    let st_log = dir.join("secret-tool.log");
-    let st = dir.join("secret-tool");
-    fs::write(
-        &st,
-        format!(
-            "#!/bin/sh\n\
-             set -eu\n\
-             printf '%s\\n' \"$*\" >>{log}\n\
-             case \" $* \" in *\" {synth} \"*) exit 3 ;; esac\n\
-             case \"${{1:-}}\" in store) cat >/dev/null; exit 0 ;; esac\n\
-             exit 2\n",
-            log = st_log.display(),
-            synth = synth,
-        ),
-    )
-    .unwrap();
-    let mut perm = fs::metadata(&st).unwrap().permissions();
-    perm.set_mode(0o700);
-    fs::set_permissions(&st, perm.clone()).unwrap();
+    let keyring = dir.join("keyring.keyring");
+    let (trap_dir, st_log) = trap_secret_tool(&dir);
 
     let bin_dir = dir.join("bin");
     fs::create_dir_all(&bin_dir).unwrap();
@@ -706,7 +686,7 @@ fn batch_store_wipes_paste_buffers() {
     let wl_log = dir.join("wl-copy.log");
 
     let xclip = bin_dir.join("xclip");
-    fs::write(
+    write_exec_via_child_sh(
         &xclip,
         format!(
             "#!/bin/sh\n\
@@ -719,12 +699,10 @@ fn batch_store_wipes_paste_buffers() {
             log = xclip_log.display(),
             stdin = xclip_stdin.display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&xclip, perm.clone()).unwrap();
+    );
 
     let pbcopy = bin_dir.join("pbcopy");
-    fs::write(
+    write_exec_via_child_sh(
         &pbcopy,
         format!(
             "#!/bin/sh\n\
@@ -737,12 +715,10 @@ fn batch_store_wipes_paste_buffers() {
             log = pbcopy_log.display(),
             stdin = pbcopy_stdin.display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&pbcopy, perm.clone()).unwrap();
+    );
 
     let wl = bin_dir.join("wl-copy");
-    fs::write(
+    write_exec_via_child_sh(
         &wl,
         format!(
             "#!/bin/sh\n\
@@ -751,18 +727,19 @@ fn batch_store_wipes_paste_buffers() {
              exit 0\n",
             log = wl_log.display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&wl, perm).unwrap();
+    );
 
     let path = format!(
-        "{}:{}",
+        "{}:{}:{}",
+        trap_dir.display(),
         bin_dir.display(),
         std::env::var("PATH").unwrap_or_default()
     );
     let out = Command::new(bin())
         .env("PATH", &path)
-        .env("SURMOUNT_SECRET_TOOL", &st)
+        .env("SURMOUNT_OO7_KEYRING", &keyring)
+        .env("SURMOUNT_OO7_KEYRING_SECRET", KEYRING_UNLOCK)
+        .env_remove("SURMOUNT_SECRET_TOOL")
         .args([
             "session-secret",
             "--host",
@@ -782,6 +759,8 @@ fn batch_store_wipes_paste_buffers() {
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&out.stdout)
     );
+    let trap = fs::read_to_string(&st_log).unwrap_or_default();
+    assert!(trap.is_empty(), "secret-tool must not be invoked: {trap}");
 
     let xclip_args = fs::read_to_string(&xclip_log).unwrap_or_default();
     assert!(
@@ -831,5 +810,27 @@ fn batch_store_wipes_paste_buffers() {
     assert!(
         !combined.contains(synth),
         "secret leaked to terminal output"
+    );
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0700 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
     );
 }

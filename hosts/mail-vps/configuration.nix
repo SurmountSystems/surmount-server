@@ -4,7 +4,7 @@
 # hostname on the machine or via a local overlay; do not commit first-deploy
 # box names into this public tree.
 # Flake primary attr: mail-vps. Alias: surmount-mail (same config).
-# Host channel / stateVersion: nixos-26.05.
+# Host channel: nixos-unstable. stateVersion stays 26.05.
 #
 # Host-local overlay contract (hardware, SSH keys, net, real hostname, PEMs):
 #   docs/deploy-host-local.md  -- private ./host-local at flake root; gitignored;
@@ -66,7 +66,7 @@
 #      a production leaf that names mail.<apex>, run
 #      `just point-stalwart-mail-tls -- --live --restart` on the host.
 #      Same durable PEMs as Axum. Not product browser :443.
-#  14. Review fail2ban/ssh exposure; lock SSH to admin nets if possible.
+#  14. Review sshguard bans and SSH exposure; lock SSH to admin nets if possible.
 #  15. Enable surmount.artiHiddenService when HS identity is on host (later).
 #      With https UI, leave arti backendAddress null so the module auto-
 #      binds loopback cleartext API for the onion reverse-proxy (or set
@@ -95,15 +95,31 @@
     # Install-time placeholder profile (qemu-guest). Replace with real host
     # profile / hardware-config after install; do not invent disks or LUKS here.
     (modulesPath + "/profiles/qemu-guest.nix")
+    ../../nix/shared-host-base.nix
   ];
 
   # ---- Surmount stack ------------------------------------------------------
   surmount = {
     enable = true;
+    # Measured guest CPU is x86-64-v3 (no avx512). Source builds only.
+    # Flake packages.* and the generic CI host stay untuned.
+    mailHostCpu.enable = true;
     primaryDomain = "surmount.systems";
     mailHostname = "mail.surmount.systems";
     servicesHostname = "services.surmount.systems";
     acmeEmail = "admin@surmount.systems";
+
+    # Stalwart 0.16 to 1.x store cutover (modules/stalwart-store-migrate.nix,
+    # runbook in docs/MIGRATION.md). Deploy this only after the final
+    # stalwart-migrate run --final into /var/lib/stalwart-mail/db-v1 with
+    # stalwart-mail stopped; the switch starts the 1.x engine on that store.
+    # acceptSkippedObjects: the final report was read (2 x:SpamTrainingSample
+    # objects whose blobs are missing in the 0.16 store, 21 unreadable 0.16
+    # settings objects).
+    stalwartStoreMigrate = {
+      cutover = true;
+      acceptSkippedObjects = true;
+    };
 
     # Legacy / extra domains (SPF/DKIM/DMARC each).
     additionalDomains = [
@@ -259,9 +275,6 @@
   # commit first-deploy box names into this public tree.
   # Product FQDNs stay in surmount.* domain options.
   networking.hostName = lib.mkDefault "mail-vps";
-  # New installs track the flake host channel (nixos-26.05).
-  # Do not change stateVersion on a live box without reading NixOS release notes.
-  system.stateVersion = "26.05";
 
   # Install-time bootloader placeholder. Replace after real disks are known.
   boot.loader.grub = {
@@ -273,15 +286,44 @@
     configurationLimit = 3;
   };
 
+  # SER-46: targeted Linux 6.18.71 for CVE-2026-157840 (ConfusedTCP).
+  # Pinned nixpkgs ships linux_6_18 = 6.18.67; do not bump flake.lock for this.
+  # linuxPackages.kernel is the mainline.nix package. Its .override accepts
+  # argsOverride, which mainline.nix merges after it sets src, version and
+  # modDirVersion, so buildLinux runs again with 6.18.71 and regenerates
+  # configurePhase, preUnpack, postInstall and stripExclude with
+  # lib/modules/6.18.71. overrideAttrs only renamed the derivation and left
+  # modDirVersion 6.18.67 baked into those phases, which failed the build.
+  # The Surmount linuxPackages overlay (CONFIG_RUST unset, bpf_doc.py
+  # postPatch) is kept because it wraps the kernel with overrideAttrs.
+  boot.kernelPackages =
+    let
+      kernel = pkgs.linuxPackages.kernel.override (prevArgs: {
+        argsOverride = (prevArgs.argsOverride or { }) // {
+          version = "6.18.71";
+          modDirVersion = "6.18.71";
+          src = pkgs.fetchurl {
+            url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.xz";
+            hash = "sha256-0RyBFHxixeeUl6WyHFPhV8x2/8p2i2d/UthDNmSJZTY=";
+          };
+        };
+      });
+    in
+    pkgs.linuxPackages.extend (_final: _prev: { kernel = kernel; });
+
+  # boot.initrd.systemd.package is unset so the initrd uses full systemd
+  # (`config.systemd.package`). That package's DT_RUNPATH records
+  # kmod-31-lib. make-initrd-ng copies it from Nix references.
+
+  # kernel.nix default availableKernelModules does not name virtio_scsi.
+  boot.initrd.availableKernelModules = [ "virtio_scsi" ];
+
   # Install-time root FS placeholder. Replace with nixos-generate-config /
   # disko output for real disks. Do not invent LUKS layout here (Q-HOST-2).
   fileSystems."/" = lib.mkDefault {
     device = "/dev/disk/by-label/nixos";
     fsType = "ext4";
   };
-
-  time.timeZone = "UTC";
-  i18n.defaultLocale = "en_US.UTF-8";
 
   # ---- Networking (provider-specific) --------------------------------------
   # TODO: set the public address your MX/A records will point at.
@@ -306,40 +348,8 @@
     ];
   };
 
-  # ---- Nix -----------------------------------------------------------------
-  nix.settings = {
-    experimental-features = [
-      "nix-command"
-      "flakes"
-    ];
-    trusted-users = [
-      "root"
-      "@wheel"
-    ];
-    # Prefer binary caches; avoid impure substitutes surprises in prod.
-    substituters = [
-      "https://cache.nixos.org"
-    ];
-    trusted-public-keys = [
-      "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
-    ];
-    # Host cargo cache. An administrator creates the directory.
-    extra-sandbox-paths = [
-      "/var/cache/grok-oss-cargo-target"
-    ];
-  };
-
-  nixpkgs.config.allowUnfree = false;
-
-  # ---- Minimal conveniences ------------------------------------------------
-  environment.systemPackages = with pkgs; [
-    vim
-    htop
-    curl
-    dig
-    tcpdump
-    git
-  ];
+  # Wrapped Ookla CLI on PATH. Periodic JSON timer stays off.
+  surmount.speedtest.enable = true;
 
   # Journal persistence + size cap live in modules/logging.nix
   # (surmount.logging; Storage=persistent, SystemMaxUse scaffold 1G).

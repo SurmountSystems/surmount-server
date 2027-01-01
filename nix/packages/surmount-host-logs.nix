@@ -48,7 +48,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-host-logs";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   postBuild = ''
     wrapProgram $out/bin/surmount-host-logs \
       --prefix PATH : ${lib.makeBinPath [ pkgs.systemd ]}

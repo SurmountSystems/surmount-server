@@ -133,10 +133,10 @@ fn path_has_product_segment(p: &str) -> bool {
 pub fn is_public_product_path(dest: &Path, repo_root: &Path) -> bool {
     let mut candidates: Vec<PathBuf> = vec![dest.to_path_buf()];
     candidates.push(realpath_m(dest));
-    if dest.exists() || dest.symlink_metadata().is_ok() {
-        if let Ok(c) = dest.canonicalize() {
-            candidates.push(c);
-        }
+    if (dest.exists() || dest.symlink_metadata().is_ok())
+        && let Ok(c) = dest.canonicalize()
+    {
+        candidates.push(c);
     }
     for c in &candidates {
         if path_has_product_segment(&c.to_string_lossy()) {

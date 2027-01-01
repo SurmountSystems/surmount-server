@@ -1,0 +1,29 @@
+# rsync --exclude-from list for path: flake staging. One pattern per line.
+# Shared by crates/surmount-deploy-host/src/path_flake_staging.rs
+# (include_str!) and nix/deploy-rs-stage-path-flake.sh (deploy-rs path).
+# vendor/ keeps vendor/nix-store out of the Nix store. host-local/ is not
+# listed here: callers decide where host-local comes from.
+.git/
+result
+result-*
+crates/target/
+target/
+vendor/
+.grok-scratch
+.agents/
+.env
+.env.*
+*.pem
+*.agekey
+*.p12
+*.pfx
+id_ed25519
+id_rsa
+id_ecdsa
+id_dsa
+keys.txt
+secrets.yaml
+secrets.yml
+secrets/
+**/secrets.yaml
+**/secrets.yml

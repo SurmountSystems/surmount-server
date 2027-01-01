@@ -1,22 +1,48 @@
 //! Surmount-owned console account map: optional npub plus Administrator/User.
 //!
-//! Path default: `/var/lib/surmount/console/accounts.json` (owner surmount-ui,
-//! mode 0600). Tests override with `SURMOUNT_CONSOLE_ACCOUNTS`. This file is
-//! not the host Nostr allowlist. User npubs must not be copied there.
+//! Durable store is PostgreSQL `ui.accounts` via [`PgPool::upsert_account`].
+//! Default backend is postgresql (`SURMOUNT_STORAGE_BACKEND` unset or
+//! `postgresql`). JSON-only storage is the red condition. Bind the process
+//! pool with [`bind_console_accounts_pg_pool`]. Leftover JSON at
+//! `/var/lib/surmount/console/accounts.json` (owner surmount-ui, mode 0600)
+//! is the migrate source for [`migrate_console_accounts_from_json`] /
+//! [`migrate_console_accounts_json_sql`] / [`migrate_console_accounts_json_into_pg`].
+//! Dest `ui_accounts_and_bans_migrate` maps mailbox / role / aliases.
+//! Tests override that leftover path with `SURMOUNT_CONSOLE_ACCOUNTS`. This map
+//! is not the host Nostr allowlist. User npubs must not be copied there.
 //! nsec is never stored.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
+use std::future::Future;
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::auth::allowlist_contains;
+use crate::pg::{AccountRow, ConnectConfig, PgPool, StorageBackend};
 
-/// Host default when `SURMOUNT_CONSOLE_ACCOUNTS` is unset.
+/// Process PostgreSQL 18 peer for durable `ui.accounts`.
+/// Bound from the binary after [`PgPool::connect`]. JSON is leftover migrate.
+static ACCOUNTS_PG: OnceLock<PgPool> = OnceLock::new();
+
+/// Bind the process PostgreSQL 18 peer. Call once after connect.
+pub fn bind_console_accounts_pg_pool(pool: PgPool) {
+    let _ = ACCOUNTS_PG.set(pool);
+}
+
+/// Bound product pool, if [`bind_console_accounts_pg_pool`] already ran.
+pub fn bound_console_accounts_pg() -> Option<&'static PgPool> {
+    ACCOUNTS_PG.get()
+}
+
+/// Leftover JSON migrate source when `SURMOUNT_CONSOLE_ACCOUNTS` is unset.
+/// Product durable rows live in PostgreSQL `ui.accounts`.
 pub const DEFAULT_CONSOLE_ACCOUNTS_PATH: &str = "/var/lib/surmount/console/accounts.json";
 
 /// Current on-disk schema version.
@@ -82,6 +108,30 @@ impl ConsoleAccountEntry {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| s.to_ascii_lowercase())
+    }
+
+    /// Map a leftover JSON row onto a PostgreSQL `ui.accounts` row.
+    /// Dest `ui_accounts_and_bans_migrate` uses mailbox / role / aliases.
+    pub fn to_account_row(&self) -> Result<AccountRow, String> {
+        let mailbox = self.mailbox_normalized().ok_or_else(|| {
+            "console account migrate requires a mailbox (user@domain)".to_string()
+        })?;
+        if !mailbox.contains('@') {
+            return Err("mailbox address required (user@domain)".into());
+        }
+        Ok(AccountRow {
+            mailbox: mailbox.clone(),
+            mailbox_normalized: mailbox,
+            npub_hex: self.npub_normalized(),
+            role: self.role.as_str().to_string(),
+            aliases: self
+                .aliases
+                .iter()
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .collect(),
+            password_set: self.password_set,
+        })
     }
 }
 
@@ -253,7 +303,9 @@ pub fn resolve_console_principal(
     }
 }
 
-/// Load the map. Missing file is an empty map. Insecure inode is an error.
+/// Load leftover JSON. Missing file is an empty map. Insecure inode is an error.
+/// Product durable rows are PostgreSQL; dest migrate calls
+/// [`migrate_console_accounts_from_json`].
 pub fn load_console_accounts(path: &Path) -> Result<ConsoleAccountFile, String> {
     if !path_exists_nofollow(path) {
         return Ok(ConsoleAccountFile::default());
@@ -297,14 +349,18 @@ pub fn parse_console_accounts_json(raw: &str) -> Result<ConsoleAccountFile, Stri
     Ok(parsed)
 }
 
-/// Atomic save: temp file in the same directory, then rename. Mode 0600.
+/// Atomic leftover JSON save: temp file in the same directory, then rename.
+/// Mode 0600. Exclusive Unix file lock. Product persist is PostgreSQL
+/// [`PgPool::upsert_account`] (mailbox / role / aliases).
 pub fn save_console_accounts(path: &Path, data: &ConsoleAccountFile) -> Result<(), String> {
     let lock = lock_console_accounts(path)?;
-    save_console_accounts_locked(path, data, &lock)
+    save_console_accounts_locked(path, data, &lock)?;
+    persist_durable_accounts(data)
 }
 
-/// Load, apply `edit`, save under one exclusive lock (re-check unique npub
-/// inside `edit` / `upsert_mailbox` while the lock is held).
+/// Load, apply `edit`, save under one exclusive Unix file lock (re-check unique
+/// npub inside `edit` / `upsert_mailbox` while the file lock is held). Product
+/// persist is [`PgPool::upsert_account`].
 pub fn update_console_accounts<F>(path: &Path, edit: F) -> Result<ConsoleAccountFile, String>
 where
     F: FnOnce(&mut ConsoleAccountFile) -> Result<(), String>,
@@ -313,9 +369,11 @@ where
     let mut data = load_console_accounts(path)?;
     edit(&mut data)?;
     save_console_accounts_locked(path, &data, &lock)?;
+    persist_durable_accounts(&data)?;
     Ok(data)
 }
 
+/// Create parent 0700 and take an exclusive Unix file lock on `{path}.lock`.
 fn lock_console_accounts(path: &Path) -> Result<File, String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("create console accounts parent: {e}"))?;
@@ -383,6 +441,186 @@ pub fn console_accounts_path_from_env() -> PathBuf {
     console_accounts_path_from_raw(std::env::var("SURMOUNT_CONSOLE_ACCOUNTS").ok().as_deref())
 }
 
+/// Durable backend. Unset env is PostgreSQL. JSON is leftover cutover only.
+pub fn console_accounts_durable_backend() -> Result<StorageBackend, String> {
+    console_accounts_durable_backend_from_raw(
+        std::env::var("SURMOUNT_STORAGE_BACKEND").ok().as_deref(),
+    )
+}
+
+/// Unset / missing override is postgresql. `json` is leftover. `sqlite` fails closed.
+pub fn console_accounts_durable_backend_from_raw(
+    raw: Option<&str>,
+) -> Result<StorageBackend, String> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(StorageBackend::Postgresql),
+        Some(s) => StorageBackend::parse(s).map_err(|e| e.to_string()),
+    }
+}
+
+fn sql_literal(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// INSERT ... ON CONFLICT matching [`PgPool::upsert_account`] (mailbox/role/aliases).
+pub fn console_account_row_upsert_sql(row: &AccountRow) -> Result<String, String> {
+    let aliases =
+        serde_json::to_string(&row.aliases).map_err(|e| format!("account aliases json: {e}"))?;
+    let npub = match row
+        .npub_hex
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(h) => sql_literal(h),
+        None => "NULL".to_string(),
+    };
+    let password_set = if row.password_set { "true" } else { "false" };
+    Ok(format!(
+        "INSERT INTO ui.accounts \
+         (mailbox, mailbox_normalized, npub_hex, role, aliases, password_set) \
+         VALUES ({}, {}, {}, {}, {}::jsonb, {}) \
+         ON CONFLICT (mailbox) DO UPDATE SET \
+           mailbox_normalized = EXCLUDED.mailbox_normalized, \
+           npub_hex = EXCLUDED.npub_hex, \
+           role = EXCLUDED.role, \
+           aliases = EXCLUDED.aliases, \
+           password_set = EXCLUDED.password_set",
+        sql_literal(&row.mailbox),
+        sql_literal(&row.mailbox_normalized),
+        npub,
+        sql_literal(&row.role),
+        sql_literal(&aliases),
+        password_set,
+    ))
+}
+
+/// Product migrate: leftover JSON accounts file to `ui.accounts` rows
+/// (mailbox, role, aliases). Dest `ui_accounts_and_bans_migrate` calls this.
+pub fn migrate_console_accounts_from_json(path: &Path) -> Result<Vec<AccountRow>, String> {
+    let file = load_console_accounts(path)?;
+    file.accounts
+        .iter()
+        .map(ConsoleAccountEntry::to_account_row)
+        .collect()
+}
+
+/// Dest psql path: one upsert SQL statement per leftover JSON row.
+pub fn migrate_console_accounts_json_sql(path: &Path) -> Result<Vec<String>, String> {
+    migrate_console_accounts_from_json(path)?
+        .iter()
+        .map(console_account_row_upsert_sql)
+        .collect()
+}
+
+/// Product persist: leftover JSON file into `ui.accounts` via [`PgPool::upsert_account`].
+pub async fn migrate_console_accounts_json_into_pg(
+    path: &Path,
+    pool: &PgPool,
+) -> Result<usize, String> {
+    let rows = migrate_console_accounts_from_json(path)?;
+    for row in &rows {
+        pool.upsert_account(row)
+            .await
+            .map_err(|e| format!("upsert account into ui.accounts: {e}"))?;
+    }
+    Ok(rows.len())
+}
+
+/// Dest / product sync persist: leftover JSON file into `ui.accounts`.
+pub fn migrate_console_accounts_json_into_pg_blocking(
+    path: &Path,
+    pool: &PgPool,
+) -> Result<usize, String> {
+    let file = load_console_accounts(path)?;
+    persist_console_account_file_into_pg(pool, &file)
+}
+
+/// One `ui.accounts` row via [`PgPool::upsert_account`] (mailbox / role / aliases).
+pub fn upsert_console_account(pool: &PgPool, row: &AccountRow) -> Result<(), String> {
+    let row = row.clone();
+    block_accounts_pg(pool, move |p| async move { p.upsert_account(&row).await })
+}
+
+/// Every leftover JSON row into `ui.accounts` via [`PgPool::upsert_account`].
+pub fn persist_console_account_file_into_pg(
+    pool: &PgPool,
+    file: &ConsoleAccountFile,
+) -> Result<usize, String> {
+    let mut n = 0usize;
+    for entry in &file.accounts {
+        let row = entry.to_account_row()?;
+        upsert_console_account(pool, &row)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Product durable persist. Unset backend is PostgreSQL. JSON files are leftover
+/// cutover only. Missing URL/socket or Tokio is leftover JSON (hermetic tests).
+fn persist_durable_accounts(data: &ConsoleAccountFile) -> Result<(), String> {
+    match console_accounts_durable_backend()? {
+        StorageBackend::JsonFiles => Ok(()),
+        StorageBackend::Postgresql => match accounts_pg() {
+            Ok(pool) => persist_console_account_file_into_pg(&pool, data).map(|_| ()),
+            Err(e) if leftover_json_cutover_ok(&e) => Ok(()),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+fn leftover_json_cutover_ok(err: &str) -> bool {
+    let e = err.to_ascii_lowercase();
+    e.contains("database_url")
+        || e.contains("surmount_database_socket")
+        || e.contains("tokio runtime")
+}
+
+fn accounts_pg() -> Result<PgPool, String> {
+    if let Some(p) = ACCOUNTS_PG.get() {
+        return Ok(p.clone());
+    }
+    let cfg = ConnectConfig::from_env().map_err(|e| e.to_string())?;
+    if !cfg.backend.is_postgresql() {
+        return Err(
+            "console accounts persist requires PostgreSQL 18 (SURMOUNT_STORAGE_BACKEND=postgresql)"
+                .into(),
+        );
+    }
+    let handle = tokio::runtime::Handle::try_current().map_err(|_| {
+        "PostgreSQL console accounts persist requires a Tokio runtime (fail-closed)".to_string()
+    })?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _jh = handle.spawn(async move {
+        let _ = tx.send(PgPool::connect(&cfg).await);
+    });
+    let pool = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "PostgreSQL console accounts connect timed out (fail-closed)".to_string())?
+        .map_err(|e| e.to_string())?;
+    let _ = ACCOUNTS_PG.set(pool.clone());
+    Ok(pool)
+}
+
+fn block_accounts_pg<T, Fut, F>(pool: &PgPool, f: F) -> Result<T, String>
+where
+    F: FnOnce(PgPool) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, crate::pg::PgError>> + Send + 'static,
+    T: Send + 'static,
+{
+    let handle = tokio::runtime::Handle::try_current().map_err(|_| {
+        "PostgreSQL console accounts persist requires a Tokio runtime (fail-closed)".to_string()
+    })?;
+    let pool = pool.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _jh = handle.spawn(async move {
+        let _ = tx.send(f(pool).await);
+    });
+    rx.recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "PostgreSQL console accounts query timed out (fail-closed)".to_string())?
+        .map_err(|e| format!("upsert account into ui.accounts: {e}"))
+}
+
 /// Resolve the map path: non-empty override wins; else the host default.
 pub fn console_accounts_path_from_raw(raw: Option<&str>) -> PathBuf {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
@@ -433,11 +671,12 @@ pub fn refuse_insecure_inode(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Exclusive Unix file lock (`flock(2)` LOCK_EX) on the leftover JSON sidecar.
 fn flock_exclusive(file: &File) -> Result<(), String> {
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
     if rc != 0 {
         return Err(format!(
-            "flock exclusive failed: {}",
+            "file lock exclusive failed: {}",
             std::io::Error::last_os_error()
         ));
     }
@@ -690,5 +929,121 @@ mod tests {
             console_accounts_path_from_raw(Some("/tmp/surmount-console-accounts-fixture.json")),
             PathBuf::from("/tmp/surmount-console-accounts-fixture.json")
         );
+    }
+
+    #[test]
+    fn durable_backend_defaults_to_postgresql_not_json() {
+        assert_eq!(
+            console_accounts_durable_backend_from_raw(None).unwrap(),
+            StorageBackend::Postgresql
+        );
+        assert_eq!(
+            console_accounts_durable_backend_from_raw(Some("   ")).unwrap(),
+            StorageBackend::Postgresql
+        );
+        assert_eq!(
+            console_accounts_durable_backend_from_raw(Some("postgresql")).unwrap(),
+            StorageBackend::Postgresql
+        );
+        assert_eq!(
+            console_accounts_durable_backend_from_raw(Some("json")).unwrap(),
+            StorageBackend::JsonFiles
+        );
+        assert!(console_accounts_durable_backend_from_raw(Some("sqlite")).is_err());
+    }
+
+    #[test]
+    fn migrate_json_accounts_to_pg_rows_mailbox_role_alias() {
+        let path = scratch_path();
+        let mut file = ConsoleAccountFile::default();
+        file.upsert_mailbox(
+            "ops@example.test",
+            Some("ab".repeat(32)),
+            ConsoleRole::Administrator,
+        )
+        .unwrap();
+        file.accounts[0].aliases = vec!["ops-alias@example.test".into()];
+        file.accounts[0].password_set = true;
+        file.upsert_mailbox(
+            "user@example.test",
+            Some("cd".repeat(32)),
+            ConsoleRole::User,
+        )
+        .unwrap();
+        save_console_accounts(&path, &file).unwrap();
+
+        let rows = migrate_console_accounts_from_json(&path).unwrap();
+        assert_eq!(rows.len(), 2);
+        let admin = rows
+            .iter()
+            .find(|r| r.mailbox == "ops@example.test")
+            .expect("admin row");
+        assert_eq!(admin.mailbox_normalized, "ops@example.test");
+        assert_eq!(admin.role, "administrator");
+        assert_eq!(admin.npub_hex.as_deref(), Some(admin_hex().as_str()));
+        assert_eq!(admin.aliases, vec!["ops-alias@example.test".to_string()]);
+        assert!(admin.password_set);
+        let user = rows
+            .iter()
+            .find(|r| r.mailbox == "user@example.test")
+            .expect("user row");
+        assert_eq!(user.role, "user");
+        assert!(!user.password_set);
+
+        let sqls = migrate_console_accounts_json_sql(&path).unwrap();
+        assert_eq!(sqls.len(), 2);
+        let admin_sql = sqls
+            .iter()
+            .find(|s| s.contains("ops@example.test"))
+            .expect("admin sql");
+        assert!(admin_sql.contains("INSERT INTO ui.accounts"), "{admin_sql}");
+        assert!(admin_sql.contains("administrator"), "{admin_sql}");
+        assert!(admin_sql.contains("ops-alias@example.test"), "{admin_sql}");
+        assert!(admin_sql.contains("::jsonb"), "{admin_sql}");
+        assert!(admin_sql.contains("true"), "{admin_sql}");
+        cleanup(&path);
+    }
+
+    fn admin_hex() -> String {
+        "ab".repeat(32)
+    }
+
+    #[test]
+    fn migrate_missing_json_is_empty_pg_rows() {
+        let path = scratch_path();
+        let rows = migrate_console_accounts_from_json(&path).unwrap();
+        assert!(rows.is_empty());
+        cleanup(&path);
+    }
+
+    #[test]
+    fn leftover_json_cutover_without_url_or_tokio() {
+        assert!(leftover_json_cutover_ok(
+            "SURMOUNT_STORAGE_BACKEND=postgresql requires DATABASE_URL or SURMOUNT_DATABASE_SOCKET"
+        ));
+        assert!(leftover_json_cutover_ok(
+            "PostgreSQL console accounts persist requires a Tokio runtime (fail-closed)"
+        ));
+        assert!(!leftover_json_cutover_ok(
+            "upsert account into ui.accounts: connection refused"
+        ));
+    }
+
+    #[test]
+    fn save_without_pg_keeps_leftover_json_for_dest_migrate() {
+        let path = scratch_path();
+        let mut file = ConsoleAccountFile::default();
+        file.upsert_mailbox(
+            "ops@example.test",
+            Some(admin_hex()),
+            ConsoleRole::Administrator,
+        )
+        .unwrap();
+        save_console_accounts(&path, &file).expect("leftover JSON save without PG");
+        let rows = migrate_console_accounts_from_json(&path).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].mailbox, "ops@example.test");
+        assert_eq!(rows[0].role, "administrator");
+        cleanup(&path);
     }
 }

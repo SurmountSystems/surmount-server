@@ -2,6 +2,7 @@
 name = "surmount-secrets-install"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Domain A to Domain B deploy-secrets install bridge and Vaultwarden export-to-staging"
 publish = false
@@ -17,6 +18,10 @@ path = "src/bin/secrets-export-bw-to-staging.rs"
 [lib]
 name = "surmount_secrets_install"
 path = "src/lib.rs"
+
+[dependencies]
+oo7.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

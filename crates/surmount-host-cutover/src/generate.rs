@@ -83,10 +83,10 @@ pub fn staging_item_inventory_ok(
     if host.is_empty() {
         return Err("missing-host".into());
     }
-    if let Some(want) = host_id {
-        if host != want {
-            return Err("host-mismatch".into());
-        }
+    if let Some(want) = host_id
+        && host != want
+    {
+        return Err("host-mismatch".into());
     }
     let hpath = read_attr(&attr, "surmount.path").unwrap_or_default();
     if hpath.is_empty() {

@@ -2,6 +2,7 @@
 name = "surmount-host-cutover"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Host cutover driver (inventory, fragments, secrets/deploy plan). Default dry-run."
 publish = false

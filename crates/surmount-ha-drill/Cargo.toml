@@ -1,0 +1,24 @@
+[package]
+name = "surmount-ha-drill"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101.0"
+license = "Unlicense"
+publish = false
+description = "Rust QEMU multi-node HA failover drill. No Python test driver."
+
+# Isolated workspace until L2-REG / L2-0 enrolls this crate as a root
+# workspace member. Remove this table, then switch version/edition/
+# rust-version/license/lints to workspace = true.
+[workspace]
+
+[[bin]]
+name = "surmount-ha-drill"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_ha_drill"
+path = "src/lib.rs"
+
+[profile.release]
+trim-paths = "object"

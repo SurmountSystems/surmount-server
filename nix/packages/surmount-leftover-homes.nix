@@ -49,7 +49,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-leftover-homes";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   postBuild = ''
     wrapProgram $out/bin/surmount-leftover-homes \
       --prefix PATH : ${lib.makeBinPath [ pkgs.git ]}

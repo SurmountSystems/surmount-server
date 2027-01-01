@@ -2,6 +2,7 @@
 name = "surmount-shc"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Sovereign Hybrid Compute customer user-api client (rDNS PTR and support tickets)"
 publish = false

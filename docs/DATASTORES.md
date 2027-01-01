@@ -4,7 +4,15 @@ Intentional design of every durable and semi-durable store in the Surmount
 mail + web stack. Written for a senior database engineer: precise, no
 "defaults are fine," explicit unknowns, load-test honesty.
 
-**Last updated:** 2026-09-11 (per-site onion nicknames JSON + published-hostnames
+**Last updated:** 2026-12-26 (proposed HA stores in section 7.4;
+operator map [ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md); live mail
+store unchanged). Prior 2026-12-25 (bus-relay
+`routes/dynamic-routes.json` and
+`routes/secrets/<sha256 hex of kind NUL key>` under
+`/var/lib/surmount-bus-relay`; living doc [bus-relay.md](bus-relay.md)).
+Prior 2026-12-15 (bus-relay durable queue
+`/var/lib/surmount-bus-relay`; living doc [bus-relay.md](bus-relay.md)).
+Prior 2026-09-11 (per-site onion nicknames JSON + published-hostnames
 dir; HS keys still off git). Prior 2026-08-19 (sshd host keys: module generates ed25519 only;
 leftover RSA files on a live host are not deleted by hostKeys). Prior
 2026-08-17 (Arti HS identity dir + optional onion map file)
@@ -20,8 +28,15 @@ leftover RSA files on a live host are not deleted by hostKeys). Prior
 > Historical 0.11.8 only:
 > [research/stalwart-stores-evidence-2026-07-30.md](research/stalwart-stores-evidence-2026-07-30.md).
 
-> **Engine version:** Surmount pins Stalwart **0.16.15** via release-binary FODs
-> (`nix/packages/stalwart-mail.nix`, `modules/stalwart-service.nix`). Host
+> **Engine version (2026-12-22):** the live server is Stalwart **1.2.4**.
+> The 1.x target is repository pin **1.3.2** (`stalwart-mail-v1`) because
+> upstream withdrew v1.2.4, and upgrading the live server is a separate
+> decision. **0.16.27** remains in tree as the default package argument.
+> Both are release-binary FODs
+> (`nix/packages/stalwart-mail.nix`, `modules/stalwart-service.nix`). The
+> 0.16 store is pre-1.0 and 1.x refuses it, so the 1.x package only runs
+> after the gated cutover in `modules/stalwart-store-migrate.nix`
+> ([MIGRATION.md](MIGRATION.md)). Host
 > channel is **nixos-26.05**; engine is not the channel package. Early scaffold
 > briefly used channel **0.11.8** on host **25.05** (historical only).
 
@@ -29,7 +44,8 @@ leftover RSA files on a live host are not deleted by hostKeys). Prior
 [operator-direction.md](operator-direction.md).
 **Companions:** [STACK.md](STACK.md), [OPS.md](OPS.md),
 [MIGRATION.md](MIGRATION.md), [SECRETS.md](SECRETS.md),
-[SECURITY.md](SECURITY.md), [glossary.md](glossary.md).
+[SECURITY.md](SECURITY.md), [glossary.md](glossary.md),
+[ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md).
 
 Official Stalwart storage docs (authoritative for engine behavior):
 
@@ -426,7 +442,7 @@ Current engine store evidence:
 
 **Hermetic FODs (not auto-applied as engine config):**
 
-- Spam-filter **3.0.0** and WebUI zip are installed under
+- Spam-filter **3.0.4** (`spam-filter-rules.json.gz` only) and WebUI zip are installed under
   `/etc/surmount/stalwart/` via `environment.etc` in `modules/mail.nix`.
 - They are **not** the message DB and are **not** wired through TOML
   `spam-filter.resource` settings. Operator points SpamSettings / resource URL
@@ -452,9 +468,10 @@ section 2.
 
 ### 5.4 Spam-filter FOD is not the message store
 
-`nix/packages/stalwart-spam-filter.nix` pins spam-filter **3.0.0**
-(`spam-filter.toml` + `spam-filter-rules.json.gz` FODs). `modules/mail.nix`
-installs them under `/etc/surmount/stalwart/` for operators. That material is
+`nix/packages/stalwart-spam-filter.nix` pins spam-filter **3.0.4**
+(`spam-filter-rules.json.gz` only; v3.0.3 dropped `spam-filter.toml`).
+`modules/mail.nix` installs that archive under `/etc/surmount/stalwart/`
+for operators. That material is
 **anti-spam configuration**, completely separate from RocksDB message data.
 Do not back it up as if it were mail; it is in the Nix store via the system
 closure. Engine consumption is Day-2 apply/WebUI, not automatic first-boot
@@ -495,6 +512,12 @@ Live authority is only the Stalwart store. Never auto-import on activation.
 | Logical **four-store model** + internal directory in data store | **Working model** (upstream fact + proposed) |
 | Physical **all-RocksDB co-location** on single VPS | **Scaffold default** (not operator-accepted) |
 | External PG/S3/ES/Redis/FDB | **Not selected**; reopen with evidence + doc update |
+
+Multi-host HA PostgreSQL is **proposed** in
+[ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md) and listed in section 7.4.
+It is not live. It does not migrate the live Stalwart **1.2.4** RocksDB
+directory on surmount-1. The row above stays the live single-VPS
+posture.
 
 ### 6.2 Why provisional RocksDB co-location (rationale, not "nixpkgs said so")
 
@@ -554,13 +577,14 @@ wired in modules yet.
 | Stalwart data+blob+FTS+lookup | RocksDB (provisional) | `/var/lib/stalwart-mail/db` | WAL + process; stop-service backup preferred | restic `mailDataDir`; test restore | Mail passwords inside engine DB | Stalwart |
 | Stalwart internal directory | Same RocksDB | inside `db` | Same | Same | Credential hashes | Stalwart |
 | Stalwart webadmin cache | Files | `/var/cache/stalwart-mail` | Ephemeral cache | Optional / skip | No | Stalwart package |
-| Spam-filter rules | TOML + rules FODs in Nix store | `/etc/surmount/stalwart/` (3.0.0); apply/WebUI to engine | Immutable in closure | Via nix / flake | No | `mail.nix` + spam-filter package |
+| Spam-filter rules | rules JSON FOD in Nix store | `/etc/surmount/stalwart/spam-filter-rules.json.gz` (3.0.4); apply/WebUI to engine | Immutable in closure | Via nix / flake | No | `mail.nix` + spam-filter package |
 | MailPlus import staging | Maildir files | `/var/lib/surmount/import/...` | Files | Optional until import done | May contain mail | Operator |
 | Surmount state root | dir | `/var/lib/surmount` | Files | restic `stateDir` | Future sessions etc. | Surmount |
 | Management UI durable state | Optional ban/whitelist-last-used JSON; future sessions | default `stateDir/ui/ban-state.json` when accessControl.enable; no secrets | Files | With `stateDir` | Session secrets via sops (future); ban state is IPs only | Surmount management-ui |
 | Console account map | Versioned JSON list | `/var/lib/surmount/console/accounts.json` (Nix `consoleAccountsFile` / `SURMOUNT_CONSOLE_ACCOUNTS`; owner `surmount-ui` mode 0600) | Files | With `stateDir` | Optional npub hex + mailbox + role; **never nsec**; not the host allowlist | Surmount management-ui |
 | Contributor NWC store | Versioned JSON list | `/var/lib/surmount/secrets/ui/nwc.json` (Nix `nwcStoreFile` / `SURMOUNT_NWC_STORE`; owner `surmount-ui` mode 0600) | Files | With durable Domain B | NIP-47 `nostr+walletconnect` URIs per mailbox; **never nsec**; never echoed in HTML/JSON/logs | Surmount management-ui |
 | Extra static site document roots | Static HTML/CSS/JS/media | `/var/lib/surmount/static-sites/<slug>` (Nix `managementUi.staticVhosts`; env `SURMOUNT_STATIC_VHOSTS_FILE`) | Files | Operator copy from DS3018xs GVFS; not git | Public site files (no deploy secrets) | surmount-management-ui |
+| Bus relay durable queue | JSON files + seen markers | `/var/lib/surmount-bus-relay` (`queue/`, `seen/`, `dead/`; systemd StateDirectory 0700) | Files; fsync then rename | Not in restic `mailDataDir`/`stateDir` today; 7-day queue; **not** a Stalwart store | No (webhook HMAC key is Domain B, not this dir) | `modules/bus-relay.nix`, [bus-relay.md](bus-relay.md) |
 | Arti HS identity | Arti onion-service keystore | `surmount.artiHiddenService.onionServiceStateDir` (module default `/run/surmount-secrets/arti/onion-service` is **ephemeral**; live host uses durable Domain B under `/var/lib/surmount/secrets/arti/onion-service`) | Files; **reboot-safe only if not `/run`** | **Operator offline backup** (still residual). Never public git | **HS private keys** (0700 keystore). Onion **hostname** is not a secret | `surmount-arti`; module does not create the dir |
 | Arti process cache / HOME | Arti cache + `port_info.json` | `/var/lib/surmount/arti` (tmpfiles 0750 `surmount-arti`). Live host-local sets unit `HOME=` here | Files | Optional / skip | No keys | `surmount-arti` |
 | Optional onion map file | JSON host-to-onion overrides | `SURMOUNT_ONION_MAP_FILE` only if set | Files | With operator path | Onion hostnames only; never HS keys | Operator / management-ui (loaded at process start) |
@@ -584,6 +608,8 @@ wired in modules yet.
 | Static legacy sites | Files | vhost root TBD | Files | With site content | Usually public | web.nix / open-choices |
 | Nostr | **No server-side private key store** | nsec on clients only | N/A | N/A | Never store nsec server-side | open-choices |
 | Provider DNS | External | registrar | External | Export zones | API tokens in sops if used | DNS.md |
+| Cold Stalwart store backups | restic/files (existing) | `/mnt/hdd/backups/stalwart-mail` (live-store under `live-store/`) | Files on the mail host HDD | Independent of HA replication; do not retarget | No secrets in git | [BACKUPS-HA.md](BACKUPS-HA.md) |
+| Proposed HA cluster (not live) | PostgreSQL plus per-host files | section 7.4 | Proposed | Proposed PITR; not a live cutover | Private keys stay on the generating host; never git | [ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md) |
 
 ### 7.1 Vaultwarden engine recommendation (single VPS)
 
@@ -606,6 +632,70 @@ Multi-page console is largely stateless today (SSR + inventory proxies). Future 
 Prefer a **small dedicated SQLite** (or files) under `/var/lib/surmount`,
 backed up with `stateDir`, rather than stuffing product state into Stalwart
 RocksDB. Never a second mailbox corpus.
+
+### 7.3 Bus relay queue (`/var/lib/surmount-bus-relay`)
+
+Grok OSS session events queued for elephant webhook delivery. systemd
+`StateDirectory=surmount-bus-relay` mode `0700`. Layout from
+`crates/surmount-bus-relay/src/store.rs` is `queue/` (pending JSON),
+`seen/` (dedupe markers with first-seen Unix ms, seven-day window), and
+`dead/` (JSON after the 24 h retry window). The same StateDirectory
+holds `routes/dynamic-routes.json` and
+`routes/secrets/<sha256 hex of kind NUL key>` (mode `0600`). JSON
+holds no secret bytes. This directory is not a
+Stalwart store and is not under restic `stateDir` (`/var/lib/surmount`).
+The webhook HMAC shared key is Domain B at
+`/var/lib/surmount/secrets/surmount-bus-relay.webhook.sec`, not a file
+under this directory. Living operator doc: [bus-relay.md](bus-relay.md).
+
+### 7.4 Proposed HA datastores (not live)
+
+Named by [ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md). Do not invent
+stores. Do not migrate the live Stalwart **1.2.4** RocksDB directory on
+surmount-1. Dest is **surmount-2**. Horizon is this laptop and is never
+a remote builder. Private keys stay on the generating host. Never git.
+Never `/nix/store`. Never copy between hosts.
+
+Proposed PostgreSQL cluster: one instance on each of surmount-1,
+surmount-2, and a future **surmount-witness**. Acknowledge a write only
+after at least one other node has durably applied it. Databases and
+least-privilege roles:
+
+| Database / role | Contents (proposed) |
+|-----------------|---------------------|
+| `stalwart` | Mail data, blobs, lookup, and directory after a verified migration |
+| `heartwood` | Heartwood metadata |
+| `git_bolt` | Git Bolt verification records |
+| `surmount_control` | Epoch, fence, route table, durable switch journal |
+| `management_ui` | Accounts, bans, rate-limit state that must survive failover |
+| `bus_relay` | Relay queues; preserve relay deduplication keys |
+| `splora_meta` | Splora allowlists and import queues |
+| `vaultwarden` | Vaultwarden when enabled |
+| `uptime` | ProbeSample rows and related uptime state |
+
+Related per-host files the spec also names:
+
+| Component | Engine | Path / URI | Durability | Backup | Secrets? | Owner |
+|-----------|--------|------------|------------|--------|----------|-------|
+| Isolated Arti HS identity (proposed) | Arti keystore | `/var/lib/surmount/secrets/arti-services/<name>/state` | Files; systemd startup verifies existing identity | Operator offline backup | **HS private keys**. Never git | Per-service Arti daemon |
+| Isolated Arti cache / HOME (proposed) | Files | `/var/lib/surmount/arti-services/<name>/cache` and `.../home` | Ephemeral cache | Skip | No keys | Per-service Arti daemon |
+| Onion public directory (proposed) | Signed JSON | `/var/lib/surmount/onion-public` (`directory.json` plus `nodes/<name>/record.json`) | Files; exclusive file lock on a separate lock file | Public; restic optional | Public onions and signatures only. Never HS keys | Onion directory publisher |
+| Onion private directory (proposed) | Signed JSON | `/var/lib/surmount/onion-private` (`directory.json` plus restricted `nodes/<name>/record.json`) | Files; exclusive file lock on a separate lock file | Restricted metadata, not HS keys | Restricted onion addresses. Never HS keys | Restricted services |
+| Heartwood Git objects (proposed) | Content-addressed files | Per-host object files; replicate to peer and witness before ref ack | Files plus `heartwood` PostgreSQL metadata | Proposed; retain source read-only through cutover | Repo contents; no HS keys | Heartwood ([HEARTWOOD.md](HEARTWOOD.md)) |
+| Splora local indexes (proposed) | RocksDB (rebuildable) | Local per-network index; not the HA copy | Rebuildable local | Skip as source of truth | No HS keys | Splora; allowlists live in `splora_meta` |
+| HA TLS private keys (proposed) | PEM | `/var/lib/surmount/secrets/ha/tls/<host>/edge-key.pem` and `mail-key.pem` | Files 0600 | Offline copies; re-issuable | **Private keys**. Certificate hostnames on that host only | Edge and Stalwart on that host |
+| Witness durable outbox (proposed) | Files | Local on the witness when the HA database is down | Files; replay with unique ids | Proposed | No HS keys | Uptime / witness |
+| Production data mount (proposed) | Filesystem | `/srv/surmount-production` | Host volume | Proposed | Host-local data, not git | PostgreSQL, mail, and Git data |
+
+Existing cold Stalwart backups stay at `/mnt/hdd/backups/stalwart-mail`
+including `live-store/`. Do not retarget those trees. PITR map:
+[BACKUPS-HA.md](BACKUPS-HA.md). Related later Stalwart HA operator doc:
+[STALWART-HA.md](STALWART-HA.md). Git Bolt verifier:
+[GIT-BOLT.md](GIT-BOLT.md).
+
+A failed verification aborts a store cutover. DKIM and TLS stay as
+host-local file references. Do not put those private keys into
+replicated tables.
 
 ---
 
@@ -650,7 +740,7 @@ A backup never restored is theater ([SECURITY.md](SECURITY.md)).
 |----------|------|
 | MailPlus Maildir export | **Import source only** |
 | MBOX/PST conversions | Import source |
-| spam-filter.toml FOD | Config in Nix store |
+| spam-filter-rules.json.gz FOD | Config in Nix store |
 | git history | Not a mail backup |
 | FTS alone | Not a restore path for bodies |
 
@@ -681,6 +771,11 @@ duplicate messages. Operator-run only.
 | `modules/mail.nix` | Stalwart wiring; store layout choice documented here |
 | `modules/backups.nix` | restic paths |
 | `modules/options.nix` | `mailDataDir`, `stateDir`, backup knobs |
+| [bus-relay.md](bus-relay.md) / `modules/bus-relay.nix` | Grok OSS session queue; not a Stalwart store |
+| [ARTI-BLUEGREEN-HA.md](ARTI-BLUEGREEN-HA.md) | Isolated Arti, blue/green slots, proposed HA stores |
+| [BACKUPS-HA.md](BACKUPS-HA.md) | PostgreSQL PITR; cold Stalwart trees stay on disk |
+| [STALWART-HA.md](STALWART-HA.md) | Proposed Stalwart 1.3.2 Keep/Carbonado land; not live 1.2.4 |
+| [HEARTWOOD.md](HEARTWOOD.md) / [GIT-BOLT.md](GIT-BOLT.md) | Proposed Heartwood and Git Bolt; default off |
 
 ---
 

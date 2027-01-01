@@ -1,0 +1,1 @@
+{"@type":"upsert","object":"Application","matchOn":["description"],"value":{"webui":{"enable":true,"description":"Stalwart Web Interface","resourceUrl":"file:///etc/surmount/stalwart/webui.zip","urlPrefix":{"/account":true,"/admin":true},"autoUpdateInterval":2592000000,"unpackDirectory":null,"oauthClientId":null,"oauthScopes":{}}}}

@@ -5,6 +5,8 @@
 # never 95 percent of one CPU. Job slots stay under MemoryMax.
 # Mail, management-ui, sshd, Arti, and networking stay un-niced.
 # Do not start this unit on the live guest from an agent.
+# Dest HA (surmount.ha.resources.enable) pins Lake to builder leftover
+# cores and I/O so Lake cannot eat production CPU, memory, or disk.
 
 {
   config,
@@ -16,6 +18,13 @@ let
   cfg = config.surmount;
   lake = cfg.lake;
   inherit (lib) mkIf mkMerge;
+  destHa = lib.attrByPath [ "ha" "resources" "enable" ] false cfg;
+  destCpus = "16-79";
+  destLakeExtra = lib.optionalAttrs destHa {
+    AllowedCPUs = destCpus;
+    CPUWeight = 20;
+    IOWeight = 20;
+  };
   sliceName = "surmount-lake";
   cpuQuotaAuto = lake.cpuQuota == "auto" || lake.cpuQuota == "";
   sliceCpu =
@@ -50,6 +59,10 @@ in
           assertion = builtins.substring 0 1 lake.workDir == "/";
           message = "surmount.lake.workDir must be an absolute path.";
         }
+        {
+          assertion = !destHa || !(lib.hasInfix "/dev/shm" lake.workDir);
+          message = "surmount.lake.workDir must not be /dev/shm when dest HA resources are enabled.";
+        }
       ];
 
       users.groups.surmount-lake = { };
@@ -72,7 +85,8 @@ in
           IOAccounting = true;
           MemoryMax = lake.memoryMax;
         }
-        // sliceCpu;
+        // sliceCpu
+        // destLakeExtra;
       };
 
       systemd.services.surmount-lake = {
@@ -112,14 +126,20 @@ in
           LogRateLimitBurst = 50000;
           NoNewPrivileges = true;
         }
-        // sliceCpu;
+        // sliceCpu
+        // destLakeExtra;
       };
 
       # Do not Nice= mail, management-ui, sshd, Arti, or networking here.
       systemd.services.stalwart-mail.serviceConfig.OOMScoreAdjust = lib.mkDefault (-300);
       systemd.services.surmount-management-ui.serviceConfig.OOMScoreAdjust = lib.mkDefault (-300);
       systemd.services.sshd.serviceConfig.OOMScoreAdjust = lib.mkDefault (-300);
-      systemd.services.surmount-arti-hidden-service.serviceConfig.OOMScoreAdjust = lib.mkDefault (-300);
+      # Do not instantiate the daemon unit when startDaemon is false.
+      # A bare serviceConfig assignment would create it with enable defaulting
+      # to true. OOM protection still applies when the daemon is requested.
+      systemd.services.surmount-arti-hidden-service = lib.mkIf cfg.artiHiddenService.startDaemon {
+        serviceConfig.OOMScoreAdjust = lib.mkDefault (-300);
+      };
     })
   ];
 }

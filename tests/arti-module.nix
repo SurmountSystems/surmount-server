@@ -62,6 +62,7 @@ let
       "t4-no-key-material-state"
     )
   ]
+  ++ hardeningTests
   ++ (
     if hostPaths == null then
       [ ]
@@ -81,6 +82,56 @@ let
         )
       ]
   );
+
+  # Pure arti.toml hardening text (modules/lib/arti-hardening.nix, arti-v2.9.0
+  # keys). The option defaults and the generated file are asserted in
+  # module-eval.nix; these pin the exact TOML shape of the helper itself.
+  hardening = if lib != null then import ../modules/lib/arti-hardening.nix { inherit lib; } else null;
+  defaultPow = {
+    enable = true;
+    rendQueueDepth = 8192;
+  };
+  defaultRate = {
+    perSecond = 25;
+    burst = 200;
+  };
+
+  hardeningTests =
+    if hardening == null then
+      [ ]
+    else
+      [
+        (
+          assert
+            hardening.onionServiceHardeningKeys {
+              pow = defaultPow;
+              introRateLimit = defaultRate;
+            } == "enable_pow = true\npow_rend_queue_depth = 8192\nrate_limit_at_intro = [25, 200]";
+          "t8-hardening-keys-defaults"
+        )
+        (
+          assert
+            hardening.onionServiceHardeningKeys {
+              pow = {
+                enable = false;
+                rendQueueDepth = 4096;
+              };
+              introRateLimit = {
+                perSecond = 10;
+                burst = 50;
+              };
+            } == "enable_pow = false\npow_rend_queue_depth = 4096\nrate_limit_at_intro = [10, 50]";
+          "t9-hardening-keys-overrides"
+        )
+        (
+          assert hardening.vanguardsTable { mode = "full"; } == "[vanguards]\nmode = \"full\"";
+          "t10-vanguards-full-table"
+        )
+        (
+          assert hardening.vanguardsTable { mode = "lite"; } == "[vanguards]\nmode = \"lite\"";
+          "t11-vanguards-lite-table"
+        )
+      ];
 
   # Optional note: full arti contracts (startDaemon gate, ConditionPathIsDirectory)
   # are in module-eval.nix. Do not re-import nixosSystem here (Issue 7).

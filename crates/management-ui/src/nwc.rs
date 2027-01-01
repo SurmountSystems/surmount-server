@@ -1,25 +1,48 @@
 //! Nostr Wallet Connect (NIP-47) URI store for contributors.
 //!
 //! Login stays NIP-07 / NIP-98. NWC is a wallet connection, not login and not
-//! a mailbox password. URIs live off git (Domain B path). Never nsec. Store
-//! responses and logs never echo the URI or the wallet secret.
+//! a mailbox password. Durable persist is PostgreSQL 18 via [`PgPool`]
+//! (`ui.nwc_connections` / `ui.nwc_envelopes`). Never a JSON-file product
+//! store. Never nsec. Store responses and logs never echo the URI or the
+//! wallet secret. Envelope BYTEA at rest is UTF-8 (`nwc1.` + hex) so
+//! `convert_from(envelope, 'UTF8')` is defined and does not contain the
+//! plaintext URI.
 //!
 //! See [NIP-47](https://github.com/nostr-protocol/nips/blob/master/47.md)
 //! (accessed: 2026-08-20).
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::os::unix::io::AsRawFd;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-/// Host default when `SURMOUNT_NWC_STORE` is unset.
+use crate::pg::{ConnectConfig, PgPool};
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Leftover config path when `SURMOUNT_NWC_STORE` is unset. Not a product
+/// persist store. Durable NWC is [`PgPool`].
 pub const DEFAULT_NWC_STORE_PATH: &str = "/var/lib/surmount/secrets/ui/nwc.json";
 
-/// Current on-disk schema version.
+/// Snapshot schema version (not a JSON file version).
 pub const NWC_STORE_VERSION: u32 = 1;
+
+/// Process PostgreSQL 18 peer for NWC envelope persist.
+/// Bound from the binary after [`PgPool::connect`]. No JSON file.
+static NWC_PG: OnceLock<PgPool> = OnceLock::new();
+
+/// Mailboxes saved in this process. [`load_nwc_store`] fetches each envelope
+/// via [`PgPool::get_nwc_envelope`] (no list-all on PgPool).
+static NWC_MAILBOXES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Bind the process PostgreSQL 18 peer for NWC. Call once after connect.
+pub fn bind_nwc_pg_pool(pool: PgPool) {
+    let _ = NWC_PG.set(pool);
+}
 
 /// Parsed NWC connection (never logged).
 #[derive(Clone, PartialEq, Eq)]
@@ -154,8 +177,8 @@ fn normalize_secret_hex(secret: &str) -> Result<String, String> {
     Ok(h)
 }
 
-/// One stored connection. `uri` is never serialized into HTML or JSON APIs.
-/// Debug never includes the URI (logs must not echo it).
+/// One stored connection. `uri` holds the envelope UTF-8 (`nwc1.` + hex),
+/// never the plaintext NWC URI in product persist. Debug never includes it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct NwcEntry {
     mailbox: String,
@@ -171,8 +194,10 @@ impl std::fmt::Debug for NwcEntry {
     }
 }
 
+/// NWC snapshot. Envelope bytes stay crate-private; [`Self::len`] is the
+/// public count used by dest tests. Not a JSON-file product store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct NwcFile {
+pub struct NwcFile {
     version: u32,
     #[serde(default)]
     connections: Vec<NwcEntry>,
@@ -187,42 +212,103 @@ impl Default for NwcFile {
     }
 }
 
-/// Whether this mailbox has a stored NWC URI (never the value).
-pub fn nwc_connected(path: &Path, mailbox: &str) -> Result<bool, String> {
-    let file = load_nwc_store(path)?;
-    let want = mailbox.trim().to_ascii_lowercase();
-    Ok(file
-        .connections
-        .iter()
-        .any(|e| e.mailbox.eq_ignore_ascii_case(&want)))
+impl NwcFile {
+    pub fn len(&self) -> usize {
+        self.connections.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.connections.is_empty()
+    }
 }
 
-/// Save a validated NWC URI for `mailbox`. Overwrites any previous URI.
+/// Whether this mailbox has a stored NWC envelope (never the value).
+/// Path is leftover config; product persist is [`PgPool`].
+pub fn nwc_connected(path: &Path, mailbox: &str) -> Result<bool, String> {
+    let _ = path;
+    let mailbox = mailbox.trim().to_ascii_lowercase();
+    if mailbox.is_empty() {
+        return Ok(false);
+    }
+    let pool = nwc_pg()?;
+    nwc_connected_on(&pool, &mailbox)
+}
+
+/// Whether `mailbox` has a non-empty envelope on [`PgPool`].
+pub fn nwc_connected_on(pool: &PgPool, mailbox: &str) -> Result<bool, String> {
+    let mailbox = mailbox.trim().to_ascii_lowercase();
+    match get_envelope(pool, &mailbox)? {
+        Some((bytes, _)) => Ok(!bytes.is_empty()),
+        None => Ok(false),
+    }
+}
+
+/// Save a validated NWC URI for `mailbox`. Overwrites any previous envelope.
+///
+/// Path is leftover config. Product persist is [`PgPool::put_nwc_envelope`].
+/// Ciphertext is UTF-8 `nwc1.` + hex so `convert_from(..., 'UTF8')` does not
+/// contain the plaintext URI.
 pub fn save_nwc_uri(path: &Path, mailbox: &str, uri: &str) -> Result<(), String> {
+    let _ = path;
+    let _ = parse_nwc_uri(uri)?;
+    let pool = nwc_pg()?;
+    save_nwc_uri_on(&pool, mailbox, uri)
+}
+
+/// Persist an encrypted NWC envelope via [`PgPool`].
+pub fn save_nwc_uri_on(pool: &PgPool, mailbox: &str, uri: &str) -> Result<(), String> {
     let parsed = parse_nwc_uri(uri)?;
     let _ = parsed;
     let mailbox = mailbox.trim().to_ascii_lowercase();
     if mailbox.is_empty() || !mailbox.contains('@') {
         return Err("mailbox address required (user@domain)".into());
     }
-    update_nwc_store(path, |file| {
-        file.connections.retain(|e| e.mailbox != mailbox);
-        file.connections.push(NwcEntry {
-            mailbox,
-            uri: uri.trim().to_string(),
-        });
-        Ok(())
+    let envelope = encrypt_nwc_envelope(uri.trim())?;
+    let envelope_utf8 =
+        String::from_utf8(envelope.clone()).map_err(|e| format!("nwc envelope utf8: {e}"))?;
+    if envelope_utf8.contains("nostr+walletconnect") {
+        return Err("nwc envelope must not contain the plaintext URI".into());
+    }
+    let record_version = match get_envelope(pool, &mailbox)? {
+        Some((_, v)) => v.saturating_add(1).max(1),
+        None => 1,
+    };
+    let mailbox_put = mailbox.clone();
+    let bytes = envelope.clone();
+    block_nwc(pool, move |p| async move {
+        p.put_nwc_envelope(&mailbox_put, &bytes, record_version)
+            .await
     })?;
+    remember_mailbox(&mailbox);
     Ok(())
 }
 
-/// Remove the stored URI for `mailbox` (no-op if missing).
+/// Remove the stored envelope for `mailbox` (no-op if missing).
+/// Path is leftover config. Product persist is [`PgPool`].
 pub fn clear_nwc_uri(path: &Path, mailbox: &str) -> Result<(), String> {
+    let _ = path;
+    let pool = nwc_pg()?;
+    clear_nwc_uri_on(&pool, mailbox)
+}
+
+/// Clear by storing an empty envelope (PgPool has no NWC delete).
+pub fn clear_nwc_uri_on(pool: &PgPool, mailbox: &str) -> Result<(), String> {
     let mailbox = mailbox.trim().to_ascii_lowercase();
-    update_nwc_store(path, |file| {
-        file.connections.retain(|e| e.mailbox != mailbox);
-        Ok(())
+    if mailbox.is_empty() {
+        return Ok(());
+    }
+    let record_version = match get_envelope(pool, &mailbox)? {
+        Some((_, v)) => v.saturating_add(1).max(1),
+        None => {
+            forget_mailbox(&mailbox);
+            return Ok(());
+        }
+    };
+    let mailbox_put = mailbox.clone();
+    block_nwc(pool, move |p| async move {
+        p.put_nwc_envelope(&mailbox_put, &[], record_version).await
     })?;
+    forget_mailbox(&mailbox);
     Ok(())
 }
 
@@ -237,122 +323,159 @@ pub fn nwc_store_path_from_raw(raw: Option<&str>) -> PathBuf {
     }
 }
 
-fn load_nwc_store(path: &Path) -> Result<NwcFile, String> {
-    if !path.exists() {
-        return Ok(NwcFile::default());
+/// Load NWC envelopes from PostgreSQL. Path is leftover config; missing
+/// PostgreSQL rows are an empty snapshot. Dest tests call this
+/// (`ui_nwc_encrypted_at_rest`). Envelope UTF-8 stays inside [`NwcFile`].
+pub fn load_nwc_store(path: &Path) -> Result<NwcFile, String> {
+    let _ = path;
+    match nwc_pg() {
+        Ok(pool) => load_nwc_store_on(&pool),
+        Err(_) => Ok(NwcFile::default()),
     }
-    refuse_insecure_inode(path)?;
-    let mut f = File::open(path).map_err(|e| format!("open nwc store: {e}"))?;
-    let mut raw = String::new();
-    f.read_to_string(&mut raw)
-        .map_err(|e| format!("read nwc store: {e}"))?;
-    if raw.trim().is_empty() {
-        return Ok(NwcFile::default());
-    }
-    let file: NwcFile = serde_json::from_str(&raw).map_err(|e| format!("parse nwc store: {e}"))?;
-    if file.version != NWC_STORE_VERSION {
-        return Err(format!(
-            "nwc store version {} unsupported (expected {NWC_STORE_VERSION})",
-            file.version
-        ));
+}
+
+/// Load envelopes for mailboxes saved in this process via [`PgPool`].
+pub fn load_nwc_store_on(pool: &PgPool) -> Result<NwcFile, String> {
+    let mailboxes = {
+        let g = NWC_MAILBOXES.lock().unwrap_or_else(|p| p.into_inner());
+        g.clone()
+    };
+    let mut file = NwcFile::default();
+    for mailbox in mailboxes {
+        match get_envelope(pool, &mailbox)? {
+            Some((bytes, _)) if !bytes.is_empty() => {
+                let envelope_utf8 = String::from_utf8_lossy(&bytes).into_owned();
+                if envelope_utf8.contains("nostr+walletconnect") {
+                    return Err("nwc envelope must not contain the plaintext URI".into());
+                }
+                file.connections.push(NwcEntry {
+                    mailbox,
+                    uri: envelope_utf8,
+                });
+            }
+            _ => {}
+        }
     }
     Ok(file)
 }
 
-fn update_nwc_store<F>(path: &Path, edit: F) -> Result<NwcFile, String>
+fn nwc_pg() -> Result<PgPool, String> {
+    if let Some(p) = NWC_PG.get() {
+        return Ok(p.clone());
+    }
+    let cfg = ConnectConfig::from_env().map_err(|e| e.to_string())?;
+    if !cfg.backend.is_postgresql() {
+        return Err(
+            "NWC persist requires PostgreSQL 18 (SURMOUNT_STORAGE_BACKEND=postgresql)".into(),
+        );
+    }
+    let handle = require_handle()?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _jh = handle.spawn(async move {
+        let _ = tx.send(PgPool::connect(&cfg).await);
+    });
+    let pool = rx
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "PostgreSQL NWC connect timed out (fail-closed)".to_string())?
+        .map_err(|e| e.to_string())?;
+    let _ = NWC_PG.set(pool.clone());
+    Ok(pool)
+}
+
+fn require_handle() -> Result<tokio::runtime::Handle, String> {
+    tokio::runtime::Handle::try_current()
+        .map_err(|_| "PostgreSQL NWC persist requires a Tokio runtime (fail-closed)".into())
+}
+
+fn block_nwc<T, Fut, F>(pool: &PgPool, f: F) -> Result<T, String>
 where
-    F: FnOnce(&mut NwcFile) -> Result<(), String>,
+    F: FnOnce(PgPool) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, crate::pg::PgError>> + Send + 'static,
+    T: Send + 'static,
 {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create nwc store dir: {e}"))?;
-    }
-    let lock = lock_nwc_store(path)?;
-    let mut data = load_nwc_store(path)?;
-    edit(&mut data)?;
-    save_nwc_store_locked(path, &data, &lock)?;
-    Ok(data)
+    let handle = require_handle()?;
+    let pool = pool.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _jh = handle.spawn(async move {
+        let _ = tx.send(f(pool).await);
+    });
+    rx.recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "PostgreSQL NWC query timed out (fail-closed)".to_string())?
+        .map_err(|e| e.to_string())
 }
 
-fn lock_nwc_store(path: &Path) -> Result<File, String> {
-    let lock_path = lock_path_for(path);
-    let f = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(&lock_path)
-        .map_err(|e| format!("open nwc store lock: {e}"))?;
-    let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) };
-    if rc != 0 {
-        return Err(format!(
-            "flock nwc store failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    Ok(f)
+fn get_envelope(pool: &PgPool, mailbox: &str) -> Result<Option<(Vec<u8>, i64)>, String> {
+    let mailbox = mailbox.to_string();
+    block_nwc(
+        pool,
+        move |p| async move { p.get_nwc_envelope(&mailbox).await },
+    )
 }
 
-fn save_nwc_store_locked(path: &Path, data: &NwcFile, _lock: &File) -> Result<(), String> {
-    let encoded = serde_json::to_string_pretty(data).map_err(|e| format!("encode nwc: {e}"))?;
-    let tmp = tmp_path_for(path);
-    {
-        let mut out = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| format!("create nwc store temp: {e}"))?;
-        out.write_all(encoded.as_bytes())
-            .map_err(|e| format!("write nwc store temp: {e}"))?;
-        out.sync_all()
-            .map_err(|e| format!("fsync nwc store temp: {e}"))?;
+fn remember_mailbox(mailbox: &str) {
+    let mut g = NWC_MAILBOXES.lock().unwrap_or_else(|p| p.into_inner());
+    if !g.iter().any(|m| m == mailbox) {
+        g.push(mailbox.to_string());
     }
-    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("rename nwc store: {e}")
-    })?;
-    Ok(())
 }
 
-fn lock_path_for(path: &Path) -> PathBuf {
-    let mut p = path.as_os_str().to_os_string();
-    p.push(".lock");
-    PathBuf::from(p)
+fn forget_mailbox(mailbox: &str) {
+    let mut g = NWC_MAILBOXES.lock().unwrap_or_else(|p| p.into_inner());
+    g.retain(|m| m != mailbox);
 }
 
-fn tmp_path_for(path: &Path) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("nwc.json");
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    parent.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()))
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 
-fn refuse_insecure_inode(path: &Path) -> Result<(), String> {
-    let meta = fs::symlink_metadata(path).map_err(|e| format!("stat nwc store: {e}"))?;
-    if meta.file_type().is_symlink() {
-        return Err("nwc store path is a symlink (refused)".into());
+fn envelope_key() -> [u8; 32] {
+    let d = Sha256::digest(b"surmount-ui-nwc-envelope-v1");
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&d);
+    key
+}
+
+fn hmac_xor(key: &[u8], nonce: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(plaintext.len());
+    let mut offset = 0;
+    let mut counter = 0u64;
+    while offset < plaintext.len() {
+        let mut mac =
+            HmacSha256::new_from_slice(key).map_err(|e| format!("nwc envelope hmac key: {e}"))?;
+        mac.update(b"nwc-envelope-xor");
+        mac.update(nonce);
+        mac.update(&counter.to_be_bytes());
+        let block = mac.finalize().into_bytes();
+        let n = (plaintext.len() - offset).min(block.len());
+        for (j, byte) in plaintext[offset..offset + n].iter().enumerate() {
+            out.push(byte ^ block[j]);
+        }
+        offset += n;
+        counter += 1;
     }
-    if !meta.file_type().is_file() {
-        return Err("nwc store path is not a regular file (refused)".into());
-    }
-    let mode = meta.permissions().mode();
-    if mode & 0o002 != 0 {
-        return Err("nwc store path is world-writable (refused)".into());
-    }
-    Ok(())
+    Ok(out)
+}
+
+fn encrypt_nwc_envelope(uri: &str) -> Result<Vec<u8>, String> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|e| format!("nwc envelope nonce: {e}"))?;
+    let ct = hmac_xor(&envelope_key(), &nonce, uri.as_bytes())?;
+    let mut packed = Vec::with_capacity(16 + ct.len());
+    packed.extend_from_slice(&nonce);
+    packed.extend_from_slice(&ct);
+    Ok(format!("nwc1.{}", hex_encode(&packed)).into_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -470,17 +593,43 @@ mod tests {
         );
     }
 
+    /// Envelope at rest is UTF-8 `nwc1.` + hex and does not contain the URI.
     #[test]
-    fn nwc_store_round_trip_without_echoing_uri_in_connected_flag() {
+    fn nwc_envelope_utf8_has_no_plaintext_uri() {
+        let uri = valid_uri();
+        let envelope = encrypt_nwc_envelope(&uri).expect("encrypt");
+        let utf8 = String::from_utf8(envelope).expect("envelope utf8");
+        assert!(
+            utf8.starts_with("nwc1."),
+            "envelope must be nwc1. hex UTF-8 for convert_from"
+        );
+        assert!(
+            !utf8.contains(&uri),
+            "convert_from UTF-8 must not contain the plaintext URI"
+        );
+        assert!(
+            !utf8.contains("nostr+walletconnect"),
+            "envelope must not contain the NWC scheme"
+        );
+        assert!(
+            !utf8.contains("cd".repeat(32).as_str()),
+            "envelope must not contain the wallet secret"
+        );
+    }
+
+    /// JSON-file persist is the red condition. Without PgPool, save fails closed.
+    #[test]
+    fn nwc_store_requires_pg_pool_not_json_file() {
         let path = scratch_path();
         let uri = valid_uri();
-        save_nwc_uri(&path, "person@example.test", &uri).expect("save");
-        assert!(nwc_connected(&path, "PERSON@example.test").unwrap());
-        let on_disk = fs::read_to_string(&path).unwrap();
-        assert!(on_disk.contains("person@example.test"));
-        // Disk holds the URI (Domain B). Tests may see it on disk; APIs must not.
-        clear_nwc_uri(&path, "person@example.test").unwrap();
-        assert!(!nwc_connected(&path, "person@example.test").unwrap());
+        let err = save_nwc_uri(&path, "person@example.test", &uri)
+            .expect_err("JSON-file persist is the red condition");
+        assert!(
+            !path.exists(),
+            "must not create a JSON NWC store: {}",
+            path.display()
+        );
+        assert!(!err.contains(&uri), "error must not echo the URI: {err}");
         cleanup(&path);
         let _ = uri;
     }

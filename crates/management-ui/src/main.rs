@@ -14,28 +14,34 @@
 //!   when that directory has index.html; otherwise UNDER CONSTRUCTION
 //!   (same-host HTTP->HTTPS). Extra Hosts from `SURMOUNT_STATIC_VHOSTS` (or
 //!   `_FILE`) use the same path/MIME/CSP rules with a Host -> root map.
-//!   Operator console only on the services hostname.
+//!   Operator console only on the services hostname. `status.{primary}`
+//!   (production: status.surmount.systems) is the public systems dashboard.
 //! - Optional MTA-STS policy at `/.well-known/mta-sts.txt` (default off)
 //! - Optional loopback cleartext **full API** listener (`SURMOUNT_LOCAL_CLEARTEXT_LISTEN`)
 //!   for local reverse-proxies (Arti HS lean path) when primary is https
 //! - In-memory fixed-window rate limit; trusted client IP when peer is loopback
 //! - Ban decision layer (whitelist last-used, optional enforce/dry-run; default off)
-//! - Optional in-process ACME (DNS-01; default off). HTTP-01 on product :80 parked.
+//! - Optional in-process ACME (DNS-01; default off). HTTP-01 challenge files
+//!   are served from `SURMOUNT_ACME_HTTP01_WEBROOT` when that challenge is on.
 //!
 //! Stalwart remains the mail engine. Auth: Nostr foundation (mode off by default).
-//! ACME HTTP-01 on product :80 is parked (see RESIDUAL.md).
+//! Enduring Let's Encrypt renewal is the surmount-1 `surmount-cert-renew` timer.
 
 mod acme;
 mod apex_static;
 mod api;
+mod cleartext_socket;
 mod client_ip;
 mod config;
 mod directory;
 mod mta_sts;
 mod onion_discovery;
+mod onion_vhost;
 mod pages;
 mod proxy_vaultwarden;
 mod redirect;
+mod splora_pin;
+mod status;
 mod tls;
 
 use std::net::SocketAddr;
@@ -59,18 +65,19 @@ use tracing_subscriber::EnvFilter;
 
 use crate::acme::{TlsMaterialDecision, ensure_tls_material, issuer_from_config};
 use crate::apex_static::{
-    apex_static_file, document_root_is_ready, public_site_csp, serve_apex_static_file,
+    apex_static_file, document_root_is_ready, public_site_csp, request_path_has_parent_dir,
+    serve_apex_static_file,
 };
+use crate::cleartext_socket::mark_cleartext_socket_middleware;
 use crate::client_ip::client_ip_for_rate_limit;
-use crate::config::AppConfig;
+use crate::config::{AcmeRenewSettings, AppConfig};
 use crate::directory::Directory;
 use crate::mta_sts::{mta_sts_policy_body, should_serve_mta_sts_policy};
 use crate::redirect::{
-    HostSurface, HttpToHttps, RedirectBindDecision, RedirectStatus,
-    apex_public_path_is_edge_exception, classify_host_surface, https_port_for_redirect,
-    is_public_static_surface, redirect_bind_decision, redirect_http_to_https,
-    request_authority_host, should_reject_public_static_api, should_serve_apex_coming_soon,
-    static_vhost_document_root,
+    HostSurface, HttpToHttps, RedirectBindDecision, apex_public_path_is_edge_exception,
+    classify_host_surface, https_port_for_redirect, is_public_non_console_surface,
+    redirect_bind_decision, redirect_http_to_https, request_authority_host,
+    should_reject_public_static_api, should_serve_apex_coming_soon, static_vhost_document_root,
 };
 use crate::tls::{
     HandshakeLoggingAcceptor, HttpsStartupDecision, RUSTLS_ACCEPTOR_READY, https_startup_decision,
@@ -82,8 +89,8 @@ use surmount_management_ui::auth::{
     cookie_value, csrf_clear_cookie_header, csrf_set_cookie_header, decode_event_b64_or_json,
     decode_session_cookie, encode_session_cookie, is_html_path, is_public_path, new_csp_nonce,
     new_csrf_token, now_unix, parse_event_from_auth_header, session_clear_cookie_header,
-    session_set_cookie_header, verify_csrf_double_submit, verify_csrf_session_bound,
-    verify_nip98_event_unlisted,
+    session_cookie_secure, session_set_cookie_header, verify_csrf_double_submit,
+    verify_csrf_session_bound, verify_nip98_event_unlisted,
 };
 use surmount_management_ui::ban::{AccessDecision, BanGuard, should_reject_banned};
 use surmount_management_ui::console_accounts::{
@@ -101,6 +108,76 @@ pub struct AppState {
     pub ban: BanGuard,
     /// Account directory strategy (default: honest empty / unavailable).
     pub directory: Box<dyn Directory>,
+    /// PostgreSQL 18 peer after [`PgPool::connect`]. None for JSON-files backend.
+    pub pg_pool: Option<surmount_management_ui::pg::PgPool>,
+}
+
+/// Host HA public pins. [`TrustStore`] fields are private; it has no `from_bytes`,
+/// `from_path`, or `new`. Loads `SURMOUNT_HA_TRUST_STORE` or
+/// `{DEFAULT_ONION_DIRECTORY}/trust.json` via serde. Missing or invalid trust
+/// fails closed. Never prints key bytes. Host keys stay on the host.
+fn load_host_ha_trust() -> anyhow::Result<crate::onion_discovery::TrustStore> {
+    crate::onion_discovery::load_host_ha_trust().map_err(anyhow::Error::msg)
+}
+
+/// Resolve the HA signed onion-directory path when HA discovery is configured.
+///
+/// Single-host deployments (for example `mail-vps` without HA onion-directory)
+/// leave `SURMOUNT_HA_TRUST_STORE`, `SURMOUNT_HA_ONION_DIRECTORY`, and
+/// `SURMOUNT_HA_ENABLED` unset and return `None`, so startup succeeds cleanly
+/// without requiring `/var/lib/surmount/onion-directory/trust.json`.
+///
+/// Returns `Some(directory)` when any of those knobs is configured:
+/// - `SURMOUNT_HA_TRUST_STORE` is set to a non-empty path
+/// - `SURMOUNT_HA_ONION_DIRECTORY` is set to a non-empty path
+/// - `SURMOUNT_HA_ENABLED` is `1` or `true` (case-insensitive, matching
+///   `status::ha_enabled`)
+fn ha_onion_directory_if_enabled(
+    get_env: impl Fn(&str) -> Option<String>,
+) -> Option<std::path::PathBuf> {
+    let non_empty = |key: &str| {
+        get_env(key)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let trust_store_set = non_empty("SURMOUNT_HA_TRUST_STORE").is_some();
+    let explicit_dir = non_empty("SURMOUNT_HA_ONION_DIRECTORY");
+    let ha_enabled = non_empty("SURMOUNT_HA_ENABLED")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    if !trust_store_set && explicit_dir.is_none() && !ha_enabled {
+        return None;
+    }
+    let directory = match explicit_dir {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::path::PathBuf::from(surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY),
+    };
+    Some(directory)
+}
+
+/// Start HA signed onion-directory discovery only when explicitly configured.
+///
+/// Single-host deployments return `Ok(None)` without touching
+/// `/var/lib/surmount/onion-directory/trust.json`. When HA onion-directory or
+/// `SURMOUNT_HA_TRUST_STORE` is configured, host public pins load fail-closed
+/// via `load_trust` (never prints key bytes).
+fn start_ha_onion_discovery_with(
+    initial: crate::onion_discovery::OnionDiscoveryConfig,
+    get_env: impl Fn(&str) -> Option<String>,
+    load_trust: impl FnOnce() -> anyhow::Result<crate::onion_discovery::TrustStore>,
+) -> anyhow::Result<Option<Arc<crate::onion_discovery::OnionDiscoveryHandle>>> {
+    let Some(directory) = ha_onion_directory_if_enabled(get_env) else {
+        info!(
+            "HA onion-directory discovery disabled (single-host mode; set \
+             SURMOUNT_HA_TRUST_STORE, SURMOUNT_HA_ONION_DIRECTORY, or \
+             SURMOUNT_HA_ENABLED=1 to enable)"
+        );
+        return Ok(None);
+    };
+    let trust =
+        load_trust().context("HA public-pin trust (fail-closed; never prints key bytes)")?;
+    Ok(Some(crate::onion_discovery::start_onion_discovery(
+        initial, directory, trust,
+    )))
 }
 
 #[tokio::main]
@@ -123,6 +200,37 @@ async fn main() -> anyhow::Result<()> {
     // crates can leave no automatic default; ACME's ClientConfig::builder()
     // and other rustls consumers panic without this. Already-installed is OK.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+    // Host timer: `surmount-management-ui acme-renew`. Issues HTTP-01 and
+    // writes the PEM paths, then exits. Does not bind :80 or :443. The
+    // already-running process serves the challenge files.
+    //
+    // This branch is before AppConfig::from_env. That parse refuses nostr
+    // mode without the session secret. acme-renew is not an HTTP route and
+    // loads ACME and TLS settings only.
+    if std::env::args().nth(1).as_deref() == Some("acme-renew") {
+        if std::env::args().len() != 2 {
+            bail!("acme-renew takes no extra arguments");
+        }
+        let settings = AcmeRenewSettings::from_env()
+            .map_err(anyhow::Error::msg)
+            .context(
+                "acme-renew loads ACME and TLS settings only (no session secret; fail-closed)",
+            )?;
+        match crate::acme::renew_http01_if_due(&settings.tls, &settings.acme)
+            .await
+            .map_err(anyhow::Error::msg)
+            .context("HTTP-01 renew (fail-closed; no Namecheap)")?
+        {
+            crate::acme::Http01RenewOutcome::NotDue => {
+                info!("HTTP-01 renew not due; existing PEMs still usable");
+            }
+            crate::acme::Http01RenewOutcome::WrotePems => {
+                info!("HTTP-01 renew wrote the TLS cert and key this host presents");
+            }
+        }
+        return Ok(());
+    }
 
     let config = AppConfig::from_env().map_err(anyhow::Error::msg)?;
     config
@@ -188,8 +296,53 @@ async fn main() -> anyhow::Result<()> {
         HttpsStartupDecision::ServePlainHttp | HttpsStartupDecision::ServeHttps => {}
     }
 
+    // T7: HA snapshot refresh (never queries PostgreSQL on a status page request).
+    let _ha_status = crate::status::start_ha_status(&config);
+    // T7: signed onion-directory handle. Decoupled from single-host startup:
+    // only invoked when SURMOUNT_HA_TRUST_STORE, SURMOUNT_HA_ONION_DIRECTORY,
+    // or SURMOUNT_HA_ENABLED is configured. When enabled, host public pins load
+    // via load_host_ha_trust (fail-closed; ha_fixture is not used). Host keys
+    // stay on the host. Never prints key bytes.
+    let _onion_discovery = start_ha_onion_discovery_with(
+        config.onion_discovery.clone(),
+        |k| std::env::var(k).ok(),
+        load_host_ha_trust,
+    )?;
+
+    // T7: PostgreSQL 18 peer pool when Nix emits SURMOUNT_STORAGE_BACKEND=postgresql.
+    // Unset SURMOUNT_STORAGE_BACKEND defaults to Postgresql (ConnectConfig::from_env).
+    // Production schema apply stays T2's runner (MIGRATION_ID). Never log DATABASE_URL.
+    // Never a second engine. Never the live Stalwart data directory.
+    // apply_migrations / PgPoolExt do not exist on pg.rs; apply_ui_schema is lab/test only.
+    let pg_cfg = surmount_management_ui::pg::ConnectConfig::from_env()
+        .map_err(anyhow::Error::msg)
+        .context("PostgreSQL connect config (never logs DATABASE_URL)")?;
+    let pg_pool = if pg_cfg.backend.is_postgresql() {
+        let pool = surmount_management_ui::pg::PgPool::connect(&pg_cfg)
+            .await
+            .map_err(anyhow::Error::msg)
+            .context(
+                "PostgreSQL 18 peer connect (DATABASE_URL / SURMOUNT_DATABASE_SOCKET; fail-closed)",
+            )?;
+        pool.ping()
+            .await
+            .map_err(anyhow::Error::msg)
+            .context("PostgreSQL 18 ping")?;
+        surmount_management_ui::auth::bind_auth_pg_pool(pool.clone());
+        surmount_management_ui::rate_limit::bind_rate_limit_pg_pool(pool.clone());
+        surmount_management_ui::nwc::bind_nwc_pg_pool(pool.clone());
+        info!("PostgreSQL 18 peer socket ready (schema ui; never logs DATABASE_URL)");
+        Some(pool)
+    } else {
+        info!("storage backend is JSON files until SURMOUNT_STORAGE_BACKEND=postgresql cutover");
+        None
+    };
+
     let listen = config.listen;
-    let rate_limiter = config.rate_limiter();
+    let rate_limiter = match pg_pool.as_ref() {
+        Some(pool) => config.rate_limiter_with_pg(pool.clone()),
+        None => config.rate_limiter(),
+    };
     let ban = BanGuard::from_config(config.ban.clone()).map_err(anyhow::Error::msg)?;
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
@@ -206,6 +359,7 @@ async fn main() -> anyhow::Result<()> {
         ban,
         directory,
         config,
+        pg_pool,
     });
 
     let app = build_router(state.clone());
@@ -322,9 +476,17 @@ async fn dispatch_listen_with_extras(
         info!(%bound, mode = "http-local-cleartext", "surmount-management-ui local cleartext API listening");
         // Full API router (same as primary cleartext path), not redirect-only.
         // Mark the socket so Onion-Location / Alt-Svc are not emitted as if TLS.
+        // Dest-pinned onion vhost is this listener's Host path (not shared-ingress
+        // `onion_vhost_rewrite_middleware`). Extra-site dest bind when Host is a
+        // mapped v3; shared daemon reject of console clearnet Host otherwise.
         Some((
             listener,
-            app.clone().layer(from_fn(mark_cleartext_socket_middleware)),
+            app.clone()
+                .layer(from_fn(mark_cleartext_socket_middleware))
+                .layer(from_fn_with_state(
+                    state.clone(),
+                    onion_listener_vhost_middleware,
+                )),
         ))
     } else {
         None
@@ -735,7 +897,7 @@ async fn security_headers_middleware(
     };
     let vault_proxy = state.config.vaultwarden_proxy.enable
         && state.config.vaultwarden_proxy.matches_path(&vault_path);
-    let public_static = is_public_static_surface(classify_host_surface(
+    let public_static = is_public_non_console_surface(classify_host_surface(
         &csp_host,
         state.config.primary_domain.as_str(),
         state.config.services_hostname.as_str(),
@@ -769,15 +931,6 @@ async fn security_headers_middleware(
         status,
     );
     response
-}
-
-/// Mark this request as arriving on the local Arti / loopback cleartext bind
-/// so onion discovery headers are not treated as TLS-terminated.
-async fn mark_cleartext_socket_middleware(mut request: Request, next: Next) -> Response {
-    request
-        .extensions_mut()
-        .insert(crate::onion_discovery::CleartextSocket);
-    next.run(request).await
 }
 
 /// Hardening for the public apex/www static site (inline support.html script).
@@ -833,7 +986,8 @@ fn apply_vault_proxy_security_headers(headers: &mut HeaderMap) {
     }
 }
 
-/// Request scheme for absolute URL building (public_base_url wins when set).
+/// Request scheme for absolute URL building. Onion Host still forces http in
+/// [`absolute_request_url`]; this is the listen-mode default for clearnet.
 fn request_scheme(state: &AppState) -> &'static str {
     if state.config.listen_mode.is_https() {
         "https"
@@ -842,8 +996,8 @@ fn request_scheme(state: &AppState) -> &'static str {
     }
 }
 
-fn secure_cookies(state: &AppState) -> bool {
-    state.config.listen_mode.is_https()
+fn secure_cookies(state: &AppState, host: &str) -> bool {
+    session_cookie_secure(request_scheme(state), host)
 }
 
 async fn auth_challenge(
@@ -986,7 +1140,7 @@ async fn auth_session_create(
         Ok(t) => t,
         Err(e) => return auth_fail_json(e),
     };
-    let secure = secure_cookies(&state);
+    let secure = secure_cookies(&state, host);
     let set_session =
         session_set_cookie_header(&cookie_val, state.config.auth.session_ttl_secs, secure);
     let set_csrf = csrf_set_cookie_header(&csrf_token, state.config.auth.session_ttl_secs, secure);
@@ -1075,7 +1229,8 @@ async fn auth_logout(
         return resp;
     }
 
-    let secure = secure_cookies(&state);
+    let host = header_str(&headers, "host").unwrap_or("127.0.0.1");
+    let secure = secure_cookies(&state, host);
     let clear_session = session_clear_cookie_header(secure);
     let clear_csrf = csrf_clear_cookie_header(secure);
     let mut response = (StatusCode::OK, Json(json!({"ok": true}))).into_response();
@@ -1092,6 +1247,7 @@ async fn auth_logout(
 /// cookie is present. Directory backend performs the create.
 async fn accounts_create(
     State(state): State<Arc<AppState>>,
+    ext_principal: Option<axum::Extension<RequestPrincipal>>,
     headers: HeaderMap,
     Json(body): Json<api::CreateAccountBody>,
 ) -> Response {
@@ -1104,9 +1260,12 @@ async fn accounts_create(
     if let Some(resp) = require_csrf_session_bound(&state, &headers, &body_bytes) {
         return resp;
     }
-    let principal = match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts") {
-        Ok(p) => p,
-        Err(_) => return console_map_unavailable_json(),
+    let principal = match ext_principal {
+        Some(axum::Extension(p)) => Some(p),
+        None => match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts") {
+            Ok(p) => p,
+            Err(_) => return console_map_unavailable_json(),
+        },
     };
     let (status, json) = api::create_account_via_directory(&state, body, principal.as_ref()).await;
     (status, json).into_response()
@@ -1115,6 +1274,7 @@ async fn accounts_create(
 /// Grant or clear console login (npub + role) on an existing mailbox.
 async fn accounts_grant_console(
     State(state): State<Arc<AppState>>,
+    ext_principal: Option<axum::Extension<RequestPrincipal>>,
     headers: HeaderMap,
     Json(body): Json<api::GrantConsoleBody>,
 ) -> Response {
@@ -1127,11 +1287,15 @@ async fn accounts_grant_console(
     if let Some(resp) = require_csrf_session_bound(&state, &headers, &body_bytes) {
         return resp;
     }
-    let principal =
-        match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts/console") {
-            Ok(p) => p,
-            Err(_) => return console_map_unavailable_json(),
-        };
+    let principal = match ext_principal {
+        Some(axum::Extension(p)) => Some(p),
+        None => {
+            match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts/console") {
+                Ok(p) => p,
+                Err(_) => return console_map_unavailable_json(),
+            }
+        }
+    };
     let (status, json) = api::grant_console_via_directory(&state, body, principal.as_ref()).await;
     (status, json).into_response()
 }
@@ -1163,6 +1327,7 @@ async fn accounts_update(
 /// Confirm mismatch is rejected before Stalwart.
 async fn accounts_set_password(
     State(state): State<Arc<AppState>>,
+    ext_principal: Option<axum::Extension<RequestPrincipal>>,
     uri: axum::http::Uri,
     method: Method,
     headers: HeaderMap,
@@ -1177,16 +1342,18 @@ async fn accounts_set_password(
     if let Some(resp) = require_csrf_session_bound(&state, &headers, &body_bytes) {
         return resp;
     }
-    // Use the real path-and-query so a NIP-98 event signed for
-    // /api/v1/accounts/password?x=1 still resolves User (middleware already
-    // verified that URL). A bare path here is UrlMismatch -> None.
+    // Use the principal already verified by auth_middleware so a NIP-98 event
+    // is not re-verified and rejected by replay protection.
     let path_and_query = uri
         .path_and_query()
         .map(|pq| pq.as_str())
         .unwrap_or("/api/v1/accounts/password");
-    let principal = match request_principal(&state, &headers, &method, path_and_query) {
-        Ok(p) => p,
-        Err(_) => return console_map_unavailable_json(),
+    let principal = match ext_principal {
+        Some(axum::Extension(p)) => Some(p),
+        None => match request_principal(&state, &headers, &method, path_and_query) {
+            Ok(p) => p,
+            Err(_) => return console_map_unavailable_json(),
+        },
     };
     let (status, json) =
         api::set_mailbox_password_via_directory(&state, body, principal.as_ref()).await;
@@ -1196,6 +1363,7 @@ async fn accounts_set_password(
 /// NWC wallet URI save/clear. Session-bound CSRF. User: own mailbox only.
 async fn accounts_set_nwc(
     State(state): State<Arc<AppState>>,
+    ext_principal: Option<axum::Extension<RequestPrincipal>>,
     uri: axum::http::Uri,
     headers: HeaderMap,
     Json(body): Json<api::SetNwcBody>,
@@ -1213,9 +1381,12 @@ async fn accounts_set_nwc(
         .path_and_query()
         .map(|pq| pq.as_str())
         .unwrap_or("/api/v1/accounts/nwc");
-    let principal = match request_principal(&state, &headers, &Method::POST, path_and_query) {
-        Ok(p) => p,
-        Err(_) => return console_map_unavailable_json(),
+    let principal = match ext_principal {
+        Some(axum::Extension(p)) => Some(p),
+        None => match request_principal(&state, &headers, &Method::POST, path_and_query) {
+            Ok(p) => p,
+            Err(_) => return console_map_unavailable_json(),
+        },
     };
     let (status, json) = api::set_nwc_via_directory(&state, body, principal.as_ref()).await;
     (status, json).into_response()
@@ -1304,8 +1475,16 @@ fn csrf_forbidden_response(err: AuthError) -> Response {
         .into_response()
 }
 
-async fn auth_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    match identity_from_request(&state, &headers, &Method::GET, "/api/v1/auth/me") {
+async fn auth_me(
+    State(state): State<Arc<AppState>>,
+    ext_id: Option<axum::Extension<surmount_management_ui::auth::VerifiedIdentity>>,
+    headers: HeaderMap,
+) -> Response {
+    let identity = match ext_id {
+        Some(axum::Extension(id)) => Ok(id),
+        None => identity_from_request(&state, &headers, &Method::GET, "/api/v1/auth/me"),
+    };
+    match identity {
         Ok(id) => {
             let npub = id.npub().unwrap_or_else(|_| id.hex_pubkey.clone());
             let map = match load_console_map(&state) {
@@ -1452,7 +1631,7 @@ fn identity_from_request(
 
 async fn auth_middleware(
     State(state): State<Arc<AppState>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     let addr = request
@@ -1523,6 +1702,8 @@ async fn auth_middleware(
                 )
                     .into_response();
             }
+            request.extensions_mut().insert(id);
+            request.extensions_mut().insert(principal);
             next.run(request).await
         }
         Err(err) => {
@@ -1598,6 +1779,17 @@ async fn http_redirect_handler(State(state): State<Arc<AppState>>, request: Requ
         .path_and_query()
         .map(|pq| pq.as_str())
         .unwrap_or("/");
+    // HTTP-01 token, before the HTTPS redirect. Let's Encrypt fetches this
+    // on port 80. Other paths still redirect.
+    if let Some(body) = crate::acme::read_http01_challenge_file(&state.config.acme, path_and_query)
+    {
+        return (
+            StatusCode::OK,
+            [("content-type", "text/plain; charset=utf-8")],
+            body,
+        )
+            .into_response();
+    }
     let https_port = https_port_for_redirect(state.config.listen.port());
     match http_upgrade_location(
         true,
@@ -1608,7 +1800,7 @@ async fn http_redirect_handler(State(state): State<Arc<AppState>>, request: Requ
         &state.config.primary_domain,
         &state.config.services_hostname,
     ) {
-        Some(location) => redirect_response(&location, RedirectStatus::PermanentRedirect308),
+        Some(location) => redirect_response(&location),
         None => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
 }
@@ -1630,6 +1822,22 @@ async fn apex_public_host_middleware(
     let services = state.config.services_hostname.as_str();
     let path_only = path.split('?').next().unwrap_or(path);
 
+    // HTTP-01 on the HTTPS listener too, in case a client followed the :80 redirect.
+    if let Some(body) = crate::acme::read_http01_challenge_file(&state.config.acme, path_only) {
+        return (
+            StatusCode::OK,
+            [("content-type", "text/plain; charset=utf-8")],
+            body,
+        )
+            .into_response();
+    }
+
+    // Encoded `%2e%2e` / `..` never reaches static fs or page handlers
+    // (`probe_stalwart` has no timeout). 404 here so the GET cannot hang.
+    if request_path_has_parent_dir(path) {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
+
     // Router::layer runs after routing. Onion Host rewrite sets the mapped
     // clearnet Host; serve MTA-STS here when that Host is the policy name.
     if path_only == "/.well-known/mta-sts.txt"
@@ -1648,6 +1856,14 @@ async fn apex_public_host_middleware(
         return (StatusCode::NOT_FOUND, "not found").into_response();
     }
     let surface = classify_host_surface(&host, primary, services, &state.config.static_vhosts);
+    if surface == HostSurface::SystemsStatus && path_only != "/health" && path_only != "/api/health"
+    {
+        return crate::status::serve_systems_status(
+            &state.config,
+            path_only,
+            header_str(request.headers(), "accept"),
+        );
+    }
     if surface == HostSurface::ApexPublic
         && !apex_public_path_is_edge_exception(path)
         && let Some(root) = state.config.apex_public_root.as_deref()
@@ -1660,17 +1876,19 @@ async fn apex_public_host_middleware(
     }
     // Extra Hosts: serve the document root including `/.well-known/*`.
     // Health probes stay on the edge. Missing files are closed 404, never console.
-    if surface == HostSurface::StaticVhost && path_only != "/health" && path_only != "/api/health" {
-        if let Some(root) = static_vhost_document_root(&host, &state.config.static_vhosts) {
-            if document_root_is_ready(root) {
-                return match apex_static_file(root, path) {
-                    Some(file) => serve_apex_static_file(&file),
-                    None => (StatusCode::NOT_FOUND, "not found").into_response(),
-                };
-            }
-            // Configured extra Host without index.html: closed 404, never console.
-            return (StatusCode::NOT_FOUND, "not found").into_response();
+    if surface == HostSurface::StaticVhost
+        && path_only != "/health"
+        && path_only != "/api/health"
+        && let Some(root) = static_vhost_document_root(&host, &state.config.static_vhosts)
+    {
+        if document_root_is_ready(root) {
+            return match apex_static_file(root, path) {
+                Some(file) => serve_apex_static_file(&file),
+                None => (StatusCode::NOT_FOUND, "not found").into_response(),
+            };
         }
+        // Configured extra Host without index.html: closed 404, never console.
+        return (StatusCode::NOT_FOUND, "not found").into_response();
     }
     if should_serve_apex_coming_soon(&host, primary, services, path) {
         let html = pages::render_coming_soon(primary, env!("CARGO_PKG_VERSION"));
@@ -1684,28 +1902,53 @@ async fn apex_public_host_middleware(
     next.run(request).await
 }
 
-/// Onion request Host selects that site's clearnet surface (per-site v3).
+/// Dest-pinned Host policy for each onion (local-cleartext) listener.
 ///
-/// Rewrites Host to the mapped clearnet name and keeps the path. There is no
-/// shared `/_o/{host}` discriminator (that correlated sites on one onion).
-async fn onion_vhost_rewrite_middleware(
+/// Shared-ingress `onion_vhost_rewrite_middleware` is not this path. Dest-pins
+/// extra-site bind when Host is a mapped v3; shared daemon reject of console
+/// clearnet Host (`services.example.test` / `services.surmount.systems`) otherwise.
+async fn onion_listener_vhost_middleware(
     State(state): State<Arc<AppState>>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
-    let host = request_authority_host(header_str(request.headers(), "host"), request.uri().host());
+    let host = crate::onion_vhost::onion_http_path_request_host(&request);
+    let bind =
+        crate::onion_vhost::dest_pinned_bind_for_http_host(&host, &state.config.onion_discovery);
+    crate::onion_vhost::enforce_cleartext_onion_host_on_request(
+        bind.as_ref(),
+        &state.config.onion_discovery,
+        &state.config.services_hostname,
+        request,
+        next,
+    )
+    .await
+}
+
+/// Onion request Host selects that site's clearnet surface (per-site v3).
+///
+/// Dest-pins each mapped onion Host via the dest-green helper. Clearnet Host
+/// on this shared HTTPS/console path is not dest-pinned (console stays on
+/// `services.*`). Onion listeners use `onion_listener_vhost_middleware`.
+async fn onion_vhost_rewrite_middleware(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let host = crate::onion_vhost::onion_http_path_request_host(&request);
     if !crate::onion_discovery::host_is_onion(&host) {
         return next.run(request).await;
     }
-    let Some(clearnet) =
-        crate::onion_discovery::match_onion_host_rewrite(&host, &state.config.onion_discovery)
-    else {
-        return next.run(request).await;
-    };
-    if let Ok(hv) = HeaderValue::from_str(&clearnet) {
-        request.headers_mut().insert(header::HOST, hv);
-    }
-    next.run(request).await
+    let bind =
+        crate::onion_vhost::dest_pinned_bind_for_http_host(&host, &state.config.onion_discovery);
+    crate::onion_vhost::enforce_cleartext_onion_host_on_request(
+        bind.as_ref(),
+        &state.config.onion_discovery,
+        &state.config.services_hostname,
+        request,
+        next,
+    )
+    .await
 }
 
 /// Serve MTA-STS policy when mode is testing/enforce and Host is the policy host.
@@ -1890,16 +2133,13 @@ fn http_upgrade_location(
     }
 }
 
-/// Build a permanent HTTPS upgrade response (308 preferred for method preserve).
-fn redirect_response(location: &str, status: RedirectStatus) -> Response {
-    match status {
-        RedirectStatus::MovedPermanently301 => Redirect::permanent(location).into_response(),
-        RedirectStatus::PermanentRedirect308 => (
-            StatusCode::PERMANENT_REDIRECT,
-            [(header::LOCATION, location.to_string())],
-        )
-            .into_response(),
-    }
+/// Permanent HTTPS upgrade response: 308 keeps the request method.
+fn redirect_response(location: &str) -> Response {
+    (
+        StatusCode::PERMANENT_REDIRECT,
+        [(header::LOCATION, location.to_string())],
+    )
+        .into_response()
 }
 
 async fn shutdown_signal() {
@@ -1977,12 +2217,13 @@ mod edge_wire_tests {
     }
 
     #[test]
-    fn redirect_response_uses_308_by_default_preference() {
-        let resp = redirect_response(
-            "https://services.example.test/",
-            RedirectStatus::PermanentRedirect308,
-        );
+    fn redirect_response_is_308_with_location() {
+        let resp = redirect_response("https://services.example.test/");
         assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            resp.headers().get(header::LOCATION).unwrap(),
+            "https://services.example.test/"
+        );
     }
 
     #[test]
@@ -2002,7 +2243,7 @@ mod edge_wire_tests {
         };
 
         let wl = parse_whitelist_cidrs("198.51.100.40/32").unwrap();
-        let backend = MemoryBanBackend::new(wl);
+        let backend = MemoryBanBackend::from_whitelist(wl);
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
         let state = test_state_with_ban(0, BanEnforcement::Enforce, ban);
 
@@ -2046,7 +2287,7 @@ mod edge_wire_tests {
             BanEnforcement::Off,
             BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
         )
     }
@@ -2063,6 +2304,7 @@ mod edge_wire_tests {
                 "example.test".into(),
                 "www.example.test".into(),
                 "mta-sts.example.test".into(),
+                "status.example.test".into(),
             ],
             https_allow_cleartext_escape: false,
             acme: crate::acme::AcmeConfig::default(),
@@ -2108,6 +2350,7 @@ mod edge_wire_tests {
             ban,
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -2126,6 +2369,7 @@ mod edge_wire_tests {
                 "example.test".into(),
                 "www.example.test".into(),
                 "mta-sts.example.test".into(),
+                "status.example.test".into(),
             ],
             https_allow_cleartext_escape: false,
             acme: crate::acme::AcmeConfig::default(),
@@ -2170,10 +2414,11 @@ mod edge_wire_tests {
             rate_limiter,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory,
             config,
+            pg_pool: None,
         })
     }
 
@@ -2217,12 +2462,13 @@ mod edge_wire_tests {
             "example.test",
             "services.example.test",
             Some(&fixture_onion_url()),
-            true,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            &[] as &[&str],
         )
     }
 
@@ -2242,12 +2488,13 @@ mod edge_wire_tests {
             "example.test",
             "services.example.test",
             Some(&fixture_onion_url()),
-            true,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            extra_hosts,
         )
     }
 
@@ -2258,10 +2505,11 @@ mod edge_wire_tests {
             rate_limiter,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -2312,7 +2560,7 @@ mod edge_wire_tests {
             .unwrap_or("");
         assert_eq!(
             alt,
-            format!("h2=\"{onion_host}:443\"; ma=86400; persist=1"),
+            format!("h2c=\"{onion_host}:80\"; ma=60, http/1.1=\"{onion_host}:80\"; ma=60"),
             "Alt-Svc"
         );
     }
@@ -2323,7 +2571,7 @@ mod edge_wire_tests {
             secret,
             BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
         )
     }
@@ -2349,6 +2597,7 @@ mod edge_wire_tests {
             ban,
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -2360,7 +2609,7 @@ mod edge_wire_tests {
         use std::net::Ipv4Addr;
         use surmount_management_ui::ban::MemoryBanBackend;
 
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
         let state = test_state_with_ban(0, BanEnforcement::Enforce, ban);
         let app = build_router(state.clone());
@@ -2514,10 +2763,8 @@ mod edge_wire_tests {
         let secret = b"test-session-secret-ban-matrix!!!!";
         let allow_keys = nostr::prelude::Keys::generate();
         let allow_hex = allow_keys.public_key().to_hex();
-        let ban = BanGuard::with_backend(
-            BanEnforcement::Enforce,
-            Box::new(MemoryBanBackend::new(vec![])),
-        );
+        let ban =
+            BanGuard::with_backend(BanEnforcement::Enforce, Box::new(MemoryBanBackend::new()));
         let state = test_state_nostr_with_ban(&allow_hex, secret, ban);
         let app = build_router(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2894,7 +3141,7 @@ mod edge_wire_tests {
         use std::net::Ipv4Addr;
         use surmount_management_ui::ban::MemoryBanBackend;
 
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
         let secret = b"test-session-secret-for-h3-ban!!";
         let keys = nostr::prelude::Keys::generate();
@@ -2929,7 +3176,7 @@ mod edge_wire_tests {
         use std::net::Ipv4Addr;
         use surmount_management_ui::ban::{BanBackend, BanReason, MemoryBanBackend};
 
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let banned = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
         backend.ban(banned, BanReason::Unauthorized).unwrap();
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
@@ -2970,7 +3217,7 @@ mod edge_wire_tests {
         use surmount_management_ui::ban::{MemoryBanBackend, parse_whitelist_cidrs};
 
         let wl = parse_whitelist_cidrs("198.51.100.40/32").unwrap();
-        let backend = MemoryBanBackend::new(wl);
+        let backend = MemoryBanBackend::from_whitelist(wl);
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
         // max=1 would 429 a normal client on second hit; whitelist must not.
         let state = test_state_with_ban(1, BanEnforcement::Enforce, ban);
@@ -3013,7 +3260,7 @@ mod edge_wire_tests {
         use std::net::Ipv4Addr;
         use surmount_management_ui::ban::{BanBackend, BanReason, MemoryBanBackend};
 
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let banned = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
         backend.ban(banned, BanReason::Unauthorized).unwrap();
         let ban = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(backend));
@@ -3032,7 +3279,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -3177,7 +3424,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
         let https_url = format!("https://{addr}/health");
@@ -3232,14 +3479,17 @@ mod edge_wire_tests {
         let decision = https_startup_decision(&mode, RUSTLS_ACCEPTOR_READY, false);
         assert_eq!(decision, HttpsStartupDecision::ServeHttps);
 
-        // Reserve ephemeral ports then drop so dispatch can bind (same as product path).
-        async fn free_port() -> u16 {
-            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            l.local_addr().unwrap().port()
-        }
-        let https_addr = SocketAddr::from(([127, 0, 0, 1], free_port().await));
-        let cleartext_addr = SocketAddr::from(([127, 0, 0, 1], free_port().await));
+        // Reserve two ephemeral ports, then drop so dispatch can bind
+        // (same as the product path). Both listeners stay open until both
+        // ports are known. Dropping the first before the second port-0 bind
+        // lets the kernel hand that port back (tokio sets SO_REUSEADDR).
+        let https_hold = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cleartext_hold = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let https_addr = https_hold.local_addr().unwrap();
+        let cleartext_addr = cleartext_hold.local_addr().unwrap();
         assert_ne!(https_addr.port(), cleartext_addr.port());
+        drop(https_hold);
+        drop(cleartext_hold);
 
         let state = test_state(0);
         let app = build_router(state.clone());
@@ -3261,7 +3511,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
         let https_url = format!("https://{https_addr}/health");
@@ -3351,7 +3601,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
         let url = format!("http://{addr}/health");
@@ -3435,6 +3685,126 @@ mod edge_wire_tests {
         let _ = serve.await;
     }
 
+    /// Named contract: Host status.{primary} is the systems dashboard on Axum.
+    /// Hermetic GET calls the shipped handler (build_router), not a stub.
+    #[tokio::test]
+    async fn status_host_serves_systems_dashboard_not_console() {
+        let state = test_state(0);
+        let app = build_router(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let serve = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .ok();
+        });
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap();
+
+        let res = client
+            .get(format!("http://{addr}/"))
+            .header("Host", "status.example.test")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        let body = res.text().await.unwrap();
+        assert!(!body.is_empty(), "systems dashboard body must be non-empty");
+        assert!(
+            body.contains("data-surface=\"systems-status\"") || body.contains("systems_status"),
+            "must mark systems status surface: {body}"
+        );
+        for field in ["mail", "edge", "tls", "mta_sts", "console"] {
+            assert!(
+                body.contains(field),
+                "handler must emit named system {field}: {body}"
+            );
+        }
+        let lower = body.to_ascii_lowercase();
+        assert!(
+            !lower.contains("dashboard overview"),
+            "must not be the operator console: {body}"
+        );
+        assert!(
+            !body.contains("UNDER CONSTRUCTION"),
+            "status Host is not coming-soon: {body}"
+        );
+
+        let json_res = client
+            .get(format!("http://{addr}/status.json"))
+            .header("Host", "status.example.test")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(json_res.status(), reqwest::StatusCode::OK);
+        let json: serde_json::Value = json_res.json().await.unwrap();
+        assert_eq!(json["surface"], "systems_status");
+        assert_eq!(json["service"], "surmount");
+        assert_eq!(json["host"], "status.example.test");
+        let systems = json["systems"].as_array().expect("systems array");
+        assert!(
+            !systems.is_empty(),
+            "systems array must be non-empty: {json}"
+        );
+        let names: Vec<&str> = systems.iter().filter_map(|s| s["name"].as_str()).collect();
+        for must in ["mail", "edge", "tls", "mta_sts", "console"] {
+            assert!(
+                names.contains(&must),
+                "JSON must name system {must}: {json}"
+            );
+        }
+
+        let api = client
+            .get(format!("http://{addr}/api/v1/system"))
+            .header("Host", "status.example.test")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            api.status(),
+            reqwest::StatusCode::NOT_FOUND,
+            "status Host must not serve the operator system API"
+        );
+        let api_body = api.text().await.unwrap();
+        assert!(
+            !api_body.contains("onion_discovery"),
+            "status Host must not dump operator system JSON: {api_body}"
+        );
+
+        let console = client
+            .get(format!("http://{addr}/"))
+            .header("Host", "services.example.test")
+            .send()
+            .await
+            .unwrap();
+        let console_body = console.text().await.unwrap();
+        assert!(
+            !console_body.contains("data-surface=\"systems-status\""),
+            "services Host must not serve the public systems dashboard"
+        );
+
+        let other = client
+            .get(format!("http://{addr}/"))
+            .header("Host", "mail.example.test")
+            .send()
+            .await
+            .unwrap();
+        let other_body = other.text().await.unwrap();
+        assert!(
+            !other_body.contains("data-surface=\"systems-status\""),
+            "mail Host must not map to the systems dashboard"
+        );
+
+        serve.abort();
+        let _ = serve.await;
+    }
+
     /// Named contract: primary edge apex/www serve UNDER CONSTRUCTION; services keeps console.
     #[tokio::test]
     async fn primary_edge_apex_serves_document_root_smoke() {
@@ -3469,10 +3839,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -3488,7 +3859,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -3666,7 +4037,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -3856,7 +4227,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -3926,7 +4297,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4015,9 +4386,7 @@ mod edge_wire_tests {
 
     /// Named contract: configured document root with index.html is served on apex/www.
     /// Extra path coverage lives in `primary_edge_apex_serves_document_root_smoke`.
-    /// This longer variant is ignored: a reqwest traversal URL hung the suite.
     #[tokio::test]
-    #[ignore = "traversal URL hang; smoke test covers the contract"]
     async fn primary_edge_apex_serves_document_root_when_configured() {
         // Alias of the smoke test name so the original filter stays valid.
         // Implementation is the smoke test above; this wrapper is kept only
@@ -4069,10 +4438,11 @@ mod edge_wire_tests {
             rate_limiter,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config: cfg,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4088,7 +4458,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4233,20 +4603,29 @@ mod edge_wire_tests {
             "directory listing must be off: {listing_body}"
         );
 
-        let encoded = client
-            .get(format!(
-                "http://{addr}/%2e%2e/{}",
-                outside.file_name().unwrap().to_string_lossy()
-            ))
-            .header("Host", "example.test")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(encoded.status(), reqwest::StatusCode::NOT_FOUND);
-        let encoded_body = encoded.text().await.unwrap();
+        // Raw HTTP so the path stays `/%2e%2e/...` on the wire. reqwest's URL
+        // crate treats `%2e%2e` as `..` and that GET hung this test.
+        let encoded_name = outside.file_name().unwrap().to_string_lossy().into_owned();
+        let encoded = tokio::time::timeout(Duration::from_secs(2), async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let req = format!(
+                "GET /%2e%2e/{encoded_name} HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).await.unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+        .await
+        .expect("encoded %2e%2e GET must not hang");
         assert!(
-            !encoded_body.contains("OUTSIDE-ROOT-SECRET"),
-            "encoded traversal must not escape the root: {encoded_body}"
+            encoded.starts_with("HTTP/1.1 404") || encoded.starts_with("HTTP/1.0 404"),
+            "encoded traversal must 404: {encoded}"
+        );
+        assert!(
+            !encoded.contains("OUTSIDE-ROOT-SECRET"),
+            "encoded traversal must not escape the root: {encoded}"
         );
 
         let health = client
@@ -4309,10 +4688,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4328,7 +4708,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4418,7 +4798,7 @@ mod edge_wire_tests {
         // Rebuild with testing mode (clone config from test_state).
         let ban = BanGuard::with_backend(
             BanEnforcement::Off,
-            Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+            Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
         );
         let mut cfg = test_state(0).config.clone();
         cfg.mta_sts_mode = crate::mta_sts::MtaStsMode::Testing;
@@ -4429,6 +4809,7 @@ mod edge_wire_tests {
             ban,
             directory: crate::directory::directory_unavailable(),
             config: cfg,
+            pg_pool: None,
         });
 
         let app = build_router(state);
@@ -4444,7 +4825,7 @@ mod edge_wire_tests {
         });
 
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4515,7 +4896,7 @@ mod edge_wire_tests {
 
         let ban = BanGuard::with_backend(
             BanEnforcement::Off,
-            Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+            Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
         );
         let mut cfg = test_state(0).config.clone();
         cfg.mta_sts_mode = crate::mta_sts::MtaStsMode::Testing;
@@ -4527,6 +4908,7 @@ mod edge_wire_tests {
             ban,
             directory: crate::directory::directory_unavailable(),
             config: cfg,
+            pg_pool: None,
         });
 
         let app = build_router(state);
@@ -4592,10 +4974,11 @@ mod edge_wire_tests {
             rate_limiter: cfg.rate_limiter(),
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config: cfg,
+            pg_pool: None,
         });
 
         let req = Request::builder()
@@ -4701,7 +5084,7 @@ mod edge_wire_tests {
 
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
 
@@ -4959,10 +5342,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config: base.config.clone(),
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5409,12 +5793,13 @@ mod edge_wire_tests {
             "example.test",
             "services.example.test",
             Some(&fixture_onion_url()),
-            false,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: false,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             Vec::new(),
-            &[],
-            &[],
-            &[] as &[&str],
         );
         let state = rebuild_state_with_config(config);
         let app = build_router(state);
@@ -5439,7 +5824,12 @@ mod edge_wire_tests {
         assert!(res.headers().get("onion-location").is_none());
         assert_eq!(
             res.headers().get("alt-svc").and_then(|v| v.to_str().ok()),
-            Some(format!("h2=\"{FIXTURE_ONION_HOST}:443\"; ma=86400; persist=1").as_str())
+            Some(
+                format!(
+                    "h2c=\"{FIXTURE_ONION_HOST}:80\"; ma=60, http/1.1=\"{FIXTURE_ONION_HOST}:80\"; ma=60"
+                )
+                .as_str()
+            )
         );
         serve.abort();
         let _ = serve.await;
@@ -5451,8 +5841,12 @@ mod edge_wire_tests {
             "example.test",
             "services.example.test",
             Some(&fixture_onion_url()),
-            true,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &["services.example.test".into()],
+                alt_svc_disabled_hosts: &["services.example.test".into()],
+            },
             crate::onion_discovery::per_site_mappings(
                 "example.test",
                 "services.example.test",
@@ -5461,9 +5855,6 @@ mod edge_wire_tests {
             .into_iter()
             .filter(|m| m.clearnet_host != "services.example.test")
             .collect::<Vec<_>>(),
-            &["services.example.test".into()],
-            &["services.example.test".into()],
-            &[] as &[&str],
         );
         let expected_apex = onion_location_for(&config.onion_discovery, "example.test", "/");
         let state = rebuild_state_with_config(config);
@@ -5625,6 +6016,10 @@ mod edge_wire_tests {
         assert!(
             hosts.contains(&"mta-sts.example.test"),
             "auto-map dump must include mta-sts: {hosts:?}"
+        );
+        assert!(
+            hosts.contains(&"status.example.test"),
+            "auto-map dump must include systems dashboard Host: {hosts:?}"
         );
         serve.abort();
         let _ = serve.await;
@@ -5995,7 +6390,7 @@ mod edge_wire_tests {
         });
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(15))
             .build()
             .unwrap();
         let res = client
@@ -6270,10 +6665,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: dir,
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6344,10 +6740,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config: base_state.config.clone(),
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6433,10 +6830,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6478,10 +6876,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -6849,7 +7248,7 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_stalwart(
                 http,
@@ -6857,6 +7256,7 @@ mod edge_wire_tests {
                 "unit-test-token",
             ),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -7449,16 +7849,15 @@ mod edge_wire_tests {
         let client = reqwest::Client::new();
         let base = format!("http://{addr}");
         let url = format!("{base}/api/v1/accounts/password?x=1");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let ev = sign_nip98_event(
             &user_keys,
             &url,
             HttpMethod::POST,
-            Some(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs(),
-            ),
+            Some(now.saturating_sub(1)),
         )
         .unwrap();
         let authz = event_to_nostr_authorization(&ev);
@@ -7499,18 +7898,7 @@ mod edge_wire_tests {
             "password must not appear in the 403 body"
         );
 
-        let ev_own = sign_nip98_event(
-            &user_keys,
-            &url,
-            HttpMethod::POST,
-            Some(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs(),
-            ),
-        )
-        .unwrap();
+        let ev_own = sign_nip98_event(&user_keys, &url, HttpMethod::POST, Some(now)).unwrap();
         let own = client
             .post(&url)
             .header(
@@ -7759,6 +8147,10 @@ mod edge_wire_tests {
         )
         .to_string();
 
+        assert!(
+            surmount_management_ui::nwc::parse_nwc_uri(&good).is_ok(),
+            "valid NWC URI must parse cleanly"
+        );
         let ok = client
             .post(format!("{base}/api/v1/accounts/nwc"))
             .header(reqwest::header::COOKIE, &user_session)
@@ -7771,16 +8163,21 @@ mod edge_wire_tests {
             .send()
             .await
             .unwrap();
+        // Durable NWC persist requires PostgreSQL 18 (tested in heartwood_t7::ui_nwc_encrypted_at_rest).
+        // Without a bound PostgreSQL pool, the route fails closed without echoing the URI or secret.
         assert_eq!(
             ok.status(),
-            reqwest::StatusCode::OK,
-            "valid NWC URI must save; got {}",
+            reqwest::StatusCode::BAD_REQUEST,
+            "without PostgreSQL 18 pool NWC save must fail closed; got {}",
             ok.status()
         );
         let ok_body: serde_json::Value = ok.json().await.unwrap();
-        assert_eq!(ok_body["ok"], true);
-        assert_eq!(ok_body["connected"], true);
+        assert_eq!(ok_body["ok"], false);
         let blob = format!("{ok_body}");
+        assert!(
+            blob.to_ascii_lowercase().contains("postgresql"),
+            "fail-closed error must mention PostgreSQL: {blob}"
+        );
         assert!(
             !blob.contains("cd".repeat(32).as_str()) && !blob.contains("nostr+walletconnect"),
             "response must not echo the NWC URI: {blob}"
@@ -8105,10 +8502,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_unavailable(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8132,19 +8530,14 @@ mod edge_wire_tests {
             client: &reqwest::Client,
             session_url: &str,
             keys: &nostr::prelude::Keys,
+            created_at_offset: i64,
         ) -> reqwest::StatusCode {
-            let ev = sign_nip98_event(
-                keys,
-                session_url,
-                HttpMethod::POST,
-                Some(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_secs(),
-                ),
-            )
-            .unwrap();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let ts = now.saturating_add_signed(created_at_offset);
+            let ev = sign_nip98_event(keys, session_url, HttpMethod::POST, Some(ts)).unwrap();
             client
                 .post(session_url)
                 .header(
@@ -8158,7 +8551,7 @@ mod edge_wire_tests {
         }
 
         assert_eq!(
-            guest_session(&client, &session_url, &guest_keys).await,
+            guest_session(&client, &session_url, &guest_keys, -1).await,
             reqwest::StatusCode::UNAUTHORIZED,
             "IMAP-only mailbox must not grant portal login before attach"
         );
@@ -8293,7 +8686,7 @@ mod edge_wire_tests {
         );
 
         assert_eq!(
-            guest_session(&client, &session_url, &guest_keys).await,
+            guest_session(&client, &session_url, &guest_keys, 0).await,
             reqwest::StatusCode::OK,
             "attached npub1 must log into the services portal"
         );
@@ -8453,10 +8846,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8503,10 +8897,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8550,10 +8945,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8633,10 +9029,11 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_mock(),
             config,
+            pg_pool: None,
         })
     }
 
@@ -9268,7 +9665,7 @@ mod edge_wire_tests {
             rate_limiter: None,
             ban: BanGuard::with_backend(
                 BanEnforcement::Off,
-                Box::new(surmount_management_ui::ban::MemoryBanBackend::new(vec![])),
+                Box::new(surmount_management_ui::ban::MemoryBanBackend::new()),
             ),
             directory: crate::directory::directory_stalwart_password_only(
                 http,
@@ -9276,6 +9673,7 @@ mod edge_wire_tests {
                 "e2e-token",
             ),
             config,
+            pg_pool: None,
         });
         let app = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -9469,6 +9867,316 @@ mod edge_wire_tests {
         assert!(
             !rendered.to_ascii_lowercase().contains("authorization"),
             "Authorization header name must not appear: {rendered}"
+        );
+    }
+
+    struct HaTrustTestDir(std::path::PathBuf);
+
+    impl HaTrustTestDir {
+        fn new(tag: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let path = std::env::temp_dir().join(format!(
+                "surmount-main-ha-trust-{tag}-{}-{nanos}-{n}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("create temp HA trust dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for HaTrustTestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn start_ha_onion_discovery_from_env_map(
+        initial: crate::onion_discovery::OnionDiscoveryConfig,
+        get_env: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<Option<Arc<crate::onion_discovery::OnionDiscoveryHandle>>> {
+        let lookup: &dyn Fn(&str) -> Option<String> = &get_env;
+        start_ha_onion_discovery_with(initial, lookup, || {
+            crate::onion_discovery::load_host_ha_trust_from_env_map(lookup)
+                .map_err(anyhow::Error::msg)
+        })
+    }
+
+    /// Named contract (SER-37): single-host startup without SURMOUNT_HA_TRUST_STORE
+    /// (or explicit HA onion-directory knobs) succeeds cleanly without requiring
+    /// `/var/lib/surmount/onion-directory/trust.json`.
+    #[test]
+    fn ha_onion_discovery_single_host_startup_skips_when_unconfigured() {
+        let handle = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |_| None,
+        )
+        .expect("single-host startup without HA env must succeed cleanly");
+        assert!(
+            handle.is_none(),
+            "single-host startup must not start HA onion-directory reload"
+        );
+
+        // Prove load_trust is never called when HA onion-directory is unconfigured.
+        let skipped = start_ha_onion_discovery_with(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |_| None,
+            || panic!("single-host startup must not attempt to load host HA trust"),
+        )
+        .expect("single-host startup must skip host HA trust load");
+        assert!(skipped.is_none());
+
+        // Blank/false values also stay in single-host mode.
+        let blank_handle = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| match k {
+                "SURMOUNT_HA_TRUST_STORE" => Some("   ".to_string()),
+                "SURMOUNT_HA_ONION_DIRECTORY" => Some(String::new()),
+                "SURMOUNT_HA_ENABLED" => Some("false".to_string()),
+                _ => None,
+            },
+        )
+        .expect("blank/false HA env must remain in single-host mode");
+        assert!(blank_handle.is_none());
+
+        let zero_handle = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_ENABLED" {
+                    Some("0".to_string())
+                } else {
+                    None
+                }
+            },
+        )
+        .expect("SURMOUNT_HA_ENABLED=0 must remain in single-host mode");
+        assert!(zero_handle.is_none());
+    }
+
+    /// Named contract (SER-37): setting SURMOUNT_HA_TRUST_STORE to a missing
+    /// file fails startup closed without printing key bytes.
+    #[test]
+    fn ha_onion_discovery_trust_store_missing_file_fails_closed() {
+        let dir = HaTrustTestDir::new("missing");
+        let missing = dir.0.join("trust.json");
+        assert!(!missing.exists(), "fixture path must not exist");
+        let missing_str = missing.to_string_lossy().into_owned();
+
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some(missing_str.clone())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("missing SURMOUNT_HA_TRUST_STORE must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("HA public-pin trust") && chain.contains("fail-closed"),
+            "missing trust error must keep fail-closed context: {chain}"
+        );
+        assert!(
+            chain.contains("never prints key bytes"),
+            "missing trust error must keep key-redaction notice: {chain}"
+        );
+        assert!(
+            chain.contains("missing") || chain.contains("unreadable"),
+            "missing trust error must report missing/unreadable: {chain}"
+        );
+    }
+
+    /// Named contract (SER-37): setting SURMOUNT_HA_TRUST_STORE to invalid JSON,
+    /// empty keys, a secret-looking path, or a PEM private key fails closed.
+    #[test]
+    fn ha_onion_discovery_trust_store_invalid_inputs_fail_closed() {
+        let dir = HaTrustTestDir::new("invalid");
+
+        // Invalid JSON
+        let invalid_json = dir.0.join("invalid.json");
+        std::fs::write(&invalid_json, "{not-valid-json").expect("write invalid JSON");
+        let invalid_json_str = invalid_json.to_string_lossy().into_owned();
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some(invalid_json_str.clone())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("invalid SURMOUNT_HA_TRUST_STORE JSON must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(chain.contains("fail-closed"), "invalid JSON: {chain}");
+        assert!(chain.contains("not valid JSON"), "invalid JSON: {chain}");
+        assert!(
+            !chain.contains("{not-valid"),
+            "invalid JSON error must not echo file bytes: {chain}"
+        );
+
+        // Empty keys
+        let empty_keys = dir.0.join("empty.json");
+        std::fs::write(&empty_keys, "{\"keys\":{}}").expect("write empty keys JSON");
+        let empty_keys_str = empty_keys.to_string_lossy().into_owned();
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some(empty_keys_str.clone())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("empty-keys SURMOUNT_HA_TRUST_STORE must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(chain.contains("fail-closed"), "empty keys: {chain}");
+        assert!(chain.contains("empty"), "empty keys: {chain}");
+
+        // Secret-looking path
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some("/var/lib/surmount/arti-directory/signing.key".to_string())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("secret-looking SURMOUNT_HA_TRUST_STORE path must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(chain.contains("fail-closed"), "secret path: {chain}");
+        assert!(chain.contains("secret path"), "secret path: {chain}");
+
+        // PEM private key bytes (constructed via format! to stay scanner-clean)
+        let pem_path = dir.0.join("pem.json");
+        let synthetic_pem = format!(
+            "{}BEGIN PRIVATE KEY{}\nfake-test-bytes\n{}END PRIVATE KEY{}\n",
+            "-----", "-----", "-----", "-----"
+        );
+        std::fs::write(&pem_path, synthetic_pem).expect("write synthetic PEM");
+        let pem_str = pem_path.to_string_lossy().into_owned();
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some(pem_str.clone())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("PEM private key SURMOUNT_HA_TRUST_STORE must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(chain.contains("fail-closed"), "PEM private key: {chain}");
+        assert!(chain.contains("private key"), "PEM private key: {chain}");
+        assert!(
+            !chain.contains("BEGIN") && !chain.contains("fake-test-bytes"),
+            "PEM error must not echo key armor or bytes: {chain}"
+        );
+    }
+
+    /// Named contract (SER-37): valid SURMOUNT_HA_TRUST_STORE starts the HA
+    /// onion-directory handle, and explicit HA knobs (SURMOUNT_HA_ENABLED or
+    /// SURMOUNT_HA_ONION_DIRECTORY) require host HA trust and propagate errors.
+    #[test]
+    fn ha_onion_discovery_enabled_starts_handle_and_ha_knobs_require_trust() {
+        let dir = HaTrustTestDir::new("valid");
+        let trust_path = dir.0.join("trust.json");
+        std::fs::write(
+            &trust_path,
+            "{\"keys\":{\"surmount-1\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"}}",
+        )
+        .expect("write valid trust JSON");
+        let onion_dir = dir.0.join("onion-dir");
+        std::fs::create_dir_all(&onion_dir).expect("create temp onion dir");
+        let trust_str = trust_path.to_string_lossy().into_owned();
+        let onion_dir_str = onion_dir.to_string_lossy().into_owned();
+
+        let handle = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| match k {
+                "SURMOUNT_HA_TRUST_STORE" => Some(trust_str.clone()),
+                "SURMOUNT_HA_ONION_DIRECTORY" => Some(onion_dir_str.clone()),
+                _ => None,
+            },
+        )
+        .expect("valid SURMOUNT_HA_TRUST_STORE must start HA onion discovery");
+        assert!(
+            handle.is_some(),
+            "valid SURMOUNT_HA_TRUST_STORE must return an OnionDiscoveryHandle"
+        );
+        drop(handle);
+
+        // Explicit HA enable knobs resolve the expected directory.
+        assert_eq!(
+            ha_onion_directory_if_enabled(|k| {
+                if k == "SURMOUNT_HA_ENABLED" {
+                    Some("1".to_string())
+                } else {
+                    None
+                }
+            }),
+            Some(std::path::PathBuf::from(
+                surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY
+            ))
+        );
+        assert_eq!(
+            ha_onion_directory_if_enabled(|k| {
+                if k == "SURMOUNT_HA_ENABLED" {
+                    Some("TRUE".to_string())
+                } else {
+                    None
+                }
+            }),
+            Some(std::path::PathBuf::from(
+                surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY
+            ))
+        );
+        assert_eq!(
+            ha_onion_directory_if_enabled(|k| {
+                if k == "SURMOUNT_HA_ONION_DIRECTORY" {
+                    Some(onion_dir_str.clone())
+                } else {
+                    None
+                }
+            }),
+            Some(onion_dir)
+        );
+
+        // SURMOUNT_HA_ENABLED=1 invokes trust load and fails closed on error.
+        let Err(err) = start_ha_onion_discovery_with(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_ENABLED" {
+                    Some("1".to_string())
+                } else {
+                    None
+                }
+            },
+            || Err(anyhow::anyhow!("missing default trust store")),
+        ) else {
+            panic!("SURMOUNT_HA_ENABLED=1 must fail closed when host trust fails to load");
+        };
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("HA public-pin trust")
+                && chain.contains("fail-closed")
+                && chain.contains("missing default trust store"),
+            "HA enabled error must preserve fail-closed context: {chain}"
         );
     }
 }

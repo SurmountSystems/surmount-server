@@ -2,6 +2,7 @@
 name = "surmount-deploy-host"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Operator-driven NixOS deploy driver (public tree sync, host-local checks, post-switch smoke)"
 publish = false
@@ -17,6 +18,13 @@ path = "src/bin/surmount-deploy-host.rs"
 [[bin]]
 name = "surmount-deploy-host-post-switch-smoke"
 path = "src/bin/surmount-deploy-host-post-switch-smoke.rs"
+
+[dependencies]
+serde_json = { workspace = true }
+surmount-vendor-store = { path = "../surmount-vendor-store" }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

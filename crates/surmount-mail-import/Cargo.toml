@@ -2,6 +2,7 @@
 name = "surmount-mail-import"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Operator Maildir++ import into Stalwart via Vandelay (no stalwart-cli import)"
 publish = false

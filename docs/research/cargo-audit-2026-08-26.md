@@ -50,8 +50,9 @@ exit 0, "3 allowed warnings"):
 silence `just audit`. Leave the IDs printing until the parent crate
 drops them.
 
-That paragraph describes the 2026-08-27 lock. The current lock is the
-2026-09-26 section.
+That paragraph describes the 2026-08-27 lock. The 2026-09-26 section is
+the next lock snapshot. Living ignore law is the 2026-12-15 section:
+RUSTSEC-2024-0436 only.
 
 `age` 0.12.1 also pulls `kem 0.3.0-pre.0` via `ml-kem` 0.2.3 (upstream
 published graph; rand stays 0.8). chacha20 git patch unchanged.
@@ -80,8 +81,9 @@ below are historical from 2026-08-26.
 
 `checks.*.cargo-audit` passes `--deny warnings`. A warning fails the
 derivation. As of 2026-09-26, instant is not a current lock hit. paste
-and proc-macro-error2 are in the lock and ignored. See the 2026-09-26
-section. Do not ignore any other advisory.
+and proc-macro-error2 were in the lock. Living ignore law is the
+2026-12-15 section: RUSTSEC-2024-0436 only. Do not ignore any other
+advisory.
 
 | ID | Crate | Kind |
 |----|-------|------|
@@ -131,26 +133,34 @@ does not enter the build until someone updates the lock.
 `checks.*.cargo-audit` runs
 `cargo-audit audit --no-fetch --stale --deny warnings` with
 `--ignore RUSTSEC-2024-0436` and `--ignore RUSTSEC-2026-0173`.
-`--deny warnings` stays, so any other warning still fails. The ignore
-list is only those two ids. Do not ignore any other advisory. Do not
-turn off the whole unmaintained class. `.cargo/audit.toml` records the
-same two ids. The hermetic check passes the flags on the command
-because that derivation does not see the repo. `deny.toml` stays
-bans-only.
+`--deny warnings` stays, so any other warning still fails. On that date
+the ignore list was those two ids. Living ignore law is the 2026-12-15
+section: RUSTSEC-2024-0436 only. Do not ignore any other advisory. Do not
+turn off the whole unmaintained class.
 
 Accessed: 2026-09-26.
+
+## 2026-12-15 operator accepts paste only
+
+Operator 2026-12-15 15:10: one cargo-audit ignore, RUSTSEC-2024-0436
+only (paste 1.0.15 via leptos). leptos maintainer gbj keeps paste:
+https://github.com/leptos-rs/leptos/issues/3685
+(accessed: 2026-12-15). Heapless IDs are not ignored. `--deny warnings`
+stays, so any other advisory fails. `.cargo/audit.toml`, `deny.toml`,
+and `flake.nix` `checks.*.cargo-audit` ignore that one ID. Do not add
+any other ID. Do not vendor Leptos to clear paste.
 
 ## Operator leftovers
 
 1. `instant` is gone from the lock (nostr 0.45.5, universal-time). Do not
    re-add it.
 2. The Leptos `third_party/` fork was reverted on 2026-09-26. Do not
-   vendor Leptos again to clear RUSTSEC-2024-0436 or RUSTSEC-2026-0173.
-   Those two ids are ignored. Do not ignore any other advisory. Do not
-   ship 0.9.0-beta just to chase paste.
+   vendor Leptos again to clear RUSTSEC-2024-0436. Operator 2026-12-15
+   15:10 accepts that one ID only. Do not ignore heapless or any other
+   advisory. Do not ship 0.9.0-rc just to chase paste.
 3. `h2` >=0.4.16, nostr 0.45, `time` 0.3.47+, and `checks.*.ci`
    already landed. Do not re-do those.
 
 URLs: https://rustsec.org/advisories/<ID>
 Accessed: 2026-08-26; unmaintained re-check 2026-08-27; vendor reverted
-and two INFO ids ignored 2026-09-26.
+and two INFO ids ignored 2026-09-26; paste-only ignore 2026-12-15.

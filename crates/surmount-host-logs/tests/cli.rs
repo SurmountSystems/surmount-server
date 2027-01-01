@@ -1,7 +1,6 @@
 //! Hermetic CLI contracts. Fake journalctl/systemctl only. No live SSH, no sudo.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,11 +34,29 @@ fn temp_dir(label: &str) -> PathBuf {
 
 fn write_exec(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
-    fs::write(&path, body).unwrap();
-    let mut perm = fs::metadata(&path).unwrap().permissions();
-    perm.set_mode(0o755);
-    fs::set_permissions(&path, perm).unwrap();
+    write_exec_via_child_sh(&path, body);
     path
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: &Path, body: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
 }
 
 fn pem_begin() -> String {
@@ -274,6 +291,102 @@ fn missing_journalctl_fails_loud() {
         text.to_ascii_lowercase().contains("journalctl")
             && text.to_ascii_lowercase().contains("not found"),
         "{text}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn status_failed_systemctl_empty_stdout_keeps_process_status() {
+    let dir = temp_dir("failed-empty");
+    stub_journalctl(&dir);
+    write_exec(
+        &dir,
+        "systemctl",
+        "#!/bin/sh\n\
+set -eu\n\
+args=\"$*\"\n\
+case \"$args\" in\n\
+  *--failed*)\n\
+    exit 7\n\
+    ;;\n\
+  *is-active*)\n\
+    echo active\n\
+    exit 0\n\
+    ;;\n\
+  *is-enabled*)\n\
+    echo enabled\n\
+    exit 0\n\
+    ;;\n\
+esac\n\
+exit 0\n",
+    );
+    let conf = dir.join("journald.conf");
+    fs::write(&conf, "Storage=persistent\n").unwrap();
+    let out = cmd()
+        .arg("--status")
+        .env("PATH", path_with(&dir))
+        .env("SURMOUNT_HOST_LOGS_JOURNALD_CONF", &conf)
+        .output()
+        .expect("run --status empty failed systemctl");
+    let text = combined(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(7),
+        "empty systemctl failure must keep process status 7: {text}"
+    );
+    assert!(
+        text.contains("empty output"),
+        "empty failure must not look like zero failed units: {text}"
+    );
+    assert!(
+        !text.contains("0 loaded units listed."),
+        "must not invent a zero-failed listing: {text}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn status_listed_failed_units_does_not_return_ok() {
+    let dir = temp_dir("failed-listed");
+    stub_journalctl(&dir);
+    write_exec(
+        &dir,
+        "systemctl",
+        "#!/bin/sh\n\
+set -eu\n\
+args=\"$*\"\n\
+case \"$args\" in\n\
+  *--failed*)\n\
+    echo 'stalwart-mail.service loaded failed failed'\n\
+    exit 0\n\
+    ;;\n\
+  *is-active*)\n\
+    echo active\n\
+    exit 0\n\
+    ;;\n\
+  *is-enabled*)\n\
+    echo enabled\n\
+    exit 0\n\
+    ;;\n\
+esac\n\
+exit 0\n",
+    );
+    let conf = dir.join("journald.conf");
+    fs::write(&conf, "Storage=persistent\n").unwrap();
+    let out = cmd()
+        .arg("--status")
+        .env("PATH", path_with(&dir))
+        .env("SURMOUNT_HOST_LOGS_JOURNALD_CONF", &conf)
+        .output()
+        .expect("run --status listed failed units");
+    let text = combined(&out);
+    assert!(
+        !out.status.success(),
+        "listing failed units must not return ok: {text}"
+    );
+    assert!(
+        text.contains("stalwart-mail.service"),
+        "the failed unit must be reported: {text}"
     );
     let _ = fs::remove_dir_all(&dir);
 }

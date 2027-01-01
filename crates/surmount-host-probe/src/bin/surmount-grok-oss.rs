@@ -137,11 +137,9 @@ fn run_remote_argv(argv: &[String], dry_run: bool, need_tty: bool) -> ExitCode {
         println!("grok-oss: dry-run: {}", format_argv(&argv[0], &argv[1..]));
         return ExitCode::SUCCESS;
     }
-    if need_tty {
-        if let Err(e) = refuse_without_live_tty() {
-            eprintln!("grok-oss: {e}");
-            return ExitCode::from(1);
-        }
+    if need_tty && let Err(e) = refuse_without_live_tty() {
+        eprintln!("grok-oss: {e}");
+        return ExitCode::from(1);
     }
     let ssh = match resolve_program(&argv[0], "ssh") {
         Ok(p) => p,

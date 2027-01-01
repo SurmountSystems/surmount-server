@@ -4,6 +4,11 @@
 //! X-Real-IP when the TCP peer is loopback. X-Forwarded-For is not used for
 //! rate-limit keys (leftmost XFF is spoofable by the client).
 //! Never trust forwarding headers from non-loopback peers.
+//!
+//! Arti onion ingress is a different socket. The marked local-cleartext
+//! listener (`CleartextSocket` / `SURMOUNT_LOCAL_CLEARTEXT_LISTEN`) strips
+//! X-Real-IP before this helper runs. Onion clients must not pick the
+//! rate-limit/ban key. Unmarked loopback (nginx dual-run) still trusts it.
 
 use std::net::IpAddr;
 

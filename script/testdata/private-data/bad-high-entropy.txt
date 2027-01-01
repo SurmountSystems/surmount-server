@@ -1,0 +1,4 @@
+# FAKE detector fixture: high-entropy blob with no nearby secret keyword.
+# The next line is mixed-case base64-shaped junk, not a live credential.
+
+nQ8vL2wK9sR4tY7uI0oP3aZ6bX1cV5dN8mJ2hG4fD7sAq9Wx

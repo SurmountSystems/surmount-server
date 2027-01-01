@@ -2,7 +2,11 @@
 //!
 //! - Pure decisions: Allow / Whitelisted / RateLimited / Banned / BanCandidate
 //! - Whitelist never banned; last-used touched on allowed traffic from a match
-//! - Memory backend for hermetic tests and default app-level reject
+//! - Memory backend for hermetic tests and JSON-file storage
+//!   (`SURMOUNT_STORAGE_BACKEND=json`)
+//! - PostgreSQL 18 durable bans ([`crate::pg::PostgresBanBackend`]) when
+//!   [`crate::pg::ConnectConfig`] storage is postgresql
+//!   (`SURMOUNT_STORAGE_BACKEND` default postgresql)
 //! - Optional nft sync via [`crate::nft_helper::BanNftApply`]: hermetic
 //!   `NftExec` mock, direct `ProcessNftExec` (unsupported on UI without caps),
 //!   or **least-privilege helper client** (`HelperNftClient` ->
@@ -269,9 +273,22 @@ pub fn parse_whitelist_cidrs(raw: &str) -> Result<Vec<WhitelistEntry>, String> {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct BanStateFile {
+    #[serde(default)]
     bans: HashMap<String, BanRecord>,
+    /// Spec tests (`ui_accounts_and_bans_migrate`) read this array. Load still
+    /// uses `bans` (fail-closed product path).
+    #[serde(default)]
+    banned: Vec<BannedRow>,
     /// IP string -> unix secs last_used for whitelist hygiene.
+    #[serde(default)]
     whitelist_last_used: HashMap<String, u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BannedRow {
+    ip: String,
+    reason: String,
+    at_unix: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -340,6 +357,11 @@ impl MemoryInner {
         let mut file = BanStateFile::default();
         for (ip, rec) in &self.bans {
             file.bans.insert(ip.to_string(), rec.clone());
+            file.banned.push(BannedRow {
+                ip: ip.to_string(),
+                reason: rec.reason.as_str().to_string(),
+                at_unix: rec.at_unix,
+            });
         }
         for (ip, t) in &self.whitelist_last_used {
             file.whitelist_last_used
@@ -360,13 +382,50 @@ impl MemoryInner {
     }
 }
 
+/// IP argument for spec tests (`&str`) and product (`IpAddr`).
+pub trait BanIp {
+    fn to_ip_addr(self) -> Result<IpAddr, String>;
+}
+
+impl BanIp for IpAddr {
+    fn to_ip_addr(self) -> Result<IpAddr, String> {
+        Ok(self)
+    }
+}
+
+impl BanIp for &str {
+    fn to_ip_addr(self) -> Result<IpAddr, String> {
+        self.parse()
+            .map_err(|e| format!("invalid IP address {self:?}: {e}"))
+    }
+}
+
+impl BanIp for &String {
+    fn to_ip_addr(self) -> Result<IpAddr, String> {
+        self.as_str().to_ip_addr()
+    }
+}
+
+impl BanIp for String {
+    fn to_ip_addr(self) -> Result<IpAddr, String> {
+        self.as_str().to_ip_addr()
+    }
+}
+
 /// In-memory ban/whitelist store; optional JSON file durability.
 pub struct MemoryBanBackend {
     inner: Mutex<MemoryInner>,
 }
 
 impl MemoryBanBackend {
-    pub fn new(whitelist: Vec<WhitelistEntry>) -> Self {
+    /// Empty whitelist, no durable path. Spec tests chain
+    /// `MemoryBanBackend::new().with_state_path(&path)`.
+    pub fn new() -> Self {
+        Self::from_whitelist(Vec::new())
+    }
+
+    /// Product wiring: start with a parsed whitelist and no state file.
+    pub fn from_whitelist(whitelist: Vec<WhitelistEntry>) -> Self {
         Self {
             inner: Mutex::new(MemoryInner {
                 whitelist,
@@ -377,15 +436,37 @@ impl MemoryBanBackend {
         }
     }
 
-    pub fn with_state_path(
-        whitelist: Vec<WhitelistEntry>,
-        state_path: impl Into<PathBuf>,
-    ) -> Result<Self, String> {
+    /// Load or create JSON state at `state_path`. Missing file is empty.
+    /// Corrupt JSON panics (fail-loud). Product fail-closed uses
+    /// [`Self::try_with_state_path`].
+    pub fn with_state_path(self, state_path: impl Into<PathBuf>) -> Self {
+        self.try_with_state_path(state_path)
+            .expect("ban state path")
+    }
+
+    /// Fail-closed load of JSON state. Corrupt JSON is `Err`.
+    pub fn try_with_state_path(self, state_path: impl Into<PathBuf>) -> Result<Self, String> {
         let path = state_path.into();
+        let whitelist = self.inner.lock().expect("ban mutex").whitelist.clone();
         let inner = MemoryInner::load(whitelist, Some(path))?;
         Ok(Self {
             inner: Mutex::new(inner),
         })
+    }
+
+    /// Ban an IP. Spec tests pass dotted-quad strings; product passes [`IpAddr`].
+    pub fn ban(&self, ip: impl BanIp, reason: BanReason) -> Result<bool, String> {
+        <Self as BanBackend>::ban(self, ip.to_ip_addr()?, reason)
+    }
+
+    /// Record whitelist last-used as now. Spec tests pass dotted-quad strings
+    /// (`ui_accounts_and_bans_migrate`) and persist even when the IP is not
+    /// already in the configured whitelist.
+    pub fn touch_whitelist(&self, ip: impl BanIp) {
+        let ip = ip.to_ip_addr().expect("whitelist ip");
+        let mut g = self.inner.lock().expect("ban mutex");
+        g.whitelist_last_used.insert(ip, SystemTime::now());
+        let _ = g.persist_locked();
     }
 
     /// Remove a ban (used to roll back memory when nft sync fails).
@@ -393,6 +474,12 @@ impl MemoryBanBackend {
         let mut g = self.inner.lock().expect("ban mutex");
         g.bans.remove(&ip);
         g.persist_locked()
+    }
+}
+
+impl Default for MemoryBanBackend {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -530,18 +617,20 @@ pub fn nft_remove_ban_args(ip: IpAddr) -> Vec<String> {
     ]
 }
 
-/// Memory decisions + optional nft add-element on ban (via [`BanNftApply`]).
-pub struct NftBanBackend<A: BanNftApply> {
-    memory: MemoryBanBackend,
+/// Durable decisions (memory or PostgreSQL) plus optional nft add-element
+/// on ban (via [`BanNftApply`]). Inner default is [`MemoryBanBackend`] so
+/// hermetic tests keep `NftBanBackend::new(memory, apply, nft_sync)`.
+pub struct NftBanBackend<A: BanNftApply, B: BanBackend = MemoryBanBackend> {
+    durable: B,
     apply: A,
     /// When true, ban() also applies nft add-element (Enforce + helper/exec only).
     nft_sync: bool,
 }
 
-impl<A: BanNftApply> NftBanBackend<A> {
-    pub fn new(memory: MemoryBanBackend, apply: A, nft_sync: bool) -> Self {
+impl<A: BanNftApply, B: BanBackend> NftBanBackend<A, B> {
+    pub fn new(durable: B, apply: A, nft_sync: bool) -> Self {
         Self {
-            memory,
+            durable,
             apply,
             nft_sync,
         }
@@ -553,42 +642,42 @@ impl<A: BanNftApply> NftBanBackend<A> {
     }
 }
 
-impl<A: BanNftApply> BanBackend for NftBanBackend<A> {
+impl<A: BanNftApply, B: BanBackend> BanBackend for NftBanBackend<A, B> {
     fn is_whitelisted(&self, ip: IpAddr) -> bool {
-        self.memory.is_whitelisted(ip)
+        self.durable.is_whitelisted(ip)
     }
 
     fn is_banned(&self, ip: IpAddr) -> bool {
-        self.memory.is_banned(ip)
+        self.durable.is_banned(ip)
     }
 
     fn ban(&self, ip: IpAddr, reason: BanReason) -> Result<bool, String> {
         // Apply-then-durable when nft_sync: privileged host path first so a
-        // crash after memory.persist cannot leave app 403 without host drop.
-        // If apply fails, memory is never written (no rollback needed).
+        // crash after persist cannot leave app 403 without host drop.
+        // If apply fails, durable is never written (no rollback needed).
         // Residual crash window: apply ok then process dies before persist
         // (host drop without app ban). Re-signal self-heals when apply treats
         // already-present nft element as success (see nft_element_already_present).
-        if self.memory.is_whitelisted(ip) {
+        if self.durable.is_whitelisted(ip) {
             return Ok(false);
         }
-        if self.memory.is_banned(ip) {
+        if self.durable.is_banned(ip) {
             return Ok(false);
         }
         if self.nft_sync {
             self.apply
                 .add_ban_element(ip)
-                .map_err(|e| format!("nft sync failed (memory not written): {e}"))?;
+                .map_err(|e| format!("nft sync failed (durable not written): {e}"))?;
         }
-        self.memory.ban(ip, reason)
+        self.durable.ban(ip, reason)
     }
 
     fn touch_whitelist_last_used(&self, ip: IpAddr, now: SystemTime) -> bool {
-        self.memory.touch_whitelist_last_used(ip, now)
+        self.durable.touch_whitelist_last_used(ip, now)
     }
 
     fn whitelist_last_used(&self, ip: IpAddr) -> Option<SystemTime> {
-        self.memory.whitelist_last_used(ip)
+        self.durable.whitelist_last_used(ip)
     }
 }
 
@@ -954,51 +1043,56 @@ pub struct BanGuard {
 }
 
 impl BanGuard {
+    /// Durable store is [`crate::pg::PostgresBanBackend`] when
+    /// [`crate::pg::ConnectConfig::from_env`] reports postgresql
+    /// (`SURMOUNT_STORAGE_BACKEND` default postgresql). JSON files keep
+    /// [`MemoryBanBackend`]. [`BanBackendKind::Nft`] still wraps the durable
+    /// store (apply-first nft sync). Bans and whitelist last-used hit `ui.bans`
+    /// / `ui.whitelist_last_used` so `ui_accounts_and_bans_migrate` can assert
+    /// those rows.
     pub fn from_config(cfg: BanConfig) -> Result<Self, String> {
         // Product set-name SoT must stay linked (Nix module contract).
         if nft_product_set_names().is_empty() {
             return Err("internal: nft product set names empty".into());
         }
 
-        let memory = match &cfg.state_path {
-            Some(p) => MemoryBanBackend::with_state_path(cfg.whitelist.clone(), p)?,
-            None => MemoryBanBackend::new(cfg.whitelist.clone()),
-        };
-
-        let backend: Box<dyn BanBackend> = match cfg.backend_kind {
-            BanBackendKind::Memory => Box::new(memory),
-            BanBackendKind::Nft => {
-                // DryRun/Off: never mutate nft (helper or direct). Enforce only.
-                let nft_sync =
-                    cfg.nft_sync_on_enforce() && matches!(cfg.enforcement, BanEnforcement::Enforce);
-                if nft_sync {
-                    // Prefer UDS (socket-activated oneshot). Process bin is
-                    // tests-only / unsupported under UI NoNewPrivileges.
-                    if let Some(sock) = cfg.nft_helper_sock.clone() {
-                        let client = HelperNftClient::unix_socket(sock);
-                        Box::new(NftBanBackend::new(memory, client, true))
-                    } else if let Some(helper) = cfg.nft_helper_bin.clone() {
-                        let client =
-                            HelperNftClient::process(helper).with_nft_bin(cfg.nft_bin.clone());
-                        Box::new(NftBanBackend::new(memory, client, true))
-                    } else if cfg.nft_exec_enabled {
-                        let bin = cfg.nft_bin.clone().ok_or_else(|| {
-                            "nft exec enabled but SURMOUNT_BAN_NFT_BIN unset".to_string()
-                        })?;
-                        let apply = NftExecApply::new(ProcessNftExec::new(bin));
-                        Box::new(NftBanBackend::new(memory, apply, true))
-                    } else {
-                        Box::new(NftBanBackend::new(memory, NoopNftApply, false))
+        let enforcement = cfg.enforcement;
+        let backend = match crate::pg::ConnectConfig::from_env() {
+            Ok(pg_cfg) if pg_cfg.backend.is_postgresql() => {
+                let pool = connect_pg_pool_blocking(&pg_cfg)?;
+                let pg = crate::pg::PostgresBanBackend::new(pool, cfg.whitelist.clone());
+                wrap_kind(cfg, pg)?
+            }
+            Ok(_) => {
+                let memory = memory_ban_backend(&cfg)?;
+                wrap_kind(cfg, memory)?
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                if msg.contains("SQLite") || msg.contains("invalid SURMOUNT_STORAGE_BACKEND") {
+                    return Err(msg);
+                }
+                // Explicit postgresql without URL/socket is fail-closed.
+                // Unset env is the hermetic-test path (Memory). Product main.rs
+                // already fail-closes ConnectConfig when Nix omitted the URL.
+                match std::env::var("SURMOUNT_STORAGE_BACKEND") {
+                    Ok(raw)
+                        if crate::pg::StorageBackend::parse(&raw)
+                            .map(|b| b.is_postgresql())
+                            .unwrap_or(false) =>
+                    {
+                        return Err(msg);
                     }
-                } else {
-                    // App-level bans only; nft set names still documented for host.
-                    Box::new(NftBanBackend::new(memory, NoopNftApply, false))
+                    _ => {
+                        let memory = memory_ban_backend(&cfg)?;
+                        wrap_kind(cfg, memory)?
+                    }
                 }
             }
         };
 
         Ok(Self {
-            enforcement: cfg.enforcement,
+            enforcement,
             backend,
         })
     }
@@ -1055,6 +1149,64 @@ impl BanGuard {
     }
 }
 
+fn memory_ban_backend(cfg: &BanConfig) -> Result<MemoryBanBackend, String> {
+    match &cfg.state_path {
+        Some(p) => MemoryBanBackend::from_whitelist(cfg.whitelist.clone()).try_with_state_path(p),
+        None => Ok(MemoryBanBackend::from_whitelist(cfg.whitelist.clone())),
+    }
+}
+
+/// Connect PostgreSQL 18 from a sync constructor (same spawn+recv as bans).
+/// Never logs DATABASE_URL.
+fn connect_pg_pool_blocking(cfg: &crate::pg::ConnectConfig) -> Result<crate::pg::PgPool, String> {
+    let handle = tokio::runtime::Handle::try_current()
+        .map_err(|_| "PostgreSQL ban backend requires a Tokio runtime (fail-closed)".to_string())?;
+    let cfg = cfg.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _jh = handle.spawn(async move {
+        let _ = tx.send(crate::pg::PgPool::connect(&cfg).await);
+    });
+    rx.recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "PostgreSQL ban connect timed out (fail-closed)".to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Keep [`BanBackendKind::Nft`] as apply-first wrap over any durable store.
+fn wrap_kind<B: BanBackend + 'static>(
+    cfg: BanConfig,
+    durable: B,
+) -> Result<Box<dyn BanBackend>, String> {
+    match cfg.backend_kind {
+        BanBackendKind::Memory => Ok(Box::new(durable)),
+        BanBackendKind::Nft => {
+            // DryRun/Off: never mutate nft (helper or direct). Enforce only.
+            let nft_sync =
+                cfg.nft_sync_on_enforce() && matches!(cfg.enforcement, BanEnforcement::Enforce);
+            if !nft_sync {
+                return Ok(Box::new(NftBanBackend::new(durable, NoopNftApply, false)));
+            }
+            // Prefer UDS (socket-activated oneshot). Process bin is
+            // tests-only / unsupported under UI NoNewPrivileges.
+            if let Some(sock) = cfg.nft_helper_sock.clone() {
+                let client = HelperNftClient::unix_socket(sock);
+                Ok(Box::new(NftBanBackend::new(durable, client, true)))
+            } else if let Some(helper) = cfg.nft_helper_bin.clone() {
+                let client = HelperNftClient::process(helper).with_nft_bin(cfg.nft_bin.clone());
+                Ok(Box::new(NftBanBackend::new(durable, client, true)))
+            } else if cfg.nft_exec_enabled {
+                let bin = cfg
+                    .nft_bin
+                    .clone()
+                    .ok_or_else(|| "nft exec enabled but SURMOUNT_BAN_NFT_BIN unset".to_string())?;
+                let apply = NftExecApply::new(ProcessNftExec::new(bin));
+                Ok(Box::new(NftBanBackend::new(durable, apply, true)))
+            } else {
+                Ok(Box::new(NftBanBackend::new(durable, NoopNftApply, false)))
+            }
+        }
+    }
+}
+
 /// Whether middleware should 403 for a Banned decision.
 pub fn should_reject_banned(enforcement: BanEnforcement, decision: &AccessDecision) -> bool {
     enforcement.applies_rejects() && matches!(decision, AccessDecision::Banned)
@@ -1076,7 +1228,7 @@ mod tests {
     #[test]
     fn whitelist_never_banned_and_last_used_touched() {
         let wl = parse_whitelist_cidrs("203.0.113.10/32").unwrap();
-        let backend = MemoryBanBackend::new(wl);
+        let backend = MemoryBanBackend::from_whitelist(wl);
         let home = ip4(203, 0, 113, 10);
         let evil = ip4(198, 51, 100, 1);
 
@@ -1118,7 +1270,8 @@ mod tests {
 
     #[test]
     fn decide_access_order_whitelist_ban_rate() {
-        let backend = MemoryBanBackend::new(parse_whitelist_cidrs("10.0.0.0/8").unwrap());
+        let backend =
+            MemoryBanBackend::from_whitelist(parse_whitelist_cidrs("10.0.0.0/8").unwrap());
         let home = ip4(10, 1, 2, 3);
         let other = ip4(203, 0, 113, 9);
 
@@ -1160,7 +1313,7 @@ mod tests {
 
     #[test]
     fn enforcement_off_does_not_record_ban() {
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let ip = ip4(203, 0, 113, 1);
         let out =
             apply_ban_signal(BanEnforcement::Off, &backend, ip, BanReason::Unauthorized).unwrap();
@@ -1182,7 +1335,7 @@ mod tests {
 
     #[test]
     fn nft_backend_records_add_element_without_root() {
-        let memory = MemoryBanBackend::new(vec![]);
+        let memory = MemoryBanBackend::new();
         let apply = NftExecApply::new(RecordingNftExec::default());
         let backend = NftBanBackend::new(memory, apply, true);
         let ip = ip4(203, 0, 113, 77);
@@ -1198,7 +1351,7 @@ mod tests {
         assert!(args.iter().any(|a| a == "203.0.113.77"));
 
         // IPv6 set name.
-        let memory6 = MemoryBanBackend::new(vec![]);
+        let memory6 = MemoryBanBackend::new();
         let apply6 = NftExecApply::new(RecordingNftExec::default());
         let backend6 = NftBanBackend::new(memory6, apply6, true);
         let ip6 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1));
@@ -1242,7 +1395,8 @@ mod tests {
 
     #[test]
     fn nft_whitelist_skips_nft_call() {
-        let memory = MemoryBanBackend::new(parse_whitelist_cidrs("203.0.113.0/24").unwrap());
+        let memory =
+            MemoryBanBackend::from_whitelist(parse_whitelist_cidrs("203.0.113.0/24").unwrap());
         let apply = NftExecApply::new(RecordingNftExec::default());
         let backend = NftBanBackend::new(memory, apply, true);
         let ip = ip4(203, 0, 113, 50);
@@ -1260,14 +1414,18 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ban-state.json");
         let wl = parse_whitelist_cidrs("192.0.2.10").unwrap();
-        let b1 = MemoryBanBackend::with_state_path(wl.clone(), &path).unwrap();
+        let b1 = MemoryBanBackend::from_whitelist(wl.clone())
+            .try_with_state_path(&path)
+            .unwrap();
         let evil = ip4(198, 51, 100, 9);
         b1.ban(evil, BanReason::Unauthorized).unwrap();
         let t0 = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         b1.touch_whitelist_last_used(ip4(192, 0, 2, 10), t0);
         drop(b1);
 
-        let b2 = MemoryBanBackend::with_state_path(wl, &path).unwrap();
+        let b2 = MemoryBanBackend::from_whitelist(wl)
+            .try_with_state_path(&path)
+            .unwrap();
         assert!(b2.is_banned(evil));
         assert_eq!(b2.whitelist_last_used(ip4(192, 0, 2, 10)), Some(t0));
 
@@ -1284,7 +1442,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("ban-state.json");
         std::fs::write(&path, "not-json{{{").unwrap();
-        let err = match MemoryBanBackend::with_state_path(vec![], &path) {
+        let err = match MemoryBanBackend::new().try_with_state_path(&path) {
             Ok(_) => panic!("expected corrupt state to fail closed"),
             Err(e) => e,
         };
@@ -1371,7 +1529,7 @@ mod tests {
 
     #[test]
     fn dry_run_records_ban_but_should_not_reject() {
-        let backend = MemoryBanBackend::new(vec![]);
+        let backend = MemoryBanBackend::new();
         let ip = ip4(203, 0, 113, 2);
         apply_ban_signal(
             BanEnforcement::DryRun,
@@ -1434,7 +1592,7 @@ mod tests {
             }
         }
 
-        let memory = MemoryBanBackend::new(vec![]);
+        let memory = MemoryBanBackend::new();
         let apply = NftExecApply::new(FailingNftExec);
         let backend = NftBanBackend::new(memory, apply, true);
         let ip = ip4(203, 0, 113, 88);
@@ -1459,7 +1617,7 @@ mod tests {
             }
         }
 
-        let memory = MemoryBanBackend::new(vec![]);
+        let memory = MemoryBanBackend::new();
         let apply = NftExecApply::new(AlreadyPresentNftExec);
         let backend = NftBanBackend::new(memory, apply, true);
         let ip = ip4(203, 0, 113, 77);
@@ -1658,7 +1816,7 @@ mod tests {
                 Ok(())
             }
         }
-        let memory = MemoryBanBackend::new(vec![]);
+        let memory = MemoryBanBackend::new();
         let apply = CountingApply(std::sync::atomic::AtomicUsize::new(0));
         let backend = NftBanBackend::new(memory, apply, false);
         let ip = ip4(203, 0, 113, 4);
@@ -1675,7 +1833,7 @@ mod tests {
     #[test]
     fn unauthorized_signal_ban_candidate_whitelist_and_enforcement() {
         let wl = parse_whitelist_cidrs("203.0.113.10/32").unwrap();
-        let backend = MemoryBanBackend::new(wl);
+        let backend = MemoryBanBackend::from_whitelist(wl);
         let home = ip4(203, 0, 113, 10);
         let evil = ip4(198, 51, 100, 1);
 
@@ -1692,8 +1850,7 @@ mod tests {
         );
 
         // Off: candidate view, no durable ban.
-        let off =
-            BanGuard::with_backend(BanEnforcement::Off, Box::new(MemoryBanBackend::new(vec![])));
+        let off = BanGuard::with_backend(BanEnforcement::Off, Box::new(MemoryBanBackend::new()));
         let (dec, out) = off.signal_unauthorized(evil).unwrap();
         assert_eq!(
             dec,
@@ -1705,10 +1862,7 @@ mod tests {
         assert!(!off.is_banned(evil));
 
         // DryRun: candidate + record, no 403 contract.
-        let dry = BanGuard::with_backend(
-            BanEnforcement::DryRun,
-            Box::new(MemoryBanBackend::new(vec![])),
-        );
+        let dry = BanGuard::with_backend(BanEnforcement::DryRun, Box::new(MemoryBanBackend::new()));
         let (dec, out) = dry.signal_unauthorized(evil).unwrap();
         assert_eq!(
             dec,
@@ -1729,7 +1883,7 @@ mod tests {
         ));
 
         // Enforce: candidate + record; later decide is Banned + reject.
-        let mem = MemoryBanBackend::new(vec![]);
+        let mem = MemoryBanBackend::new();
         let enf = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(mem));
         let (dec, out) = enf.signal_unauthorized(evil).unwrap();
         assert_eq!(
@@ -1755,7 +1909,8 @@ mod tests {
         ));
 
         // Whitelist immunity via hook.
-        let wl_backend = MemoryBanBackend::new(parse_whitelist_cidrs("203.0.113.10/32").unwrap());
+        let wl_backend =
+            MemoryBanBackend::from_whitelist(parse_whitelist_cidrs("203.0.113.10/32").unwrap());
         let wl_guard = BanGuard::with_backend(BanEnforcement::Enforce, Box::new(wl_backend));
         let (dec, out) = wl_guard.signal_unauthorized(home).unwrap();
         assert_eq!(dec, AccessDecision::Whitelisted);

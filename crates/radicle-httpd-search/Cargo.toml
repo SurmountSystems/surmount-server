@@ -1,0 +1,24 @@
+[package]
+name = "radicle-httpd-search"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101.0"
+license = "Unlicense"
+publish = false
+description = "PostgreSQL full-text search for radicle-httpd (generated tsvector, GIN, visibility filter)"
+
+# Isolated dest cargo until L2-REG enrolls this crate in the repo workspace.
+[workspace]
+
+[lib]
+name = "radicle_httpd_search"
+path = "src/lib.rs"
+
+[dependencies]
+postgres = { version = "0.19", default-features = false }
+
+[dev-dependencies]
+postgres = { version = "0.19", default-features = false }
+
+[profile.release]
+trim-paths = "object"

@@ -15,12 +15,16 @@ let
   rustToolchain = import ../rust-toolchain.nix { pkgs = pkgsRust; };
   craneLib' = craneLib.overrideToolchain rustToolchain;
 
+  # scanner_contracts opens script/git-hooks/pre-commit from the crate manifest.
+  # filterCargoSources keeps directories plus .rs/.toml only, and this file has no suffix.
   src = lib.cleanSourceWith {
     src = craneLib'.path ../..;
     filter =
       path: type:
       (craneLib'.filterCargoSources path type)
-      || (builtins.match ".*\\.(html|css|js|svg|png|toml|json|txt|md)$" path != null);
+      || (builtins.match ".*\\.(html|css|js|svg|png|toml|json|txt|md)$" path != null)
+      || (builtins.match ".*/script/git-hooks/pre-commit" path != null)
+      || (builtins.match ".*/script/git-hooks/pre-push" path != null);
   };
 
   commonArgs = {
@@ -54,10 +58,14 @@ in
 pkgs.symlinkJoin {
   name = "surmount-private-data";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+  # Wrap only the scanner. setup-git-hook uses PATH git.
   postBuild = ''
     wrapProgram $out/bin/surmount-private-data \
       --prefix PATH : ${lib.makeBinPath [ pkgs.git ]}
   '';
   meta = unwrapped.meta;
+  passthru = {
+    workspaceSrc = src;
+  };
 }

@@ -49,8 +49,9 @@ pub struct DomainsInventory {
 /// Build config-backed domain inventory (not a live Stalwart directory list).
 ///
 /// Union, dedupe, stable-sort: primary + mail + services, derived
-/// `www.{primary}` and `mta-sts.{primary}`, extra mail hostnames, then
-/// every `static_vhosts` key. First role wins when a name appears twice.
+/// `www.{primary}`, `mta-sts.{primary}`, and `status.{primary}`, extra
+/// mail hostnames, then every `static_vhosts` key. First role wins when
+/// a name appears twice.
 pub fn domains_inventory(config: &AppConfig) -> DomainsInventory {
     let mut by_name: BTreeMap<String, String> = BTreeMap::new();
     let mut insert = |name: &str, role: &str| {
@@ -65,6 +66,10 @@ pub fn domains_inventory(config: &AppConfig) -> DomainsInventory {
     insert(&config.services_hostname, "services_hostname");
     insert(&format!("www.{}", config.primary_domain), "www");
     insert(&format!("mta-sts.{}", config.primary_domain), "mta_sts");
+    insert(
+        &crate::redirect::status_hostname(&config.primary_domain),
+        "status_hostname",
+    );
     for host in &config.extra_mail_hostnames {
         insert(host, "extra_mail_hostname");
     }
@@ -656,18 +661,17 @@ pub async fn grant_console_via_directory(
             })),
         );
     };
-    if let Some(hex) = npub_hex.as_deref() {
-        if let Some(existing) = map.by_npub(hex)
-            && existing.mailbox_normalized().as_deref() != Some(address.as_str())
-        {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "ok": false,
-                    "error": "npub already bound to another mailbox"
-                })),
-            );
-        }
+    if let Some(hex) = npub_hex.as_deref()
+        && let Some(existing) = map.by_npub(hex)
+        && existing.mailbox_normalized().as_deref() != Some(address.as_str())
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "npub already bound to another mailbox"
+            })),
+        );
     }
     if let Err(e) = update_console_accounts(&state.config.console_accounts_path, |file| {
         file.upsert_mailbox(&address, npub_hex.clone(), role)
@@ -1011,18 +1015,12 @@ pub async fn system_status(State(state): State<Arc<AppState>>) -> Json<SystemSta
     Json(system_status_from_config(&state.config))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct JmapRequest {
-    /// Opaque JSON body placeholder for future JMAP method calls.
-    #[serde(flatten)]
-    #[allow(dead_code)]
-    pub body: Value,
-}
-
 /// Placeholder JMAP proxy. Returns 501 until auth + upstream forwarding land.
 pub async fn jmap_proxy_placeholder(
     State(state): State<Arc<AppState>>,
-    Json(_req): Json<JmapRequest>,
+    // JMAP requests are JSON objects (RFC 8620 section 3.3). The body is
+    // validated as one and not read until forwarding lands.
+    Json(_req): Json<serde_json::Map<String, Value>>,
 ) -> (StatusCode, Json<Value>) {
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -1151,6 +1149,7 @@ mod tests {
             "example.test",
             "www.example.test",
             "mta-sts.example.test",
+            "status.example.test",
             "mail.example.test",
             "services.example.test",
             "yiffa.app",
@@ -1183,6 +1182,11 @@ mod tests {
             inv.domains
                 .iter()
                 .any(|d| d.role == "mta_sts" && d.name == "mta-sts.example.test")
+        );
+        assert!(
+            inv.domains
+                .iter()
+                .any(|d| d.role == "status_hostname" && d.name == "status.example.test")
         );
         assert!(
             inv.domains
@@ -1258,12 +1262,13 @@ mod tests {
             &cfg.primary_domain,
             &cfg.services_hostname,
             Some(url),
-            true,
-            true,
+            crate::onion_discovery::OnionHeaderSwitches {
+                onion_location_enabled: true,
+                alt_svc_enabled: true,
+                location_disabled_hosts: &[],
+                alt_svc_disabled_hosts: &[],
+            },
             extra,
-            &[],
-            &[],
-            &[] as &[&str],
         );
         let s = system_status_from_config(&cfg);
         assert_eq!(s.onion.as_deref(), Some(url));

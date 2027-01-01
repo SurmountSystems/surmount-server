@@ -5,7 +5,7 @@ offline Synology DiskStation (MailPlus + static sites) with a reproducible
 stack:
 
 - **Stalwart** - SMTP / submission / IMAP / ManageSieve / JMAP (mail engine
-  pinned in `nix/packages/stalwart-mail.nix`, currently **0.16.15**;
+  pinned in `nix/packages/stalwart-mail.nix`, currently **1.0.2**;
   **RocksDB** all-role co-location **fine for now**;
   [docs/DATASTORES.md](docs/DATASTORES.md). Internal FTS good enough for now;
   Surmount builds own search product later)
@@ -98,6 +98,26 @@ console/webmail and Axum-first edge, Nostr product auth, small modules,
 security-first, no nginx product edge, no required Cloudflare hop, operator
 direction and open choices live in `docs/`.
 
+## Contributor setup
+
+This tree has no CONTRIBUTING.md. After clone, from the repo root:
+
+```bash
+just setup-git-hook
+```
+
+That recipe puts a current `surmount-private-data` scanner on PATH and
+wires repo-local Git 2.54 config-based hooks for pre-commit and
+pre-push. On horizon, `~/.git-hooks` has `pre-commit` and `post-commit`
+only; there is no `pre-push` there. The recipe closes that with
+repo-local `hook.surmount-private-data-pre-push` (command
+`<repo>/script/git-hooks/pre-push`). It never sets `core.hooksPath` and
+never runs `git config --global`. Do not cargo-install the scanner. Do
+not add a `pre-push` under `~/.git-hooks`. `just check-private-data`
+remains the scan (it does not install or wire hooks). Detail:
+[docs/hygiene.md](docs/hygiene.md) *Contributor setup (private-data
+scanner and hooks)*.
+
 ## Hosting
 
 - **Operator-chosen VPS**. Do **not** invent provider names, RAM, disk, core
@@ -131,9 +151,16 @@ nix build .#management-ui
 required (Stalwart chip stays down until something answers `SURMOUNT_STALWART_URL`).
 Ctrl-C stops it. Override any `SURMOUNT_*` env before invoking.
 
-**nixfmt (Nix formatter):** the flake already ships `nixfmt-rfc-style` as
-`packages.nixfmt`, `formatter`, and in `devShells.default`. Prefer the flake
-over a distro package so CI and laptop match.
+**nixfmt (Nix formatter):** the flake ships the Rust formatter
+[nixfmt-rs](https://github.com/Mic92/nixfmt-rs) (accessed: 2026-11-05),
+pinned at `c22b2c9ef0ad3b66f97ebd6296fbba298aa9e039` (default-branch HEAD
+read 2026-11-05), as `packages.nixfmt`, `formatter`, and in
+`devShells.default`. The binary is still named `nixfmt`, and `nixfmt
+--check` is the check flag. This is not Haskell `pkgs.nixfmt` and not
+`nixfmt-rfc-style` (on nixos-26.05 that alias is the Haskell package).
+The nixfmt-rs author claims byte-identical output with Haskell nixfmt
+1.2.0, not with 1.5.0. Prefer the flake over a distro package so CI and
+the laptop match.
 
 ```bash
 # one-shot (no install)
@@ -145,17 +172,16 @@ nix shell .#nixfmt
 # durable shell with full tooling
 nix develop
 # optional: pin into your user profile
-nix profile install .#nixfmt
+nix profile add .#nixfmt
 ```
 
 On Arch, you do **not** need a pacman/AUR package for day-to-day work if you
 use the flake above. If you still want a system package for other repos:
 
 ```bash
-# AUR (names vary; check with paru/yay search)
-paru -S nixfmt          # or nixfmt-bin / nixfmt-git, depending on AUR
-# or always-nix from nixpkgs (same RFC style as this flake):
-nix profile install nixpkgs#nixfmt-rfc-style
+# AUR names vary (nixfmt, nixfmt-bin, nixfmt-git). This flake does not
+# use them. Do not install nixpkgs#nixfmt-rfc-style for this repo: that
+# name is the Haskell package.
 ```
 
 **Host quality bar:** `just check` runs format check (no write), clippy with
@@ -247,9 +273,9 @@ ssh -L 8080:127.0.0.1:8080 mail-vps
 # open http://127.0.0.1:8080
 ```
 
-Transitional nginx may also expose `/stalwart-admin/` on
-`services.surmount.systems` for bootstrap; remove or lock down once you no
-longer need it. Port numbers: confirm live defaults in modules (UI vs Stalwart
+Transitional nginx does not publish `/stalwart-admin/`. That public path
+was removed. Bootstrap is the SSH tunnel above, to the loopback Stalwart
+HTTP listener. Port numbers: confirm live defaults in modules (UI vs Stalwart
 HTTP split is documented in architecture-review).
 
 **NixOS option path:** Surmount-owned `services.stalwart` module for

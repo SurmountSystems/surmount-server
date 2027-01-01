@@ -48,6 +48,13 @@ mod error {
 pub use error::ToolError;
 pub type Result<T> = std::result::Result<T, ToolError>;
 
+mod heartwood;
+pub use heartwood::{
+    BLOB_ENCRYPTION_OWNER_CRATE, BLOB_IMPORT_STAGES, LIVE_DB, MailboxRecord, mailbox_digest,
+    mailbox_records_from_maildir, next_blob_stage, planned_stalwart_cli_invokes_import,
+    refuse_live_store, stalwart_cli_query_args,
+};
+
 const USAGE: &str = "\
 Usage:
   surmount-mail-import-maildir [options] <account@domain> <path-to-Maildir>
@@ -171,6 +178,7 @@ where
     }
     let account = positional[0].clone();
     let maildir = positional[1].clone();
+    refuse_live_store(Path::new(&maildir))?;
     let url = env::var("STALWART_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
     let exclude = env::var("SURMOUNT_MAIL_IMPORT_EXCLUDE").unwrap_or_else(|_| "All Mail".into());
 
@@ -209,6 +217,7 @@ where
     if archive.is_empty() {
         archive = format!("/var/lib/surmount/import/vandelay/{safe_account}.sqlite");
     }
+    refuse_live_store(Path::new(&archive))?;
 
     println!("Importing Maildir++ for {account} from {maildir}");
     println!("JMAP target: {url}");
@@ -249,23 +258,16 @@ where
                     "stalwart-cli not on PATH (needed to resolve Account id)".to_string(),
                 )
             })?;
-            let where_c = if account.contains('@') {
-                format!("emailAddress={account}")
-            } else {
-                format!("name={account}")
-            };
+            let query = stalwart_cli_query_args(&account);
+            if planned_stalwart_cli_invokes_import(&query) {
+                return Err(ToolError::fail(
+                    "planned stalwart-cli argv must not contain import".to_string(),
+                ));
+            }
             let out = Command::new(cli)
-                .args([
-                    "--url",
-                    &url,
-                    "query",
-                    "Account",
-                    "--where",
-                    &where_c,
-                    "--fields",
-                    "id,name,emailAddress",
-                    "--json",
-                ])
+                .arg("--url")
+                .arg(&url)
+                .args(&query)
                 .env("STALWART_URL", &url)
                 .env("STALWART_TOKEN", &token)
                 .stdout(Stdio::piped())

@@ -2,8 +2,9 @@
 name = "surmount-secrets-prompt"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
-description = "Interactive no-echo secret intake into Domain A staging (and optional secret-tool)"
+description = "Interactive no-echo secret intake into Domain A staging (and optional Secret Service via oo7)"
 publish = false
 
 [[bin]]
@@ -18,7 +19,9 @@ path = "src/lib.rs"
 anyhow.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 getrandom.workspace = true
-rpassword = "7"
+oo7.workspace = true
+rpassword.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

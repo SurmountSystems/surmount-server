@@ -2,6 +2,7 @@
 name = "surmount-static-sites"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Publish apex/www and proven DS3018xs extra vhost trees"
 publish = false

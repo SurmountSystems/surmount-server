@@ -2,23 +2,29 @@
 # Mail Hosts stay unmapped. www Hosts do not get a second onion.
 # Esplora subdomain Hosts do not get an onion. Networks are paths
 # on splora.<primary>. HS private keys never appear here.
+# No shell helpers. Do not forward consoleNickname into publicHttpHosts.
 #
 # Console (servicesHostname) keeps artiHiddenService.nickname so the
-# already-published management onion identity stays that site.
+# already-published management onion identity stays that site unless
+# includeServicesHost is false (isolated catalog: console is
+# management-admin; no public services onion without a public-safe backend).
 # Other Hosts use nickname site-<hostname-with-dots-as-hyphens>.
+# Declared onion port is 80 only.
 
 { lib }:
 let
-  inherit (lib) toLower;
+  onionSites = import ./onion-sites.nix { inherit lib; };
 
-  nicknameSlug =
-    host:
-    let
-      lower = toLower host;
-      chars = lib.stringToCharacters lower;
-      mapped = map (c: if c == "." then "-" else c) chars;
-    in
-    lib.concatStrings mapped;
+  inherit (onionSites)
+    nicknameSlug
+    publicHttpHosts
+    hostToNickname
+    siteServiceName
+    declaredPublicHttpPorts
+    httpListeners
+    undeclaredPortAction
+    normalizeHost
+    ;
 
   siteNickname =
     {
@@ -26,36 +32,9 @@ let
       servicesHostname,
       consoleNickname,
     }:
-    if toLower host == toLower servicesHostname then consoleNickname else "site-${nicknameSlug host}";
-
-  publicHttpHosts =
-    {
-      primaryDomain,
-      servicesHostname,
-      mailHostname,
-      extraStaticHosts,
-      extraMailHostnames,
-    }:
-    let
-      apex = toLower primaryDomain;
-      www = "www.${apex}";
-      services = toLower servicesHostname;
-      mta = "mta-sts.${apex}";
-      mail = toLower mailHostname;
-      extraMail = map toLower extraMailHostnames;
-      isMail = h: h == mail || builtins.elem h extraMail;
-      # www is the same site as the apex. Esplora names are not sites.
-      # mta-sts.<apex> is mail policy. It does not belong on Tor.
-      skipOnion = h: isMail h || h == mta || lib.hasPrefix "www." h || lib.hasInfix ".esplora." h;
-      extras = lib.filter (h: h != "" && !skipOnion h) (map toLower extraStaticHosts);
-      base = lib.filter (h: h != "" && !skipOnion h) [
-        apex
-        www
-        services
-        mta
-      ];
-    in
-    lib.unique (base ++ extras);
+    onionSites.nicknameForHost {
+      inherit host servicesHostname consoleNickname;
+    };
 
   publicOnionSites =
     {
@@ -65,23 +44,42 @@ let
       mailHostname,
       extraStaticHosts,
       extraMailHostnames,
+      includeServicesHost ? true,
+      excludeHosts ? [ ],
     }:
-    map
-      (host: {
-        inherit host;
-        nickname = siteNickname {
-          inherit host servicesHostname consoleNickname;
-        };
-      })
-      (publicHttpHosts {
-        inherit
-          primaryDomain
-          servicesHostname
-          mailHostname
-          extraStaticHosts
-          extraMailHostnames
-          ;
-      });
+    lib.filter (s: s.nickname != null) (
+      map
+        (
+          host:
+          let
+            nickname = siteNickname {
+              inherit host servicesHostname consoleNickname;
+            };
+            isConsole =
+              includeServicesHost && normalizeHost host == normalizeHost servicesHostname && nickname != null;
+          in
+          {
+            inherit host nickname;
+            name = if isConsole then consoleNickname else siteServiceName host;
+            virtualPorts = declaredPublicHttpPorts;
+            listeners = httpListeners;
+            access = "public";
+            restrictedDiscovery = false;
+            inherit undeclaredPortAction;
+          }
+        )
+        (publicHttpHosts {
+          inherit
+            primaryDomain
+            servicesHostname
+            mailHostname
+            extraStaticHosts
+            extraMailHostnames
+            includeServicesHost
+            excludeHosts
+            ;
+        })
+    );
 
   nicknamesJsonMap =
     sites:
@@ -89,7 +87,7 @@ let
       map (s: {
         name = s.host;
         value = s.nickname;
-      }) sites
+      }) (lib.filter (s: s.nickname != null) sites)
     );
 in
 {
@@ -99,5 +97,9 @@ in
     publicHttpHosts
     publicOnionSites
     nicknamesJsonMap
+    hostToNickname
+    siteServiceName
+    declaredPublicHttpPorts
+    undeclaredPortAction
     ;
 }

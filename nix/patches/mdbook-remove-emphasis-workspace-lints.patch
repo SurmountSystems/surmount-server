@@ -1,0 +1,15 @@
+# rust-lang/mdBook 7a8d704 "Fix new cargo/clippy lints"
+# https://github.com/rust-lang/mdBook/commit/7a8d704ab8b82fdc28c8d0bd97aa814c58b5d985
+# Subset: examples/remove-emphasis/mdbook-remove-emphasis/Cargo.toml only
+# (workspace member inherit of [lints]). Not the root Cargo.toml readme
+# drop and not the handle_preprocessing visibility change.
+diff --git a/examples/remove-emphasis/mdbook-remove-emphasis/Cargo.toml b/examples/remove-emphasis/mdbook-remove-emphasis/Cargo.toml
+--- a/examples/remove-emphasis/mdbook-remove-emphasis/Cargo.toml
++++ b/examples/remove-emphasis/mdbook-remove-emphasis/Cargo.toml
+@@ -14,3 +14,6 @@ serde_json.workspace = true
+ name = "mdbook-remove-emphasis"
+ # This is tested through a separate test from the main package.
+ test = false
++
++[lints]
++workspace = true

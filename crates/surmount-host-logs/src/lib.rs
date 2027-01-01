@@ -212,9 +212,9 @@ mod tests {
     #[test]
     fn status_plan_is_snapshot_not_follow() {
         assert_eq!(STATUS_PLAN.disk_usage, &["--disk-usage"][..]);
-        assert!(STATUS_PLAN.failed_units.iter().any(|a| *a == "--failed"));
-        assert!(!STATUS_PLAN.tail.iter().any(|a| *a == "-f"));
-        assert!(!STATUS_PLAN.failed_units.iter().any(|a| *a == "sudo"));
+        assert!(STATUS_PLAN.failed_units.contains(&"--failed"));
+        assert!(!STATUS_PLAN.tail.contains(&"-f"));
+        assert!(!STATUS_PLAN.failed_units.contains(&"sudo"));
     }
 
     #[test]

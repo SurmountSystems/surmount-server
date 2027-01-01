@@ -2,6 +2,7 @@
 name = "surmount-acme-namecheap"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Namecheap DNS-01 ACME hook, dispatch, lab, laptop renew, host-profile render"
 publish = false

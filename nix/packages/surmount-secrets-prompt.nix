@@ -1,5 +1,5 @@
 # Hermetic crane build of crates/surmount-secrets-prompt.
-# Domain A no-echo intake into private staging (optional secret-tool).
+# Domain A no-echo intake into private staging (optional Secret Service via oo7).
 # Not a writeShellApplication wrapping bash. Never logs secret values.
 # Hermetic batch tests only. Never live keyring as CI green.
 #

@@ -1,0 +1,1 @@
+{"@type":"create","object":"DkimSignature","value":{"@type":"Dkim1RsaSha256","domainId":"DOMAIN_ID_PLACEHOLDER","selector":"surmount-1-rsa-202612","privateKey":{"@type":"File","filePath":"/var/lib/surmount/secrets/mail/dkim/rsa-202612.pem"},"stage":"active","report":true,"canonicalization":"relaxed/relaxed"}}

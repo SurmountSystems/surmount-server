@@ -1,7 +1,6 @@
 //! Hermetic CLI contracts. Synthetic df only. No live SSH. Never embeds host SKUs.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -28,19 +27,16 @@ fn fake_df(dir: &std::path::Path, pct: u32) -> PathBuf {
     let body = format!(
         "#!/bin/sh\nprintf '%s\\n' 'Filesystem     1024-blocks      Used Available Capacity Mounted on'\nprintf '%s\\n' '/dev/dummy        1000000     000000     00000      {pct}% /'\n"
     );
-    fs::write(&path, body).unwrap();
-    let mut perms = fs::metadata(&path).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).unwrap();
+    write_exec_via_child_sh(&path, body);
     path
 }
 
 fn fake_ionice(dir: &std::path::Path) -> PathBuf {
     let path = dir.join("ionice");
-    fs::write(&path, "#!/bin/sh\nwhile [ \"$1\" = \"-c3\" ] || [ \"$1\" = \"-c\" ]; do\n  if [ \"$1\" = \"-c\" ]; then shift; fi\n  shift\ndone\nexec \"$@\"\n").unwrap();
-    let mut perms = fs::metadata(&path).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).unwrap();
+    write_exec_via_child_sh(
+        &path,
+        "#!/bin/sh\nwhile [ \"$1\" = \"-c3\" ] || [ \"$1\" = \"-c\" ]; do\n  if [ \"$1\" = \"-c\" ]; then shift; fi\n  shift\ndone\nexec \"$@\"\n",
+    );
     path
 }
 
@@ -49,10 +45,7 @@ fn run_with_df(df: &std::path::Path, args: &[&str]) -> std::process::Output {
     fs::create_dir_all(&bindir).unwrap();
     let _ = fake_ionice(&bindir);
     let true_bin = bindir.join("true");
-    fs::write(&true_bin, "#!/bin/sh\nexit 0\n").unwrap();
-    let mut tp = fs::metadata(&true_bin).unwrap().permissions();
-    tp.set_mode(0o755);
-    fs::set_permissions(&true_bin, tp).unwrap();
+    write_exec_via_child_sh(&true_bin, "#!/bin/sh\nexit 0\n");
     let path = format!(
         "{}:{}",
         bindir.display(),
@@ -131,5 +124,27 @@ fn disk_at_94_runs_true() {
         "stderr={} stdout={}",
         String::from_utf8_lossy(&out.stderr),
         String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
     );
 }

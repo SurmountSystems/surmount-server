@@ -520,7 +520,7 @@ fn remote_mock_ssh_refuses_directory_final() {
     let mock_bin = work.join("mock-bin");
     fs::create_dir_all(&mock_bin).unwrap();
     let ssh = mock_bin.join("ssh");
-    fs::write(
+    write_exec_via_child_sh(
         &ssh,
         format!(
             "#!/bin/sh\nset -eu\n\
@@ -547,11 +547,7 @@ done\n\
 sh -c \"$out\"\n",
             fake = fake_remote.display()
         ),
-    )
-    .unwrap();
-    let mut p = fs::metadata(&ssh).unwrap().permissions();
-    p.set_mode(0o755);
-    fs::set_permissions(&ssh, p).unwrap();
+    );
     let out = cmd()
         .env("SURMOUNT_TEST_FAKE_REMOTE", &fake_remote)
         .env("PATH", format!("{}:/usr/bin:/bin", mock_bin.display()))
@@ -595,17 +591,13 @@ fn remote_tls_cert_script_chowns_surmount_ui_surmount_tls() {
     let mock_bin = work.join("mock-bin");
     fs::create_dir_all(&mock_bin).unwrap();
     let ssh = mock_bin.join("ssh");
-    fs::write(
+    write_exec_via_child_sh(
         &ssh,
         format!(
             "#!/bin/sh\nset -eu\ncap='{}'\n: >\"$cap\"\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >>\"$cap\"; done\nexit 1\n",
             capture.display()
         ),
-    )
-    .unwrap();
-    let mut p = fs::metadata(&ssh).unwrap().permissions();
-    p.set_mode(0o755);
-    fs::set_permissions(&ssh, p).unwrap();
+    );
     let out = cmd()
         .args(["--from-staging"])
         .arg(&staging)
@@ -634,4 +626,26 @@ fn remote_tls_cert_script_chowns_surmount_ui_surmount_tls() {
         "tls-cert chown must fail closed, not swallow Permission denied: {script}"
     );
     assert!(!script.contains(PLANT));
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
 }

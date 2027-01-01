@@ -1,7 +1,6 @@
 //! Hermetic CLI contracts for secrets-export-bw-to-staging. Fixture + mock bw.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -183,10 +182,7 @@ fn mock_bw_path() {
         None,
     );
     let bw = work.join("bw");
-    fs::write(&bw, format!("#!/bin/sh\nset -eu\necho -n '{PLANT}'\n")).unwrap();
-    let mut p = fs::metadata(&bw).unwrap().permissions();
-    p.set_mode(0o755);
-    fs::set_permissions(&bw, p).unwrap();
+    write_exec_via_child_sh(&bw, format!("#!/bin/sh\nset -eu\necho -n '{PLANT}'\n"));
     let out = export_cmd()
         .args(["--map"])
         .arg(&map)
@@ -202,5 +198,27 @@ fn mock_bw_path() {
     assert_eq!(
         fs::read_to_string(staging.join("tok/secret")).unwrap(),
         PLANT
+    );
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
     );
 }

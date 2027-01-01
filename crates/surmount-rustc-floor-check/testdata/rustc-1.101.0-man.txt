@@ -1,0 +1,2 @@
+/nix/store/efefefefefefefefefefefefefefefef-rustc-1.101.0-man
+/nix/store/cccccccccccccccccccccccccccccccc-glibc-2.40-66

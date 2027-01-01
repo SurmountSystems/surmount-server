@@ -2,10 +2,11 @@
 //!
 //! Writes private staging trees compatible with `nix run .#secrets-install-host`
 //! (`attributes` + `secret` mode 0600). Optional Secret Service store is done
-//! via subprocess `secret-tool` in the binary (S5 libsecret still parked).
+//! via crate oo7 (pure Rust Secret Service over zbus).
 //!
 //! Never log secret values. Tests use synthetic payloads only.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -789,34 +790,33 @@ pub fn read_secret_from_fd(fd: i32) -> Result<String> {
     Ok(buf)
 }
 
-/// Build `secret-tool store` argv (without the binary name). Stdin gets secret.
-pub fn secret_tool_store_args(kind: Kind, host: &str, path: &str) -> Result<Vec<String>> {
+/// Label for a Secret Service item stored via oo7 (`create_item`).
+pub fn secret_service_item_label(kind: Kind, host: &str) -> String {
+    format!("surmount {} {}", kind.as_str(), host)
+}
+
+/// Attribute pairs for Secret Service store/search (never includes the secret).
+pub fn secret_service_store_attributes(
+    kind: Kind,
+    host: &str,
+    path: &str,
+) -> Result<Vec<(String, String)>> {
     if kind == Kind::SynologyAfp {
         validate_synology_afp_host(host)?;
     } else {
         validate_host_id(host)?;
     }
-    let label = format!("surmount {} {}", kind.as_str(), host);
     if kind.is_laptop_only() {
         return Ok(vec![
-            "store".into(),
-            format!("--label={label}"),
-            "surmount.kind".into(),
-            kind.as_str().into(),
-            "surmount.host".into(),
-            host.into(),
+            ("surmount.kind".into(), kind.as_str().into()),
+            ("surmount.host".into(), host.into()),
         ]);
     }
     validate_host_path(path)?;
     Ok(vec![
-        "store".into(),
-        format!("--label={label}"),
-        "surmount.kind".into(),
-        kind.as_str().into(),
-        "surmount.host".into(),
-        host.into(),
-        "surmount.path".into(),
-        path.into(),
+        ("surmount.kind".into(), kind.as_str().into()),
+        ("surmount.host".into(), host.into()),
+        ("surmount.path".into(), path.into()),
     ])
 }
 
@@ -982,8 +982,8 @@ pub fn validate_afp_network_password_server(server: &str) -> Result<()> {
     Ok(())
 }
 
-/// `secret-tool store` argv for GNOME NetworkPassword (password on stdin).
-pub fn network_password_store_args(server: &str, user: &str) -> Result<Vec<String>> {
+/// Label for a GNOME NetworkPassword item stored via oo7.
+pub fn network_password_item_label(server: &str, user: &str) -> Result<String> {
     validate_afp_network_password_server(server)?;
     let user = user.trim();
     if user.is_empty() {
@@ -992,18 +992,198 @@ pub fn network_password_store_args(server: &str, user: &str) -> Result<Vec<Strin
     if user.contains(char::is_whitespace) {
         bail!("AFP user must be a single token");
     }
+    Ok(format!("Password for {user} on {server}"))
+}
+
+/// Attribute pairs for GNOME NetworkPassword store/search (never includes the secret).
+pub fn network_password_store_attributes(
+    server: &str,
+    user: &str,
+) -> Result<Vec<(String, String)>> {
+    let _ = network_password_item_label(server, user)?;
     Ok(vec![
-        "store".into(),
-        format!("--label=Password for {user} on {server}"),
-        "xdg:schema".into(),
-        GNOME_NETWORK_PASSWORD_SCHEMA.into(),
-        "protocol".into(),
-        "afp".into(),
-        "server".into(),
-        server.into(),
-        "user".into(),
-        user.into(),
+        ("xdg:schema".into(), GNOME_NETWORK_PASSWORD_SCHEMA.into()),
+        ("protocol".into(), "afp".into()),
+        ("server".into(), server.into()),
+        ("user".into(), user.trim().into()),
     ])
+}
+
+/// One Secret Service item returned by search (tests inspect attributes + synthetic secret).
+#[derive(Debug, Clone)]
+pub struct SecretServiceMatch {
+    pub label: String,
+    pub attributes: HashMap<String, String>,
+    pub secret: Vec<u8>,
+}
+
+fn secret_service_runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("tokio runtime for Secret Service (oo7)")
+}
+
+fn attr_refs(attributes: &[(String, String)]) -> Vec<(&str, &str)> {
+    attributes
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect()
+}
+
+async fn open_file_keyring(path: &Path, unlock: &str) -> Result<oo7::Keyring> {
+    oo7::Keyring::sandboxed_with_path(path, oo7::Secret::text(unlock))
+        .await
+        .context("open file keyring (oo7)")
+}
+
+async fn open_host_keyring() -> Result<oo7::Keyring> {
+    let kr = oo7::Keyring::new()
+        .await
+        .context("Secret Service (oo7) is unavailable")?;
+    if kr.is_locked().await.unwrap_or(true) {
+        kr.unlock()
+            .await
+            .context("unlock Secret Service collection")?;
+    }
+    Ok(kr)
+}
+
+async fn search_on(
+    kr: &oo7::Keyring,
+    attributes: &[(String, String)],
+) -> Result<Vec<SecretServiceMatch>> {
+    let refs = attr_refs(attributes);
+    let items = kr
+        .search_items(&refs)
+        .await
+        .context("Secret Service search (oo7)")?;
+    let mut out = Vec::new();
+    for item in items {
+        let _ = item.unlock().await;
+        let label = item.label().await.unwrap_or_default();
+        let attributes = item.attributes().await.unwrap_or_default();
+        let secret = match item.secret().await {
+            Ok(s) => s.as_bytes().to_vec(),
+            Err(_) => continue,
+        };
+        out.push(SecretServiceMatch {
+            label,
+            attributes,
+            secret,
+        });
+    }
+    Ok(out)
+}
+
+/// Store via oo7 file keyring at `path` (hermetic tests). Password never on argv.
+pub fn store_file_keyring(
+    path: &Path,
+    unlock: &str,
+    label: &str,
+    attributes: &[(String, String)],
+    secret: &str,
+) -> Result<()> {
+    let rt = secret_service_runtime()?;
+    rt.block_on(async {
+        let kr = open_file_keyring(path, unlock).await?;
+        let refs = attr_refs(attributes);
+        kr.create_item(label, &refs, oo7::Secret::text(secret), true)
+            .await
+            .context("Secret Service store (oo7) failed")?;
+        Ok(())
+    })
+}
+
+/// Search a file keyring (hermetic tests and dest batch CLI).
+pub fn search_file_keyring(
+    path: &Path,
+    unlock: &str,
+    attributes: &[(String, String)],
+) -> Result<Vec<SecretServiceMatch>> {
+    let rt = secret_service_runtime()?;
+    rt.block_on(async {
+        let kr = open_file_keyring(path, unlock).await?;
+        search_on(&kr, attributes).await
+    })
+}
+
+/// Lookup the first matching secret in a file keyring.
+pub fn lookup_file_keyring(
+    path: &Path,
+    unlock: &str,
+    attributes: &[(String, String)],
+) -> Result<Vec<u8>> {
+    let found = search_file_keyring(path, unlock, attributes)?;
+    found
+        .into_iter()
+        .next()
+        .map(|m| m.secret)
+        .ok_or_else(|| anyhow::anyhow!("Secret Service lookup found no item"))
+}
+
+/// Store via oo7. File keyring when `SURMOUNT_OO7_KEYRING` is set; else D-Bus Secret Service.
+/// Never puts the password on argv. Wipes paste buffers after a successful store.
+pub fn store_secret_service(
+    label: &str,
+    attributes: &[(String, String)],
+    secret: &str,
+) -> Result<()> {
+    match std::env::var("SURMOUNT_OO7_KEYRING") {
+        Ok(path) if !path.trim().is_empty() => {
+            let unlock = std::env::var("SURMOUNT_OO7_KEYRING_SECRET").map_err(|_| {
+                anyhow::anyhow!(
+                    "SURMOUNT_OO7_KEYRING is set but SURMOUNT_OO7_KEYRING_SECRET is missing"
+                )
+            })?;
+            store_file_keyring(Path::new(&path), &unlock, label, attributes, secret)
+                .context("Secret Service store (oo7) failed. Staging write (if any) was kept.")?;
+        }
+        _ => {
+            let rt = secret_service_runtime()?;
+            rt.block_on(async {
+                let kr = open_host_keyring().await?;
+                let refs = attr_refs(attributes);
+                kr.create_item(label, &refs, oo7::Secret::text(secret), true)
+                    .await
+                    .context(
+                        "Secret Service store (oo7) failed. Staging write (if any) was kept.",
+                    )?;
+                Ok::<(), anyhow::Error>(())
+            })?;
+        }
+    }
+    wipe_paste_buffers();
+    Ok(())
+}
+
+/// Search via oo7. File keyring when `SURMOUNT_OO7_KEYRING` is set; else D-Bus.
+pub fn search_secret_service(attributes: &[(String, String)]) -> Result<Vec<SecretServiceMatch>> {
+    match std::env::var("SURMOUNT_OO7_KEYRING") {
+        Ok(path) if !path.trim().is_empty() => {
+            let unlock = std::env::var("SURMOUNT_OO7_KEYRING_SECRET").map_err(|_| {
+                anyhow::anyhow!(
+                    "SURMOUNT_OO7_KEYRING is set but SURMOUNT_OO7_KEYRING_SECRET is missing"
+                )
+            })?;
+            search_file_keyring(Path::new(&path), &unlock, attributes)
+        }
+        _ => {
+            let rt = secret_service_runtime()?;
+            rt.block_on(async {
+                let kr = open_host_keyring().await?;
+                search_on(&kr, attributes).await
+            })
+        }
+    }
+}
+
+/// Lookup the first matching secret via oo7.
+pub fn lookup_secret_service(attributes: &[(String, String)]) -> Result<Vec<u8>> {
+    let found = search_secret_service(attributes)?;
+    found.into_iter().next().map(|m| m.secret).ok_or_else(|| {
+        anyhow::anyhow!("Secret Service lookup found no item for the given attributes")
+    })
 }
 
 /// After a successful secret store, wipe paste buffers (best-effort).
@@ -1058,8 +1238,8 @@ this kind (never copy the NAS password to the mail host).\n\
 --generate is refused: inventing a random string is not the DiskStation password.\n\
 Passwords may differ per NAS. Store one item per host id.\n\
 \n\
-Lookup later (never put the password on argv):\n\
-  secret-tool lookup surmount.kind synology-afp surmount.host {host}\n\
+Lookup later (never put the password on argv): Secret Service attributes\n\
+  surmount.kind=synology-afp surmount.host={host}\n\
 Also stores GNOME NetworkPassword so Nautilus / raw gio remember.\n\
 Mount: just diskstation-afp-mount -- --host {host}\n"
     )
@@ -1295,18 +1475,61 @@ mod tests {
     }
 
     #[test]
-    fn secret_tool_args_shape() {
-        let args = secret_tool_store_args(
+    fn secret_service_attributes_shape() {
+        let label = secret_service_item_label(Kind::SessionSecret, "mail-lab");
+        assert_eq!(label, "surmount session-secret mail-lab");
+        let attrs = secret_service_store_attributes(
             Kind::SessionSecret,
             "mail-lab",
             Kind::SessionSecret.default_path(),
         )
         .unwrap();
-        assert_eq!(args[0], "store");
-        assert!(args.iter().any(|a| a == "surmount.kind"));
-        assert!(args.iter().any(|a| a == "session-secret"));
-        assert!(args.iter().any(|a| a == "surmount.host"));
-        assert!(args.iter().any(|a| a == "mail-lab"));
+        assert!(
+            attrs
+                .iter()
+                .any(|(k, v)| k == "surmount.kind" && v == "session-secret")
+        );
+        assert!(
+            attrs
+                .iter()
+                .any(|(k, v)| k == "surmount.host" && v == "mail-lab")
+        );
+        assert!(
+            attrs
+                .iter()
+                .any(|(k, v)| k == "surmount.path" && v == Kind::SessionSecret.default_path())
+        );
+        assert!(
+            attrs
+                .iter()
+                .all(|(k, v)| !k.contains("secret-tool") && !v.contains("secret-tool"))
+        );
+    }
+
+    #[test]
+    fn oo7_file_keyring_store_lookup_search() {
+        let dir = tempfile_dir();
+        let path = dir.join("keyring.keyring");
+        let unlock = "surmount-test-keyring-unlock-unit";
+        let synth = "SYNTHETIC-UNIT-SECRET-not-real-dd44";
+        let label = secret_service_item_label(Kind::SessionSecret, "mail-lab");
+        let attrs = secret_service_store_attributes(
+            Kind::SessionSecret,
+            "mail-lab",
+            Kind::SessionSecret.default_path(),
+        )
+        .unwrap();
+        store_file_keyring(&path, unlock, &label, &attrs, synth).unwrap();
+        let found = search_file_keyring(&path, unlock, &attrs).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].label, label);
+        assert_eq!(
+            found[0].attributes.get("surmount.kind").map(String::as_str),
+            Some("session-secret")
+        );
+        assert_eq!(std::str::from_utf8(&found[0].secret).unwrap(), synth);
+        let looked = lookup_file_keyring(&path, unlock, &attrs).unwrap();
+        assert_eq!(std::str::from_utf8(&looked).unwrap(), synth);
     }
 
     #[test]
@@ -1317,20 +1540,24 @@ mod tests {
             k.is_laptop_only(),
             "DiskStation LAN password stays on the laptop"
         );
-        let args = secret_tool_store_args(k, "DS1513", "").unwrap();
-        assert_eq!(args[0], "store");
-        assert!(
-            args.iter()
-                .any(|a| a == "--label=surmount synology-afp DS1513"),
-            "label must be surmount synology-afp DS1513, got {args:?}"
+        assert_eq!(
+            secret_service_item_label(k, "DS1513"),
+            "surmount synology-afp DS1513"
         );
-        assert!(args.iter().any(|a| a == "surmount.kind"));
-        assert!(args.iter().any(|a| a == "synology-afp"));
-        assert!(args.iter().any(|a| a == "surmount.host"));
-        assert!(args.iter().any(|a| a == "DS1513"));
+        let attrs = secret_service_store_attributes(k, "DS1513", "").unwrap();
         assert!(
-            !args.iter().any(|a| a == "surmount.path"),
-            "laptop-only store must omit surmount.path (lookup is kind+host only)"
+            attrs
+                .iter()
+                .any(|(key, v)| key == "surmount.kind" && v == "synology-afp")
+        );
+        assert!(
+            attrs
+                .iter()
+                .any(|(key, v)| key == "surmount.host" && v == "DS1513")
+        );
+        assert!(
+            !attrs.iter().any(|(key, _)| key == "surmount.path"),
+            "laptop-only store must omit surmount.path (lookup is kind+host only): {attrs:?}"
         );
     }
 
@@ -1366,20 +1593,21 @@ mod tests {
         assert!(validate_synology_afp_host("ds1513").is_err());
 
         let k = Kind::SynologyAfp;
-        let args = secret_tool_store_args(k, "DS1513", "").unwrap();
-        assert!(
-            args.iter()
-                .any(|a| a == "--label=surmount synology-afp DS1513"),
-            "label must be surmount synology-afp DS1513, got {args:?}"
+        assert_eq!(
+            secret_service_item_label(k, "DS1513"),
+            "surmount synology-afp DS1513"
         );
-        assert!(args.iter().any(|a| a == "DS1513"));
-        let args = secret_tool_store_args(k, "DS3018xs", "").unwrap();
+        let attrs = secret_service_store_attributes(k, "DS1513", "").unwrap();
         assert!(
-            args.iter()
-                .any(|a| a == "--label=surmount synology-afp DS3018xs"),
-            "label must be surmount synology-afp DS3018xs, got {args:?}"
+            attrs
+                .iter()
+                .any(|(key, v)| key == "surmount.host" && v == "DS1513")
         );
-        assert!(secret_tool_store_args(k, "diskstation", "").is_err());
+        assert_eq!(
+            secret_service_item_label(k, "DS3018xs"),
+            "surmount synology-afp DS3018xs"
+        );
+        assert!(secret_service_store_attributes(k, "diskstation", "").is_err());
 
         let attrs = build_attributes(k, "DS1513", "").unwrap();
         assert!(attrs.contains("surmount.host=DS1513\n"));
@@ -1387,42 +1615,40 @@ mod tests {
     }
 
     #[test]
-    fn network_password_store_args_shape_host_id() {
-        let args = network_password_store_args("DS1513", "hunter").unwrap();
-        assert_eq!(args[0], "store");
+    fn network_password_store_attributes_shape_host_id() {
+        let label = network_password_item_label("DS1513", "hunter").unwrap();
+        assert_eq!(label, "Password for hunter on DS1513");
+        let attrs = network_password_store_attributes("DS1513", "hunter").unwrap();
         assert!(
-            args.iter()
-                .any(|a| a == "--label=Password for hunter on DS1513")
+            attrs
+                .iter()
+                .any(|(k, v)| k == "xdg:schema" && v == GNOME_NETWORK_PASSWORD_SCHEMA)
         );
-        assert!(args.iter().any(|a| a == "xdg:schema"));
-        assert!(args.iter().any(|a| a == GNOME_NETWORK_PASSWORD_SCHEMA));
-        assert!(args.windows(2).any(|w| w[0] == "protocol" && w[1] == "afp"));
+        assert!(attrs.iter().any(|(k, v)| k == "protocol" && v == "afp"));
+        assert!(attrs.iter().any(|(k, v)| k == "server" && v == "DS1513"));
+        assert!(attrs.iter().any(|(k, v)| k == "user" && v == "hunter"));
         assert!(
-            args.windows(2)
-                .any(|w| w[0] == "server" && w[1] == "DS1513")
+            attrs.iter().all(|(k, v)| !k.contains("SYNTH")
+                && !v.contains("SYNTH")
+                && !v.contains(concat!("password", "="))),
+            "password must never appear in attributes: {attrs:?}"
         );
-        assert!(args.windows(2).any(|w| w[0] == "user" && w[1] == "hunter"));
+        let mdns = network_password_store_attributes("DS3018xs.local", "hunter").unwrap();
         assert!(
-            args.iter()
-                .all(|a| !a.contains("SYNTH") && !a.contains(concat!("password", "="))),
-            "password must never appear on argv: {args:?}"
-        );
-        let mdns = network_password_store_args("DS3018xs.local", "hunter").unwrap();
-        assert!(
-            mdns.windows(2)
-                .any(|w| w[0] == "server" && w[1] == "DS3018xs.local")
+            mdns.iter()
+                .any(|(k, v)| k == "server" && v == "DS3018xs.local")
         );
     }
 
     #[test]
-    fn network_password_store_args_refuses_ip_literal_server() {
-        let err = network_password_store_args("192.0.2.10", "hunter").unwrap_err();
+    fn network_password_store_attributes_refuses_ip_literal_server() {
+        let err = network_password_store_attributes("192.0.2.10", "hunter").unwrap_err();
         let msg = err.to_string();
         assert!(
             msg.contains("host id") || msg.contains("DS1513") || msg.contains("never"),
             "refuse IPv4 as NetworkPassword server: {msg}"
         );
-        assert!(network_password_store_args("2001:db8::10", "hunter").is_err());
+        assert!(network_password_store_attributes("2001:db8::10", "hunter").is_err());
     }
 
     #[test]

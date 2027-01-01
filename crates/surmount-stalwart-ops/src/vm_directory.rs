@@ -204,10 +204,10 @@ fn mint_login(
     for attempt in 0..attempts {
         let (text, code) = local_create(cli, &opts.url, login, password, "vm-receive-proof")?;
         *last_text = text;
-        if code == 0 {
-            if let Some(token) = extract_secret_line(last_text) {
-                return Ok(Some(token));
-            }
+        if code == 0
+            && let Some(token) = extract_secret_line(last_text)
+        {
+            return Ok(Some(token));
         }
         if attempt + 1 < attempts {
             thread::sleep(opts.cli_pause);

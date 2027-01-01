@@ -7,32 +7,36 @@
 #
 # Packaging mode: pinned upstream release binary FODs (same pattern as
 # stalwart-cli). Bump: set version, prefetch each arch tar.gz, paste hashes.
-# 1.0.12 (2026-10-11): parallel Email/import batches, keep non-selectable
-# IMAP parents, and stop holding a whole JMAP page of blobs in memory.
-# https://github.com/stalwartlabs/vandelay/releases/tag/v1.0.12
-# (accessed: 2026-10-17). Asset names are unchanged.
+# Checked 2026-12-10: latest 1.x release is v1.1.0 (published
+# 2026-11-16T07:53:27Z). https://github.com/stalwartlabs/vandelay/releases/tag/v1.1.0
+# Asset names and tarball directory names are unchanged.
+# v2.0.2 is the newest release (2026-12-10), but 2.0 refuses archives
+# written by 1.x ("import into a new archive"). Operator 2026-12-10: the
+# 2.x move is planned as a separate migration after the current deploy.
+# Not done now: it needs new archives from the Maildir trees and a dry run
+# of the export.
 
 {
   lib,
   stdenv,
   fetchurl,
-  autoPatchelfHook,
+  patchelf,
   openssl,
   zlib,
 }:
 
 let
-  version = "1.0.12";
+  version = "1.1.0";
 
   sources = {
     x86_64-linux = {
       url = "https://github.com/stalwartlabs/vandelay/releases/download/v${version}/vandelay-x86_64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-4hLrj3B4AUmjN8IGi8qiEsPtRwxkbLVxO2qXD/J+nZ8=";
+      hash = "sha256-4ae9Zn0RFCxwcSMgmcdJ5/2E9G+lDYsqcfDeD+W3l0Y=";
       dir = "vandelay-x86_64-unknown-linux-gnu";
     };
     aarch64-linux = {
       url = "https://github.com/stalwartlabs/vandelay/releases/download/v${version}/vandelay-aarch64-unknown-linux-gnu.tar.gz";
-      hash = "sha256-ToazZRZnBi4ZGcyDrhVrQdeu/S2s8My7OAwtAGNM7j0=";
+      hash = "sha256-ddjKKGfOF6iohnDyGSMjCvLqUdFfBbz3EzEUyH9XWj0=";
       dir = "vandelay-aarch64-unknown-linux-gnu";
     };
   };
@@ -49,7 +53,7 @@ stdenv.mkDerivation {
     inherit (spec) url hash;
   };
 
-  nativeBuildInputs = [ autoPatchelfHook ];
+  nativeBuildInputs = [ patchelf ];
   buildInputs = [
     openssl
     zlib
@@ -59,12 +63,26 @@ stdenv.mkDerivation {
   sourceRoot = spec.dir;
 
   dontBuild = true;
+  dontPatchELF = true;
 
   installPhase = ''
     runHook preInstall
     mkdir -p $out/bin
     install -Dm755 vandelay $out/bin/vandelay
     runHook postInstall
+  '';
+
+  postFixup = ''
+    patchelf \
+      --set-interpreter "${stdenv.cc.bintools.dynamicLinker}" \
+      --set-rpath "${
+        lib.makeLibraryPath [
+          openssl
+          zlib
+          stdenv.cc.cc.lib
+        ]
+      }" \
+      "$out/bin/vandelay"
   '';
 
   meta = {

@@ -2,6 +2,7 @@
 name = "surmount-stalwart-ops"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Stalwart operator drivers: DKIM, free :443, mail-plane TLS, tokens, recovery"
 publish = false
@@ -38,6 +39,10 @@ path = "src/bin/vm-lab-directory-setup.rs"
 name = "vm-lab-smtp-accept"
 path = "src/bin/vm-lab-smtp-accept.rs"
 
+[[bin]]
+name = "surmount-stalwart-ops"
+path = "src/bin/surmount-stalwart-ops.rs"
+
 [lib]
 name = "surmount_stalwart_ops"
 path = "src/lib.rs"
@@ -46,6 +51,9 @@ path = "src/lib.rs"
 serde_json.workspace = true
 surmount-secrets-install = { path = "../surmount-secrets-install" }
 surmount-secrets-prompt = { path = "../surmount-secrets-prompt" }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -321,16 +321,6 @@ impl MockDirectory {
             descriptions: Mutex::new(std::collections::HashMap::new()),
         }
     }
-
-    /// Custom fixture for specialized tests.
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub fn with_accounts(accounts: Vec<AccountEntry>) -> Self {
-        Self {
-            accounts: Mutex::new(accounts),
-            descriptions: Mutex::new(std::collections::HashMap::new()),
-        }
-    }
 }
 
 impl Directory for MockDirectory {

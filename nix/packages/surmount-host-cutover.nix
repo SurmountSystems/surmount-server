@@ -52,7 +52,7 @@ in
 pkgs.symlinkJoin {
   name = "surmount-host-cutover";
   paths = [ unwrapped ];
-  nativeBuildInputs = [ pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
   postBuild = ''
     wrapProgram $out/bin/surmount-host-cutover \
       --prefix PATH : ${

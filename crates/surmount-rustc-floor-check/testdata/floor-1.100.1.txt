@@ -1,0 +1,5 @@
+/nix/store/11111111111111111111111111111111-rustc-1.100.1
+/nix/store/22222222222222222222222222222222-rustc-wrapper-1.100.1
+/nix/store/33333333333333333333333333333333-cargo-1.100.1
+/nix/store/cccccccccccccccccccccccccccccccc-glibc-2.40-66
+/nix/store/jyzy9hc77fk45zwgrdn2dwxmsvjxj9ya-nixos-system-mail-vps-27.05.20261214.f56b719

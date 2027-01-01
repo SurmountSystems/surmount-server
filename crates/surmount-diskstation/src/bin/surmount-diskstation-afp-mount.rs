@@ -1,7 +1,7 @@
 //! Mount DiskStation AFP via gio + Secret Service. Password never on argv.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
 use surmount_diskstation::{
@@ -24,9 +24,9 @@ Documented AFP URI examples (mDNS hostname default; IPv4 allowed at runtime):
   afp://hunter@DS1513.local/MailPlus
   afp://hunter@DS3018xs.local/MailPlus
 
-Lookup (never put the password on argv):
-  secret-tool lookup surmount.kind synology-afp surmount.host DS1513
-  secret-tool lookup surmount.kind synology-afp surmount.host DS3018xs
+Lookup (never put the password on argv): Secret Service item
+  surmount.kind=synology-afp surmount.host=DS1513
+  surmount.kind=synology-afp surmount.host=DS3018xs
 
 Intake (operator pastes LAN password, no-echo; passwords may differ):
   just secrets-prompt -- synology-afp --host DS1513 --secret-service --no-staging
@@ -191,71 +191,99 @@ fn log(msg: &str) {
     eprintln!("diskstation-afp-mount: {msg}");
 }
 
-fn lookup_password(st: &Path, secret_host: &str) -> Result<Vec<u8>, DsError> {
-    let out = Command::new(st)
-        .args([
-            "lookup",
-            "surmount.kind",
-            "synology-afp",
-            "surmount.host",
-            secret_host,
-        ])
-        .output()
-        .map_err(|e| DsError::new(e.to_string()))?;
-    if !out.status.success() || out.stdout.is_empty() {
-        return Err(DsError::new(format!(
-            "Secret Service lookup failed for synology-afp host={secret_host}. Next: just secrets-prompt -- synology-afp --host {secret_host} --secret-service --no-staging"
-        )));
-    }
-    Ok(out.stdout)
+fn ss_rt() -> Result<tokio::runtime::Runtime, DsError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| DsError::new(e.to_string()))
 }
 
-fn ensure_network_password(st: &Path, server: &str, user: &str, pass: &[u8]) {
-    let lookup = Command::new(st)
-        .args([
-            "lookup",
-            "xdg:schema",
-            "org.gnome.keyring.NetworkPassword",
-            "protocol",
-            "afp",
-            "server",
-            server,
-            "user",
-            user,
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    if lookup.map(|s| s.success()).unwrap_or(false) {
+async fn open_keyring() -> Result<oo7::Keyring, DsError> {
+    match std::env::var("SURMOUNT_OO7_KEYRING") {
+        Ok(path) if !path.trim().is_empty() => {
+            let unlock = std::env::var("SURMOUNT_OO7_KEYRING_SECRET").map_err(|_| {
+                DsError::new(
+                    "SURMOUNT_OO7_KEYRING is set but SURMOUNT_OO7_KEYRING_SECRET is missing",
+                )
+            })?;
+            oo7::Keyring::sandboxed_with_path(&path, oo7::Secret::text(unlock))
+                .await
+                .map_err(|e| DsError::new(format!("open file keyring (oo7): {e}")))
+        }
+        _ => {
+            let kr = oo7::Keyring::new()
+                .await
+                .map_err(|e| DsError::new(format!("Secret Service (oo7) is unavailable: {e}")))?;
+            if kr.is_locked().await.unwrap_or(true) {
+                kr.unlock()
+                    .await
+                    .map_err(|e| DsError::new(format!("unlock Secret Service collection: {e}")))?;
+            }
+            Ok(kr)
+        }
+    }
+}
+
+fn lookup_failed(secret_host: &str) -> DsError {
+    DsError::new(format!(
+        "Secret Service lookup failed for synology-afp host={secret_host}. Next: just secrets-prompt -- synology-afp --host {secret_host} --secret-service --no-staging"
+    ))
+}
+
+fn lookup_password(secret_host: &str) -> Result<Vec<u8>, DsError> {
+    let rt = ss_rt()?;
+    rt.block_on(async {
+        let kr = open_keyring().await?;
+        let items = kr
+            .search_items(&[
+                ("surmount.kind", "synology-afp"),
+                ("surmount.host", secret_host),
+            ])
+            .await
+            .map_err(|e| DsError::new(format!("Secret Service search failed: {e}")))?;
+        let item = items.first().ok_or_else(|| lookup_failed(secret_host))?;
+        let _ = item.unlock().await;
+        let secret = item
+            .secret()
+            .await
+            .map_err(|e| DsError::new(format!("Secret Service lookup failed: {e}")))?;
+        if secret.is_empty() {
+            return Err(lookup_failed(secret_host));
+        }
+        Ok(secret.as_bytes().to_vec())
+    })
+}
+
+fn ensure_network_password(server: &str, user: &str, pass: &[u8]) {
+    let Ok(rt) = ss_rt() else {
         return;
-    }
-    let mut child = match Command::new(st)
-        .args([
-            "store",
-            &format!("--label=Password for {user} on {server}"),
-            "xdg:schema",
-            "org.gnome.keyring.NetworkPassword",
-            "protocol",
-            "afp",
-            "server",
-            server,
-            "user",
-            user,
-        ])
-        .stdin(Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(_) => return,
     };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(pass);
-    }
-    let _ = child.wait();
-    wipe_paste();
-    log(&format!(
-        "stored GNOME NetworkPassword protocol=afp user={user} server={server}"
-    ));
+    let _ = rt.block_on(async {
+        let kr = open_keyring().await?;
+        let attrs = [
+            ("xdg:schema", "org.gnome.keyring.NetworkPassword"),
+            ("protocol", "afp"),
+            ("server", server),
+            ("user", user),
+        ];
+        let existing = kr.search_items(&attrs).await.unwrap_or_default();
+        if !existing.is_empty() {
+            return Ok(());
+        }
+        let label = format!("Password for {user} on {server}");
+        let secret = match std::str::from_utf8(pass) {
+            Ok(s) => oo7::Secret::text(s),
+            Err(_) => oo7::Secret::blob(pass),
+        };
+        kr.create_item(&label, &attrs, secret, true)
+            .await
+            .map_err(|e| DsError::new(e.to_string()))?;
+        wipe_paste();
+        log(&format!(
+            "stored GNOME NetworkPassword protocol=afp user={user} server={server}"
+        ));
+        Ok::<(), DsError>(())
+    });
 }
 
 fn wipe_paste() {
@@ -328,14 +356,6 @@ fn main() -> ExitCode {
             }
         }
         "mount" => {
-            let st = match find_tool("SURMOUNT_SECRET_TOOL", "secret-tool") {
-                Ok(p) => p,
-                Err(e) if !opts.dry_run => {
-                    eprintln!("diskstation-afp-mount: {e}");
-                    return ExitCode::from(1);
-                }
-                Err(_) => PathBuf::from("secret-tool"),
-            };
             for share in &opts.shares {
                 let uri = afp_uri(&opts, share);
                 if opts.dry_run {
@@ -352,7 +372,7 @@ fn main() -> ExitCode {
                     ));
                     continue;
                 }
-                let pass = match lookup_password(&st, &opts.secret_host) {
+                let pass = match lookup_password(&opts.secret_host) {
                     Ok(p) => p,
                     Err(e) => {
                         eprintln!("diskstation-afp-mount: {e}");
@@ -381,7 +401,7 @@ fn main() -> ExitCode {
                     return ExitCode::from(1);
                 }
                 for server in [&opts.host_id, &format!("{}.local", opts.host_id)] {
-                    ensure_network_password(&st, server, &opts.afp_user, &pass);
+                    ensure_network_password(server, &opts.afp_user, &pass);
                 }
                 if find_share_volume(&opts, share).is_some() {
                     log(&format!("mounted host={} share={share}", opts.host_id));

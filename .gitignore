@@ -26,6 +26,10 @@ secrets/**/*.decrypted.*
 # Never commit. Flake auto-imports when present (path flake / deploy rsync).
 # See docs/deploy-host-local.md.
 /host-local/
+/host-local-surmount-2/
+
+# `just vendor` writes locked source trees here. Never commit.
+/vendor/
 
 # sops age keys must never land in the repo
 keys.txt

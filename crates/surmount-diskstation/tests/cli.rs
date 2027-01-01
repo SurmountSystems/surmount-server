@@ -1,7 +1,6 @@
-//! Hermetic DiskStation CLI contracts. Fake gio/secret-tool/avahi. No live NAS.
+//! Hermetic DiskStation CLI contracts. Fake gio/avahi. oo7 file keyring. No live NAS.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,13 +28,24 @@ fn temp_dir(label: &str) -> PathBuf {
     p
 }
 
-fn chmod_x(p: &std::path::Path) {
-    let mut perms = fs::metadata(p).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(p, perms).unwrap();
-}
-
 const SYNTH: &str = "SYNTHETIC-AFP-PASSWORD-not-real-9f3c";
+const KEYRING_UNLOCK: &str = "surmount-test-keyring-unlock-9f3c";
+
+fn seed_file_keyring(path: &std::path::Path, label: &str, attrs: &[(&str, &str)], secret: &str) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let kr = oo7::Keyring::sandboxed_with_path(path, oo7::Secret::text(KEYRING_UNLOCK))
+            .await
+            .expect("create file keyring");
+        let owned: Vec<(&str, &str)> = attrs.to_vec();
+        kr.create_item(label, &owned, oo7::Secret::text(secret), true)
+            .await
+            .expect("seed keyring item");
+    });
+}
 
 #[test]
 fn mount_help() {
@@ -45,7 +55,12 @@ fn mount_help() {
     assert!(t.contains("afp://hunter@DS1513.local/MailPlus"));
     assert!(t.contains("DS3018xs"));
     assert!(t.contains("synology-afp"));
-    assert!(t.contains("secret-tool lookup"));
+    assert!(
+        !t.contains("secret-tool"),
+        "help must not document secret-tool as the runtime path: {t}"
+    );
+    assert!(t.contains("Secret Service"), "{t}");
+    assert!(t.contains("surmount.kind"), "{t}");
     assert!(!has_ipv4(&t));
 }
 
@@ -58,19 +73,19 @@ fn mount_reuses_existing() {
     let bindir = dir.join("bin");
     fs::create_dir_all(&bindir).unwrap();
     let st_log = dir.join("secret-tool.log");
-    fs::write(
+    write_exec_via_child_sh(
         bindir.join("secret-tool"),
-        "#!/bin/sh\necho unexpected >&2; exit 1\n",
-    )
-    .unwrap();
-    chmod_x(&bindir.join("secret-tool"));
-    fs::write(bindir.join("gio"), "#!/bin/sh\nexit 0\n").unwrap();
-    chmod_x(&bindir.join("gio"));
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>{}\necho unexpected >&2; exit 1\n",
+            st_log.display()
+        ),
+    );
+    write_exec_via_child_sh(bindir.join("gio"), "#!/bin/sh\nexit 0\n");
     let path = format!("{}:{}", bindir.display(), std::env::var("PATH").unwrap());
     let out = Command::new(mount())
         .args(["mount", "--host", "DS1513"])
         .env("PATH", path)
-        .env("SURMOUNT_SECRET_TOOL", bindir.join("secret-tool"))
+        .env_remove("SURMOUNT_SECRET_TOOL")
         .env("SURMOUNT_AFP_GIO", bindir.join("gio"))
         .env("SURMOUNT_AFP_GVFS_ROOT", &gvfs)
         .env("SURMOUNT_AFP_HINT_FILE", dir.join("no-hint"))
@@ -102,16 +117,24 @@ fn mount_fresh_stdin_not_argv() {
     let st_log = dir.join("st.log");
     let gio_argv = dir.join("gio.argv");
     let gio_log = dir.join("gio.log");
-    fs::write(
+    let keyring = dir.join("keyring.keyring");
+    seed_file_keyring(
+        &keyring,
+        "surmount synology-afp DS1513",
+        &[
+            ("surmount.kind", "synology-afp"),
+            ("surmount.host", "DS1513"),
+        ],
+        SYNTH,
+    );
+    write_exec_via_child_sh(
         bindir.join("secret-tool"),
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>{}\nif echo \" $* \" | grep -q ' {SYNTH} '; then echo leak >&2; exit 3; fi\nif [ \"$1\" = lookup ]; then printf '%s\\n' '{SYNTH}'; exit 0; fi\nif [ \"$1\" = store ]; then cat >/dev/null; exit 0; fi\nexit 2\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >>{}\necho 'secret-tool must not be the runtime path' >&2; exit 3\n",
             st_log.display()
         ),
-    )
-    .unwrap();
-    chmod_x(&bindir.join("secret-tool"));
-    fs::write(
+    );
+    write_exec_via_child_sh(
         bindir.join("gio"),
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >>{argv}\nstdin=\"$(cat || true)\"\nprintf 'argv=%s stdin=%s\\n' \"$*\" \"$stdin\" >>{log}\nif [ \"$1\" = mount ] && [ \"$2\" != -l ] && [ \"$2\" != -u ]; then\n  host=DS1513.local\n  mkdir -p \"{gvfs}/afp-volume:host=$host,user=hunter,volume=MailPlus/@local\"\n  exit 0\nfi\nexit 0\n",
@@ -119,22 +142,20 @@ fn mount_fresh_stdin_not_argv() {
             log = gio_log.display(),
             gvfs = gvfs.display()
         ),
-    )
-    .unwrap();
-    chmod_x(&bindir.join("gio"));
+    );
     for dummy in ["xclip", "pbcopy", "wl-copy"] {
-        fs::write(
+        write_exec_via_child_sh(
             bindir.join(dummy),
             "#!/bin/sh\ncat >/dev/null || true\nexit 0\n",
-        )
-        .unwrap();
-        chmod_x(&bindir.join(dummy));
+        );
     }
     let path = format!("{}:{}", bindir.display(), std::env::var("PATH").unwrap());
     let out = Command::new(mount())
         .args(["mount", "--host", "DS1513"])
         .env("PATH", path)
-        .env("SURMOUNT_SECRET_TOOL", bindir.join("secret-tool"))
+        .env_remove("SURMOUNT_SECRET_TOOL")
+        .env("SURMOUNT_OO7_KEYRING", &keyring)
+        .env("SURMOUNT_OO7_KEYRING_SECRET", KEYRING_UNLOCK)
         .env("SURMOUNT_AFP_GIO", bindir.join("gio"))
         .env("SURMOUNT_AFP_GVFS_ROOT", &gvfs)
         .env("SURMOUNT_AFP_HINT_FILE", dir.join("no-hint"))
@@ -146,7 +167,7 @@ fn mount_fresh_stdin_not_argv() {
         String::from_utf8_lossy(&out.stderr)
     );
     let st = fs::read_to_string(&st_log).unwrap_or_default();
-    assert!(st.contains("lookup") && st.contains("synology-afp") && st.contains("DS1513"));
+    assert!(st.is_empty(), "secret-tool must not be invoked: {st}");
     let argv = fs::read_to_string(&gio_argv).unwrap_or_default();
     assert!(argv.contains("afp://hunter@DS1513.local/MailPlus"));
     assert!(!argv.contains(SYNTH));
@@ -178,18 +199,14 @@ fn discover_help_and_fake_avahi() {
 "#,
     )
     .unwrap();
-    fs::write(
+    write_exec_via_child_sh(
         bindir.join("avahi-browse"),
         format!("#!/bin/sh\ncat {}\n", avahi_out.display()),
-    )
-    .unwrap();
-    chmod_x(&bindir.join("avahi-browse"));
-    fs::write(
+    );
+    write_exec_via_child_sh(
         bindir.join("getent"),
         "#!/bin/sh\ncase \"$2\" in DS1513.local) echo '192.0.2.10 DS1513.local';; DS3018xs.local) echo '192.0.2.20 DS3018xs.local';; *) exit 2;; esac\n",
-    )
-    .unwrap();
-    chmod_x(&bindir.join("getent"));
+    );
     let path = format!("{}:{}", bindir.display(), std::env::var("PATH").unwrap());
     let out = Command::new(discover())
         .env("PATH", &path)
@@ -239,7 +256,7 @@ fn copy_uid_dry_run() {
     .unwrap();
     let bindir = dir.join("bin");
     fs::create_dir_all(&bindir).unwrap();
-    fs::write(
+    write_exec_via_child_sh(
         bindir.join("gio"),
         r#"#!/bin/sh
 if [ "$1" = list ]; then
@@ -249,9 +266,7 @@ if [ "$1" = list ]; then
 fi
 exit 2
 "#,
-    )
-    .unwrap();
-    chmod_x(&bindir.join("gio"));
+    );
     let envf = dir.join("agent-target.env");
     fs::write(&envf, "export SURMOUNT_DEPLOY_TARGET=root@example.test\n").unwrap();
     let path = format!("{}:{}", bindir.display(), std::env::var("PATH").unwrap());
@@ -338,4 +353,26 @@ fn has_ipv4(s: &str) -> bool {
         i += 1;
     }
     false
+}
+
+/// Write an executable fixture from a child sh, not from this process.
+/// Tests run in parallel threads: if this process held the write fd, a
+/// sibling test's fork could inherit it and the exec of the fixture would
+/// fail with ETXTBSY (Text file busy). The child sh exits before this
+/// returns, so no fd to the fixture is left in any process that forks.
+fn write_exec_via_child_sh(path: impl AsRef<std::path::Path>, body: impl AsRef<str>) {
+    let path = path.as_ref();
+    let status = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"printf '%s' "$2" > "$1" && chmod 0755 "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(body.as_ref())
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
 }

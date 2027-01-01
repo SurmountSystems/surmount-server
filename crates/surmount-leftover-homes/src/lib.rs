@@ -126,10 +126,10 @@ pub fn is_scanner_tool_path(rel: &str) -> bool {
 }
 
 fn to_repo_rel(path: &Path, root: &Path) -> String {
-    if let Ok(abs) = path.canonicalize() {
-        if let Ok(stripped) = abs.strip_prefix(root) {
-            return stripped.to_string_lossy().replace('\\', "/");
-        }
+    if let Ok(abs) = path.canonicalize()
+        && let Ok(stripped) = abs.strip_prefix(root)
+    {
+        return stripped.to_string_lossy().replace('\\', "/");
     }
     let s = path.to_string_lossy();
     if let Some(stripped) = s.strip_prefix(root.to_string_lossy().as_ref()) {

@@ -1,0 +1,4 @@
+/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-rustc-1.100.1
+/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-rustc-wrapper-1.100.1
+/nix/store/dddddddddddddddddddddddddddddddd-cargo-1.100.1
+/nix/store/cccccccccccccccccccccccccccccccc-glibc-2.40-66

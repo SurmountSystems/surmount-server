@@ -1,0 +1,35 @@
+[package]
+name = "surmount-ha-dns"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101.0"
+license = "Unlicense"
+publish = false
+description = "Per-host DNS-01 and DKIM publication. Private keys never leave the host."
+
+# Isolated workspace until L2-REG / L2-0 enrolls this crate as a root
+# workspace member. Remove this table, then switch version/edition/
+# rust-version/license/lints to workspace = true.
+[workspace]
+
+[[bin]]
+name = "surmount-ha-dns"
+path = "src/main.rs"
+
+[lib]
+name = "surmount_ha_dns"
+path = "src/lib.rs"
+
+[profile.release]
+trim-paths = "object"
+
+[dependencies]
+hickory-server = "0.25"
+hickory-proto = "0.25"
+hickory-client = "0.25"
+
+# Tests mint via generate_host_identity / issue_host_tls_dns01 (mock:// ACME).
+# Dev-only: host-identity already depends on this crate's lib, so a regular
+# dependency would cycle. Cargo allows this cycle for dev-dependencies.
+[dev-dependencies]
+surmount-host-identity = { path = "../surmount-host-identity" }

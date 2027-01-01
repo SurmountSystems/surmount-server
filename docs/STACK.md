@@ -5,7 +5,7 @@ survive compaction live here, in [operator-direction.md](operator-direction.md),
 and in [open-choices.md](open-choices.md). Implementation detail stays in Nix
 modules and Rust crates.
 
-**Last updated:** 2026-10-16 (mail hostname `/` is the services console, not a redirect). Prior 2026-09-11 (per-site v3 onions; Onion-Location is each Host's onion root plus path). Prior 2026-08-17 (Onion-Location + Alt-Svc on Axum edge; live Arti unit)
+**Last updated:** 2026-12-22 (repository pin `stalwart-mail-v1` 1.3.2; live server stays 1.2.4). Prior 2026-12-15 (Grok OSS session bus: [bus-relay.md](bus-relay.md)). Prior 2026-12-13 (host channel nixos-unstable a349d4b3; Stalwart 1.2.4 live). Prior 2026-10-16 (mail hostname `/` is the services console, not a redirect). Prior 2026-09-11 (per-site v3 onions; Onion-Location is each Host's onion root plus path). Prior 2026-08-17 (Onion-Location + Alt-Svc on Axum edge; live Arti unit)
 
 Operator direction 2026-07-30 is working product direction (dated, not eternal
 law). Scaffold defaults still describe what code does today when they differ.
@@ -15,7 +15,9 @@ law). Scaffold defaults still describe what code does today when they differ.
 Run mail, light static web, admin console, and v1 webmail on a **single
 operator-chosen VPS** (size/plan open; **Q-HOST-1**; do not invent SKUs). **Stalwart**
 is the mail engine (version from `nix/packages/stalwart-mail.nix`; currently
-**0.16.15** binary FOD). **RocksDB** for all store roles is **fine for now**.
+**1.2.4** live, cutover true; the repository pin for `stalwart-mail-v1` is
+**1.3.2** as of 2026-12-22 because upstream withdrew v1.2.4, and upgrading
+the live server is a separate decision). **RocksDB** for all store roles is **fine for now**.
 Our Rust product layer (**Axum + Leptos SSR**) is operator admin first, then
 real webmail, with **Nostr** authentication at the product edge. HTTPS must
 move to an **Axum-first** edge we own (nginx is transitional-to-delete; no
@@ -160,6 +162,9 @@ No blob tiering/compliance split this phase. Clever RPO/RTO backup design later.
   management console Open vault link via `SURMOUNT_VAULTWARDEN_URL`.
 - Full table (ACME, sops age keys, journald, fail2ban, restic, LUKS, SSH
   host keys, etc.): DATASTORES.md section 7.
+- Grok OSS session bus queue on surmount-1:
+  `/var/lib/surmount-bus-relay` (not a Stalwart store). Living doc:
+  [bus-relay.md](bus-relay.md).
 
 ## Secrets buckets (do not mash)
 
@@ -207,7 +212,7 @@ Firewall set in `modules/networking.nix`.
 | Host | Path | Upstream |
 |------|------|----------|
 | `services.surmount.systems` | `/` | management-ui operator console (UDS target; TCP loopback scaffold) |
-| `services.surmount.systems` | `/stalwart-admin/` | Stalwart HTTP (bootstrap only) |
+| `services.surmount.systems` | (no `/stalwart-admin/`) | Public Stalwart HTTP proxy removed. Bootstrap is an SSH tunnel to loopback Stalwart HTTP. |
 | `mail.surmount.systems` | `/` | same console as services. Host classification is Other, so `/` redirects to `/login` on that name. The name is on the certificate. It is not a separate public site. |
 | apex / www | `/` | packaged SurmountSystems/site static files (flake input; store path default); else UNDER CONSTRUCTION if the root has no index.html (not operator console) |
 | future vault host | `/` | Vaultwarden local only (private, no public signup) |
@@ -316,6 +321,7 @@ and [hygiene.md](hygiene.md).
 | [packages-and-forks.md](packages-and-forks.md) | Overlay, fork consume, no agent git |
 | [open-choices.md](open-choices.md) | Still open / proposed |
 | [DATASTORES.md](DATASTORES.md) | Data plane inventory + Stalwart storage |
+| [bus-relay.md](bus-relay.md) | Grok OSS session bus: ingest socket, HMAC webhook, durable queue |
 | [SEARCH_AND_UI.md](SEARCH_AND_UI.md) | Search + UI phases |
 | [EDGE_AND_TLS.md](EDGE_AND_TLS.md) | Edge, TLS, rate limits, Axum-first; no nginx target |
 | [SECURITY.md](SECURITY.md) | FDE, secrets layers, threat model, Nostr |

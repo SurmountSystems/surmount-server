@@ -2,6 +2,7 @@
 name = "surmount-management-ui"
 version = "0.1.0"
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Surmount mail/services management console (Axum + Leptos SSR)"
 publish = false
@@ -21,13 +22,17 @@ path = "src/bin/surmount-nft-ban-helper.rs"
 [dependencies]
 axum.workspace = true
 axum-server.workspace = true
-tokio.workspace = true
-tower-http.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 serde.workspace = true
 serde_json.workspace = true
+# PostgreSQL 18 client (tokio-postgres). SQLite is not a product store.
+tokio-postgres = { version = "0.7", default-features = false, features = [
+  "runtime",
+  "with-serde_json-1",
+] }
+rustls-platform-verifier = "0.7"
 reqwest.workspace = true
 rustls.workspace = true
-rustls-pki-types.workspace = true
 # Direct dep so the HTTPS accept path can parse ClientHello SNI on failure.
 # Feature-unified with axum-server's tokio-rustls 0.26 (lock).
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
@@ -43,6 +48,8 @@ hmac.workspace = true
 sha2.workspace = true
 base64.workspace = true
 getrandom.workspace = true
+surmount-ha-contracts = { path = "../surmount-ha-contracts" }
+ed25519-dalek = { version = "2", features = ["std", "rand_core"] }
 # In-process ACME (DNS-01). Default-off at config; live LE never required for CI.
 instant-acme.workspace = true
 x509-parser.workspace = true
@@ -59,8 +66,11 @@ bytes = "1"
 # is the production pin. https://crates.io/crates/axum-h3 (accessed: 2026-08-31).
 axum-h3 = "0.0.6"
 h3-util = { version = "0.0.6", default-features = false, features = ["quinn"] }
-h3 = "0.0.8"
-h3-quinn = "0.0.10"
+# dest cargo-outdated 2026-12-25: h3 0.0.8 behind 0.0.9, h3-quinn 0.0.10
+# behind 0.0.12. axum-h3 0.0.6 and h3-util 0.0.6 quote h3 ^0.0.8 /
+# h3-quinn ^0.0.10. Dest tests prove the lock can take 0.0.9 / 0.0.12.
+h3 = "0.0.9"
+h3-quinn = "0.0.12"
 quinn = { version = "0.11", default-features = false, features = ["rustls-aws-lc-rs", "runtime-tokio"] }
 
 [dev-dependencies]

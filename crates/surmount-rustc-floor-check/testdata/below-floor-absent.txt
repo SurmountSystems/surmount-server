@@ -1,0 +1,9 @@
+/nix/store/jyzy9hc77fk45zwgrdn2dwxmsvjxj9ya-nixos-system-mail-vps-27.05.20261214.f56b719
+/nix/store/cccccccccccccccccccccccccccccccc-glibc-2.40-66
+/nix/store/abababababababababababababababab-lean-4.36.0
+/nix/store/cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd-lake-4.36.0
+/nix/store/efefefefefefefefefefefefefefefef-leanc-4.36.0
+/nix/store/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1-leanmake-4.36.0
+/nix/store/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2-rust-analyzer-1.94.0
+/nix/store/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3-rustc-demangler-0.1.24
+/nix/store/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4-rustfilt-0.2.1

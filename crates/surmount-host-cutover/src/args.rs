@@ -234,12 +234,12 @@ where
             }
         }
     }
-    Ok(Parse::Run(o))
+    Ok(Parse::Run(Box::new(o)))
 }
 
 pub enum Parse {
     Help,
-    Run(CutoverOpts),
+    Run(Box<CutoverOpts>),
 }
 
 fn take(rest: &[String], i: &mut usize, flag: &str) -> Result<String, ToolError> {
