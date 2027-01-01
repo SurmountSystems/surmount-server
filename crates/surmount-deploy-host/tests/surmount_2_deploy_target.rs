@@ -826,6 +826,43 @@ fn bootloader_preflight_skips_non_systemd_boot_installers() {
 }
 
 #[test]
+fn bootloader_preflight_fails_when_lanzaboote_sbctl_key_is_missing_and_passes_when_present() {
+    let root = tmp("s2-bl-sbctl");
+    let tl = fake_toplevel(&root, Some(b"MZ fake efi"), true);
+    let sd = root.join("systemd-262.2");
+    let pub_key = root.join("sbctl/keys/db/db.pem");
+    let priv_key = root.join("sbctl/keys/db/db.key");
+    fs::write(
+        root.join("lzbt/bin/lzbt"),
+        format!(
+            "#!/bin/bash\n/x/bin/lzbt install --systemd {} --public-key '{}' --private-key '{}' --configuration-limit 0 /boot\n",
+            sd.display(),
+            pub_key.display(),
+            priv_key.display()
+        ),
+    )
+    .unwrap();
+    let (ok_missing, msg_missing) = run_bootloader_preflight(&tl);
+    assert!(
+        !ok_missing,
+        "missing Secure Boot db.pem/db.key must fail closed: {msg_missing}"
+    );
+    assert!(
+        msg_missing.contains("Secure Boot key") && msg_missing.contains("sbctl"),
+        "fail must name Secure Boot key and sbctl remediation: {msg_missing}"
+    );
+    fs::create_dir_all(pub_key.parent().unwrap()).unwrap();
+    fs::write(&pub_key, b"CERT\n").unwrap();
+    fs::write(&priv_key, b"KEY\n").unwrap();
+    let (ok_present, msg_present) = run_bootloader_preflight(&tl);
+    assert!(
+        ok_present,
+        "present Secure Boot keys and EFI binary must pass: {msg_present}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn surmount_2_pipeline_checks_bootloader_efi_before_deploy_rs_in_both_modes() {
     for mode in [DeployMode::DryRun, DeployMode::Deploy] {
         let cmds = surmount_2_run(mode);
@@ -1018,5 +1055,41 @@ fn surmount_2_pipeline_runs_unit_preflight_before_deploy_rs_in_both_modes() {
             .position(|c| c.program.ends_with("/bin/deploy"))
             .unwrap();
         assert!(boot < check && check < deploy_rs, "{mode:?}: {texts:#?}");
+    }
+}
+
+#[test]
+fn surmount_2_pipeline_runs_bus_relay_and_activation_preflights_in_both_modes() {
+    for mode in [DeployMode::DryRun, DeployMode::Deploy] {
+        let cmds = surmount_2_run(mode);
+        let texts = all(&cmds);
+        let bus = texts
+            .iter()
+            .position(|c| c.contains("bus-relay-key-preflight:"))
+            .unwrap_or_else(|| panic!("{mode:?}: no bus-relay-key-preflight: {texts:#?}"));
+        let act = texts
+            .iter()
+            .position(|c| c.contains("activation-secrets-preflight:"))
+            .unwrap_or_else(|| panic!("{mode:?}: no activation-secrets-preflight: {texts:#?}"));
+        assert!(texts[bus].contains("root@surmount-2"), "{}", texts[bus]);
+        assert!(texts[act].contains("root@surmount-2"), "{}", texts[act]);
+        assert!(
+            texts[bus].contains("surmount-bus-relay.ed25519")
+                && texts[bus].contains("surmount-bus-relay.webhook.sec"),
+            "bus-relay preflight must check both HMAC and Ed25519 keys: {}",
+            texts[bus]
+        );
+        let unit = texts
+            .iter()
+            .position(|c| c.contains("unit-preflight:"))
+            .unwrap();
+        let deploy_rs = cmds
+            .iter()
+            .position(|c| c.program.ends_with("/bin/deploy"))
+            .unwrap();
+        assert!(
+            unit < bus && bus < act && act < deploy_rs,
+            "{mode:?}: preflights must run before deploy-rs: {texts:#?}"
+        );
     }
 }

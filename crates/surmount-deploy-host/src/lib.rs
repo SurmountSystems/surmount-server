@@ -5,7 +5,7 @@
 mod args;
 mod audit_remote_nix;
 pub mod blue_green;
-mod bus_relay_key_preflight;
+pub mod bus_relay_key_preflight;
 mod cap_stream;
 mod child_nix;
 pub mod deploy_pipeline;
@@ -50,7 +50,9 @@ pub use audit_remote_nix::{
     command_output, missing_program_message, nix_build_args, nix_build_command,
     spawn_failure_message, spawn_nix_build_command, try_nix_build_command,
 };
-pub use bus_relay_key_preflight::bus_relay_key_preflight_script;
+pub use bus_relay_key_preflight::{
+    activation_secrets_preflight_script, bus_relay_key_preflight_script,
+};
 pub use error::ToolError;
 pub use flake_system::flake_system_command;
 pub use keys::{check_host_local, count_authorized_key_lines};

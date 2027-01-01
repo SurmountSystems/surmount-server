@@ -31,8 +31,9 @@
 # LoadCredential. They are listed in surmount.secrets.requiredHostPaths,
 # and activation plus ExecStartPre run `surmount-bus-relay check-key-file`
 # on each path, which fails closed on a missing file or a wrong owner,
-# group, or mode. Dry-run uses bus_relay_key_preflight with the same
-# fail-closed gate for the HMAC file. Rotation:
+# group, or mode. Dry-run uses bus_relay_key_preflight (and
+# activation_secrets_preflight) with the same fail-closed gate for both
+# the HMAC and Ed25519 key files on surmount-2 and mail-vps. Rotation:
 # `surmount-bus-relay rotate-key` (docs/bus-relay.md).
 #
 # Routes hold webhook URLs, not secrets. Default off. Enable from private

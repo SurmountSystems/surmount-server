@@ -1082,13 +1082,15 @@ impl TrustStore {
     }
 }
 
-/// Host HA public pins. Loads `SURMOUNT_HA_TRUST_STORE` or
-/// `{DEFAULT_ONION_DIRECTORY}/trust.json`. Missing, invalid, or empty-keys
-/// trust fails closed. Never loads `{directory}/trust.json` as a fallback for
-/// empty pins. Never prints key bytes. Host keys stay on the host.
-pub fn load_host_ha_trust() -> Result<TrustStore, String> {
-    let env_path = std::env::var("SURMOUNT_HA_TRUST_STORE")
-        .ok()
+/// Host HA public pins from an explicit environment lookup. Loads
+/// `SURMOUNT_HA_TRUST_STORE` or `{DEFAULT_ONION_DIRECTORY}/trust.json`.
+/// Missing, invalid, or empty-keys trust fails closed. Never loads
+/// `{directory}/trust.json` as a fallback for empty pins. Never prints key
+/// bytes. Host keys stay on the host.
+pub fn load_host_ha_trust_from_env_map(
+    get_env: impl Fn(&str) -> Option<String>,
+) -> Result<TrustStore, String> {
+    let env_path = get_env("SURMOUNT_HA_TRUST_STORE")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let path = match env_path {
@@ -1096,6 +1098,14 @@ pub fn load_host_ha_trust() -> Result<TrustStore, String> {
         None => Path::new(surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY).join("trust.json"),
     };
     load_host_ha_trust_from_path(&path)
+}
+
+/// Host HA public pins. Loads `SURMOUNT_HA_TRUST_STORE` or
+/// `{DEFAULT_ONION_DIRECTORY}/trust.json`. Missing, invalid, or empty-keys
+/// trust fails closed. Never loads `{directory}/trust.json` as a fallback for
+/// empty pins. Never prints key bytes. Host keys stay on the host.
+pub fn load_host_ha_trust() -> Result<TrustStore, String> {
+    load_host_ha_trust_from_env_map(|k| std::env::var(k).ok())
 }
 
 /// Testable host-trust loader. Missing file, invalid JSON, and empty keys fail

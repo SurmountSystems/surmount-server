@@ -115,9 +115,69 @@ pub struct AppState {
 /// Host HA public pins. [`TrustStore`] fields are private; it has no `from_bytes`,
 /// `from_path`, or `new`. Loads `SURMOUNT_HA_TRUST_STORE` or
 /// `{DEFAULT_ONION_DIRECTORY}/trust.json` via serde. Missing or invalid trust
-/// fails startup. Never prints key bytes. Host keys stay on the host.
+/// fails closed. Never prints key bytes. Host keys stay on the host.
 fn load_host_ha_trust() -> anyhow::Result<crate::onion_discovery::TrustStore> {
     crate::onion_discovery::load_host_ha_trust().map_err(anyhow::Error::msg)
+}
+
+/// Resolve the HA signed onion-directory path when HA discovery is configured.
+///
+/// Single-host deployments (for example `mail-vps` without HA onion-directory)
+/// leave `SURMOUNT_HA_TRUST_STORE`, `SURMOUNT_HA_ONION_DIRECTORY`, and
+/// `SURMOUNT_HA_ENABLED` unset and return `None`, so startup succeeds cleanly
+/// without requiring `/var/lib/surmount/onion-directory/trust.json`.
+///
+/// Returns `Some(directory)` when any of those knobs is configured:
+/// - `SURMOUNT_HA_TRUST_STORE` is set to a non-empty path
+/// - `SURMOUNT_HA_ONION_DIRECTORY` is set to a non-empty path
+/// - `SURMOUNT_HA_ENABLED` is `1` or `true` (case-insensitive, matching
+///   `status::ha_enabled`)
+fn ha_onion_directory_if_enabled(
+    get_env: impl Fn(&str) -> Option<String>,
+) -> Option<std::path::PathBuf> {
+    let non_empty = |key: &str| {
+        get_env(key)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let trust_store_set = non_empty("SURMOUNT_HA_TRUST_STORE").is_some();
+    let explicit_dir = non_empty("SURMOUNT_HA_ONION_DIRECTORY");
+    let ha_enabled = non_empty("SURMOUNT_HA_ENABLED")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    if !trust_store_set && explicit_dir.is_none() && !ha_enabled {
+        return None;
+    }
+    let directory = match explicit_dir {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::path::PathBuf::from(surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY),
+    };
+    Some(directory)
+}
+
+/// Start HA signed onion-directory discovery only when explicitly configured.
+///
+/// Single-host deployments return `Ok(None)` without touching
+/// `/var/lib/surmount/onion-directory/trust.json`. When HA onion-directory or
+/// `SURMOUNT_HA_TRUST_STORE` is configured, host public pins load fail-closed
+/// via `load_trust` (never prints key bytes).
+fn start_ha_onion_discovery_with(
+    initial: crate::onion_discovery::OnionDiscoveryConfig,
+    get_env: impl Fn(&str) -> Option<String>,
+    load_trust: impl FnOnce() -> anyhow::Result<crate::onion_discovery::TrustStore>,
+) -> anyhow::Result<Option<Arc<crate::onion_discovery::OnionDiscoveryHandle>>> {
+    let Some(directory) = ha_onion_directory_if_enabled(get_env) else {
+        info!(
+            "HA onion-directory discovery disabled (single-host mode; set \
+             SURMOUNT_HA_TRUST_STORE, SURMOUNT_HA_ONION_DIRECTORY, or \
+             SURMOUNT_HA_ENABLED=1 to enable)"
+        );
+        return Ok(None);
+    };
+    let trust =
+        load_trust().context("HA public-pin trust (fail-closed; never prints key bytes)")?;
+    Ok(Some(crate::onion_discovery::start_onion_discovery(
+        initial, directory, trust,
+    )))
 }
 
 #[tokio::main]
@@ -238,15 +298,16 @@ async fn main() -> anyhow::Result<()> {
 
     // T7: HA snapshot refresh (never queries PostgreSQL on a status page request).
     let _ha_status = crate::status::start_ha_status(&config);
-    // T7: signed onion-directory handle. Host public pins via load_host_ha_trust
-    // (fail-closed; ha_fixture is not used). Directory path is the T7 wiring
-    // constant. Host keys stay on the host. Never prints key bytes.
-    let _onion_discovery = crate::onion_discovery::start_onion_discovery(
+    // T7: signed onion-directory handle. Decoupled from single-host startup:
+    // only invoked when SURMOUNT_HA_TRUST_STORE, SURMOUNT_HA_ONION_DIRECTORY,
+    // or SURMOUNT_HA_ENABLED is configured. When enabled, host public pins load
+    // via load_host_ha_trust (fail-closed; ha_fixture is not used). Host keys
+    // stay on the host. Never prints key bytes.
+    let _onion_discovery = start_ha_onion_discovery_with(
         config.onion_discovery.clone(),
-        std::path::PathBuf::from(surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY),
-        load_host_ha_trust()
-            .context("HA public-pin trust (fail-closed; never prints key bytes)")?,
-    );
+        |k| std::env::var(k).ok(),
+        load_host_ha_trust,
+    )?;
 
     // T7: PostgreSQL 18 peer pool when Nix emits SURMOUNT_STORAGE_BACKEND=postgresql.
     // Unset SURMOUNT_STORAGE_BACKEND defaults to Postgresql (ConnectConfig::from_env).
@@ -1228,11 +1289,12 @@ async fn accounts_grant_console(
     }
     let principal = match ext_principal {
         Some(axum::Extension(p)) => Some(p),
-        None => match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts/console")
-        {
-            Ok(p) => p,
-            Err(_) => return console_map_unavailable_json(),
-        },
+        None => {
+            match request_principal(&state, &headers, &Method::POST, "/api/v1/accounts/console") {
+                Ok(p) => p,
+                Err(_) => return console_map_unavailable_json(),
+            }
+        }
     };
     let (status, json) = api::grant_console_via_directory(&state, body, principal.as_ref()).await;
     (status, json).into_response()
@@ -7791,8 +7853,13 @@ mod edge_wire_tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let ev = sign_nip98_event(&user_keys, &url, HttpMethod::POST, Some(now.saturating_sub(1)))
-            .unwrap();
+        let ev = sign_nip98_event(
+            &user_keys,
+            &url,
+            HttpMethod::POST,
+            Some(now.saturating_sub(1)),
+        )
+        .unwrap();
         let authz = event_to_nostr_authorization(&ev);
 
         let hunter = client
@@ -9800,6 +9867,316 @@ mod edge_wire_tests {
         assert!(
             !rendered.to_ascii_lowercase().contains("authorization"),
             "Authorization header name must not appear: {rendered}"
+        );
+    }
+
+    struct HaTrustTestDir(std::path::PathBuf);
+
+    impl HaTrustTestDir {
+        fn new(tag: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let path = std::env::temp_dir().join(format!(
+                "surmount-main-ha-trust-{tag}-{}-{nanos}-{n}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("create temp HA trust dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for HaTrustTestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn start_ha_onion_discovery_from_env_map(
+        initial: crate::onion_discovery::OnionDiscoveryConfig,
+        get_env: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<Option<Arc<crate::onion_discovery::OnionDiscoveryHandle>>> {
+        let lookup: &dyn Fn(&str) -> Option<String> = &get_env;
+        start_ha_onion_discovery_with(initial, lookup, || {
+            crate::onion_discovery::load_host_ha_trust_from_env_map(lookup)
+                .map_err(anyhow::Error::msg)
+        })
+    }
+
+    /// Named contract (SER-37): single-host startup without SURMOUNT_HA_TRUST_STORE
+    /// (or explicit HA onion-directory knobs) succeeds cleanly without requiring
+    /// `/var/lib/surmount/onion-directory/trust.json`.
+    #[test]
+    fn ha_onion_discovery_single_host_startup_skips_when_unconfigured() {
+        let handle = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |_| None,
+        )
+        .expect("single-host startup without HA env must succeed cleanly");
+        assert!(
+            handle.is_none(),
+            "single-host startup must not start HA onion-directory reload"
+        );
+
+        // Prove load_trust is never called when HA onion-directory is unconfigured.
+        let skipped = start_ha_onion_discovery_with(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |_| None,
+            || panic!("single-host startup must not attempt to load host HA trust"),
+        )
+        .expect("single-host startup must skip host HA trust load");
+        assert!(skipped.is_none());
+
+        // Blank/false values also stay in single-host mode.
+        let blank_handle = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| match k {
+                "SURMOUNT_HA_TRUST_STORE" => Some("   ".to_string()),
+                "SURMOUNT_HA_ONION_DIRECTORY" => Some(String::new()),
+                "SURMOUNT_HA_ENABLED" => Some("false".to_string()),
+                _ => None,
+            },
+        )
+        .expect("blank/false HA env must remain in single-host mode");
+        assert!(blank_handle.is_none());
+
+        let zero_handle = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_ENABLED" {
+                    Some("0".to_string())
+                } else {
+                    None
+                }
+            },
+        )
+        .expect("SURMOUNT_HA_ENABLED=0 must remain in single-host mode");
+        assert!(zero_handle.is_none());
+    }
+
+    /// Named contract (SER-37): setting SURMOUNT_HA_TRUST_STORE to a missing
+    /// file fails startup closed without printing key bytes.
+    #[test]
+    fn ha_onion_discovery_trust_store_missing_file_fails_closed() {
+        let dir = HaTrustTestDir::new("missing");
+        let missing = dir.0.join("trust.json");
+        assert!(!missing.exists(), "fixture path must not exist");
+        let missing_str = missing.to_string_lossy().into_owned();
+
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some(missing_str.clone())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("missing SURMOUNT_HA_TRUST_STORE must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("HA public-pin trust") && chain.contains("fail-closed"),
+            "missing trust error must keep fail-closed context: {chain}"
+        );
+        assert!(
+            chain.contains("never prints key bytes"),
+            "missing trust error must keep key-redaction notice: {chain}"
+        );
+        assert!(
+            chain.contains("missing") || chain.contains("unreadable"),
+            "missing trust error must report missing/unreadable: {chain}"
+        );
+    }
+
+    /// Named contract (SER-37): setting SURMOUNT_HA_TRUST_STORE to invalid JSON,
+    /// empty keys, a secret-looking path, or a PEM private key fails closed.
+    #[test]
+    fn ha_onion_discovery_trust_store_invalid_inputs_fail_closed() {
+        let dir = HaTrustTestDir::new("invalid");
+
+        // Invalid JSON
+        let invalid_json = dir.0.join("invalid.json");
+        std::fs::write(&invalid_json, "{not-valid-json").expect("write invalid JSON");
+        let invalid_json_str = invalid_json.to_string_lossy().into_owned();
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some(invalid_json_str.clone())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("invalid SURMOUNT_HA_TRUST_STORE JSON must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(chain.contains("fail-closed"), "invalid JSON: {chain}");
+        assert!(chain.contains("not valid JSON"), "invalid JSON: {chain}");
+        assert!(
+            !chain.contains("{not-valid"),
+            "invalid JSON error must not echo file bytes: {chain}"
+        );
+
+        // Empty keys
+        let empty_keys = dir.0.join("empty.json");
+        std::fs::write(&empty_keys, "{\"keys\":{}}").expect("write empty keys JSON");
+        let empty_keys_str = empty_keys.to_string_lossy().into_owned();
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some(empty_keys_str.clone())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("empty-keys SURMOUNT_HA_TRUST_STORE must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(chain.contains("fail-closed"), "empty keys: {chain}");
+        assert!(chain.contains("empty"), "empty keys: {chain}");
+
+        // Secret-looking path
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some("/var/lib/surmount/arti-directory/signing.key".to_string())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("secret-looking SURMOUNT_HA_TRUST_STORE path must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(chain.contains("fail-closed"), "secret path: {chain}");
+        assert!(chain.contains("secret path"), "secret path: {chain}");
+
+        // PEM private key bytes (constructed via format! to stay scanner-clean)
+        let pem_path = dir.0.join("pem.json");
+        let synthetic_pem = format!(
+            "{}BEGIN PRIVATE KEY{}\nfake-test-bytes\n{}END PRIVATE KEY{}\n",
+            "-----", "-----", "-----", "-----"
+        );
+        std::fs::write(&pem_path, synthetic_pem).expect("write synthetic PEM");
+        let pem_str = pem_path.to_string_lossy().into_owned();
+        let Err(err) = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_TRUST_STORE" {
+                    Some(pem_str.clone())
+                } else {
+                    None
+                }
+            },
+        ) else {
+            panic!("PEM private key SURMOUNT_HA_TRUST_STORE must fail closed");
+        };
+        let chain = format!("{err:#}");
+        assert!(chain.contains("fail-closed"), "PEM private key: {chain}");
+        assert!(chain.contains("private key"), "PEM private key: {chain}");
+        assert!(
+            !chain.contains("BEGIN") && !chain.contains("fake-test-bytes"),
+            "PEM error must not echo key armor or bytes: {chain}"
+        );
+    }
+
+    /// Named contract (SER-37): valid SURMOUNT_HA_TRUST_STORE starts the HA
+    /// onion-directory handle, and explicit HA knobs (SURMOUNT_HA_ENABLED or
+    /// SURMOUNT_HA_ONION_DIRECTORY) require host HA trust and propagate errors.
+    #[test]
+    fn ha_onion_discovery_enabled_starts_handle_and_ha_knobs_require_trust() {
+        let dir = HaTrustTestDir::new("valid");
+        let trust_path = dir.0.join("trust.json");
+        std::fs::write(
+            &trust_path,
+            "{\"keys\":{\"surmount-1\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"}}",
+        )
+        .expect("write valid trust JSON");
+        let onion_dir = dir.0.join("onion-dir");
+        std::fs::create_dir_all(&onion_dir).expect("create temp onion dir");
+        let trust_str = trust_path.to_string_lossy().into_owned();
+        let onion_dir_str = onion_dir.to_string_lossy().into_owned();
+
+        let handle = start_ha_onion_discovery_from_env_map(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| match k {
+                "SURMOUNT_HA_TRUST_STORE" => Some(trust_str.clone()),
+                "SURMOUNT_HA_ONION_DIRECTORY" => Some(onion_dir_str.clone()),
+                _ => None,
+            },
+        )
+        .expect("valid SURMOUNT_HA_TRUST_STORE must start HA onion discovery");
+        assert!(
+            handle.is_some(),
+            "valid SURMOUNT_HA_TRUST_STORE must return an OnionDiscoveryHandle"
+        );
+        drop(handle);
+
+        // Explicit HA enable knobs resolve the expected directory.
+        assert_eq!(
+            ha_onion_directory_if_enabled(|k| {
+                if k == "SURMOUNT_HA_ENABLED" {
+                    Some("1".to_string())
+                } else {
+                    None
+                }
+            }),
+            Some(std::path::PathBuf::from(
+                surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY
+            ))
+        );
+        assert_eq!(
+            ha_onion_directory_if_enabled(|k| {
+                if k == "SURMOUNT_HA_ENABLED" {
+                    Some("TRUE".to_string())
+                } else {
+                    None
+                }
+            }),
+            Some(std::path::PathBuf::from(
+                surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY
+            ))
+        );
+        assert_eq!(
+            ha_onion_directory_if_enabled(|k| {
+                if k == "SURMOUNT_HA_ONION_DIRECTORY" {
+                    Some(onion_dir_str.clone())
+                } else {
+                    None
+                }
+            }),
+            Some(onion_dir)
+        );
+
+        // SURMOUNT_HA_ENABLED=1 invokes trust load and fails closed on error.
+        let Err(err) = start_ha_onion_discovery_with(
+            crate::onion_discovery::OnionDiscoveryConfig::empty(),
+            |k| {
+                if k == "SURMOUNT_HA_ENABLED" {
+                    Some("1".to_string())
+                } else {
+                    None
+                }
+            },
+            || Err(anyhow::anyhow!("missing default trust store")),
+        ) else {
+            panic!("SURMOUNT_HA_ENABLED=1 must fail closed when host trust fails to load");
+        };
+        let chain = format!("{err:#}");
+        assert!(
+            chain.contains("HA public-pin trust")
+                && chain.contains("fail-closed")
+                && chain.contains("missing default trust store"),
+            "HA enabled error must preserve fail-closed context: {chain}"
         );
     }
 }

@@ -216,6 +216,8 @@ where
     })
 }
 
+pub use crate::bus_relay_key_preflight::activation_secrets_preflight_script;
+pub use crate::bus_relay_key_preflight::bus_relay_key_preflight_script;
 pub use crate::deploy_surmount_2::bootloader_preflight_script;
 pub use crate::deploy_surmount_2::stage_surmount_2_path_flake_script;
 pub use crate::deploy_surmount_2::unit_preflight_script;
@@ -1498,6 +1500,9 @@ pub fn run_pipeline(
         "nix copy to daemon",
     )?;
 
+    crate::deploy_surmount_2::unit_preflight(exec, t, &activatable)?;
+    crate::deploy_surmount_2::bus_relay_key_preflight(exec, t, &activatable)?;
+    crate::deploy_surmount_2::activation_secrets_preflight(exec, t, &activatable)?;
     preflight(exec, t, &activatable)?;
 
     let nix_system = nix_system()?;
@@ -2167,8 +2172,14 @@ mod tests {
             .lines()
             .find(|l| l.contains("dest-eval-contracts"))
             .expect("dest-eval-contracts line");
-        assert!(line.contains(VENDOR_STORE_FLAG), "missing VENDOR_STORE_FLAG: {line}");
-        assert!(line.contains("--option max-jobs 0"), "must stay max-jobs 0: {line}");
+        assert!(
+            line.contains(VENDOR_STORE_FLAG),
+            "missing VENDOR_STORE_FLAG: {line}"
+        );
+        assert!(
+            line.contains("--option max-jobs 0"),
+            "must stay max-jobs 0: {line}"
+        );
     }
 
     #[test]
@@ -2190,6 +2201,9 @@ mod tests {
             "path-info -S",
             "store sign -r",
             "copy --from",
+            "unit-preflight:",
+            "bus-relay-key-preflight:",
+            "activation-secrets-preflight:",
             "dry-activate",
             "eval --builders --raw",
             "root@surmount-2",

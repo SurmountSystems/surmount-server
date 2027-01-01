@@ -22,7 +22,9 @@
 
 use std::path::Path;
 
-use crate::bus_relay_key_preflight::bus_relay_key_preflight_script;
+use crate::bus_relay_key_preflight::{
+    activation_secrets_preflight_script, bus_relay_key_preflight_script,
+};
 use crate::deploy_pipeline::{
     Cmd, DeployMode, DeployTarget, Exec, PipelineConfig, TempDirs, bash_stdin, checked,
     checked_stream_stderr, deploy_rs_args_for, fresh_temp, nix_system, preflight,
@@ -222,6 +224,11 @@ installer=$(sed -n "s/^export INSTALL_BOOTLOADER='\\([^']*\\)'.*/\\1/p" "$wrappe
 [ -n "$installer" ] || fail "bin/switch-to-configuration names no INSTALL_BOOTLOADER"
 [ -r "$installer" ] || fail "bootloader installer is not readable: $installer"
 systemds=$(grep -aoE -- '--systemd[= ]+/[^[:space:]]+' "$installer" | tr -d '\047"' | sed -E 's/^--systemd[= ]+//' | sort -u || true)
+sb_keys=$(grep -aoE -- "--(public|private)-key[= ]+[\"']?/[^[:space:]\"']+" "$installer" | tr -d '\047"' | sed -E 's/^--(public|private)-key[= ]+//' | sort -u || true)
+for sk in $sb_keys; do
+  [ -f "$sk" ] || fail "bootloader installer $installer reads Secure Boot key $sk, which is missing (autoGenerateKeys is disabled; check /var/lib/sbctl or run sbctl create-keys)"
+  [ -s "$sk" ] || fail "bootloader installer $installer reads Secure Boot key $sk, which is empty (check /var/lib/sbctl)"
+done
 if [ -z "$systemds" ]; then
   echo "bootloader-preflight: installer $installer reads no --systemd directory; nothing to check"
   exit 0
@@ -264,6 +271,10 @@ pub fn unit_preflight_script(toplevel: &str) -> String {
         r#"toplevel={tl}
 fail() {{ echo "unit-preflight: $*" >&2; exit 1; }}
 toplevel=$(readlink -f "$toplevel") || fail "cannot resolve toplevel"
+if [ -L "$toplevel/system" ]; then
+  sys_target=$(readlink -f "$toplevel/system") || fail "cannot resolve toplevel/system"
+  toplevel=$(dirname "$sys_target")
+fi
 units="$toplevel/etc/systemd/system"
 [ -d "$units" ] || fail "candidate has no etc/systemd/system"
 bad=0
@@ -298,9 +309,9 @@ echo "unit-preflight: $checked_units service units checked, all have ExecStart=,
     )
 }
 
-/// Run the unit preflight for the rooted toplevel on TARGET and print its
-/// success line.
-fn unit_preflight(
+/// Run the unit preflight for the rooted toplevel (or activatable profile)
+/// on TARGET and print its success line.
+pub(crate) fn unit_preflight(
     exec: &mut dyn Exec,
     target: &crate::deploy_pipeline::Target,
     toplevel_root: &str,
@@ -314,8 +325,9 @@ fn unit_preflight(
     Ok(())
 }
 
-/// Run the bus-relay webhook key preflight for the rooted toplevel on TARGET.
-fn bus_relay_key_preflight(
+/// Run the bus-relay HMAC and Ed25519 key preflight for the rooted toplevel
+/// (or activatable profile) on TARGET.
+pub(crate) fn bus_relay_key_preflight(
     exec: &mut dyn Exec,
     target: &crate::deploy_pipeline::Target,
     toplevel_root: &str,
@@ -324,6 +336,22 @@ fn bus_relay_key_preflight(
         exec,
         &target.bash(&bus_relay_key_preflight_script(toplevel_root)),
         "bus-relay key preflight",
+    )?;
+    print!("{out}");
+    Ok(())
+}
+
+/// Run the activation-time secret, key, and unit credential/env preflight for
+/// the rooted toplevel (or activatable profile) on TARGET.
+pub(crate) fn activation_secrets_preflight(
+    exec: &mut dyn Exec,
+    target: &crate::deploy_pipeline::Target,
+    toplevel_root: &str,
+) -> Result<(), ToolError> {
+    let out = checked(
+        exec,
+        &target.bash(&activation_secrets_preflight_script(toplevel_root)),
+        "activation secrets preflight",
     )?;
     print!("{out}");
     Ok(())
@@ -480,6 +508,7 @@ pub fn run_surmount_2_pipeline(
     runtime_closure_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     unit_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     bus_relay_key_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
+    activation_secrets_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?;
     rustc_floor(exec, REMOTE_TOPLEVEL_ROOT)?;
 
     // The closure stays on surmount-2, rooted there: nothing is signed for

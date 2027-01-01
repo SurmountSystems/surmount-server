@@ -471,11 +471,18 @@ fn multi_mount_trips_and_logs_offending_mount_usage_and_pids() {
     .unwrap();
     assert!(wrote);
     let line = String::from_utf8(buf).unwrap();
-    assert_eq!(line.lines().count(), 1, "expected one log line, got {line:?}");
+    assert_eq!(
+        line.lines().count(),
+        1,
+        "expected one log line, got {line:?}"
+    );
     assert!(line.contains("/mnt/hdd"), "must name tripped mount: {line}");
     assert!(line.contains("96%"), "must include used_pct: {line}");
     assert!(line.contains("40"), "must include avail_gib: {line}");
-    assert!(line.contains("[32, 31]"), "must include killed pids: {line}");
+    assert!(
+        line.contains("[32, 31]"),
+        "must include killed pids: {line}"
+    );
     assert!(
         line.contains("user-1002.slice"),
         "must include slice: {line}"

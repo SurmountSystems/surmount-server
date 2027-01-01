@@ -21,12 +21,12 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::Router;
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::from_fn;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::Router;
 use client_ip::client_ip_for_rate_limit;
 use surmount_management_ui::ban::{
     BanEnforcement, BanGuard, BanReason, BanSignalOutcome, MemoryBanBackend,

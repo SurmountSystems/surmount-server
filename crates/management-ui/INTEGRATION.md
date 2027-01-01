@@ -104,21 +104,26 @@ test `ui_session_cross_host_verify` requires `ed25519` in `auth.rs`.
 
 `start_onion_discovery` lives in `crates/management-ui/src/onion_discovery.rs`.
 `start_ha_status` lives in `crates/management-ui/src/status.rs`. `main.rs` calls
-both after HTTPS fail-closed checks. Host public pins load through
-`load_host_ha_trust` (env `SURMOUNT_HA_TRUST_STORE` or
-`{DEFAULT_ONION_DIRECTORY}/trust.json`). Missing file, invalid JSON, empty
-keys, a secret-looking path, or PEM private-key bytes fail startup. Empty host
-trust does not load `{directory}/trust.json` as a fallback. Errors never print
-key bytes. `TrustStore::ha_fixture()` is a test helper only.
+`start_ha_status` after HTTPS fail-closed checks and invokes
+`start_onion_discovery` + `load_host_ha_trust` through
+`start_ha_onion_discovery_with` only when HA onion-directory is explicitly
+configured (`SURMOUNT_HA_TRUST_STORE`, `SURMOUNT_HA_ONION_DIRECTORY`, or
+`SURMOUNT_HA_ENABLED=1|true`). Single-host deployments leave those unset and
+start cleanly without `/var/lib/surmount/onion-directory/trust.json`. When
+enabled, host public pins load through `load_host_ha_trust` (env
+`SURMOUNT_HA_TRUST_STORE` or `{DEFAULT_ONION_DIRECTORY}/trust.json`). Missing
+file, invalid JSON, empty keys, a secret-looking path, or PEM private-key bytes
+fail startup closed. Empty host trust does not load `{directory}/trust.json` as
+a fallback. Errors never print key bytes. `TrustStore::ha_fixture()` is a test
+helper only.
 
 ```
 crate::status::start_ha_status(&config)
-crate::onion_discovery::start_onion_discovery(
+start_ha_onion_discovery_with(
     config.onion_discovery.clone(),
-    PathBuf::from(surmount_management_ui::pg::DEFAULT_ONION_DIRECTORY),
-    load_host_ha_trust()
-        .context("HA public-pin trust (fail-closed; never prints key bytes)")?,
-)
+    |k| std::env::var(k).ok(),
+    load_host_ha_trust,
+)?
 ```
 
 `start_ha_status` refreshes `/run/surmount-ha/status.json` on a background

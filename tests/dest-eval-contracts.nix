@@ -690,6 +690,85 @@ let
     assert mailVpsOk;
     assert surmount2Ok;
     "storage-hygiene-ok";
+  # SER-40 pure-Nix activation preflight contract: every Surmount-owned
+  # system.activationScripts.* on mail-vps and surmount-2 must be in the
+  # audited set, enabled bus-relay must expose both HMAC and Ed25519
+  # activation scripts, and surmount-deploy-host must wire both
+  # bus_relay_key_preflight (HMAC + Ed25519) and
+  # activation_secrets_preflight on both hosts. Instantiate-only.
+  # Named dest dest-eval token: activation-preflight-contract-ok
+  activationPreflightContract =
+    let
+      audited = [
+        "surmountBusRelayKey"
+        "surmountBusRelayEd25519"
+        "surmountDeploySecrets"
+        "surmount-mail-tls-copy"
+        "surmount-mail-hint"
+      ];
+      isSurmountScript = name: builtins.substring 0 8 name == "surmount";
+      checkHost =
+        hostName: cfg:
+        let
+          scriptNames = builtins.attrNames (cfg.system.activationScripts or { });
+          surmountScripts = builtins.filter isSurmountScript scriptNames;
+          unaudited = builtins.filter (n: !(builtins.elem n audited)) surmountScripts;
+          busEnabled = cfg.surmount.busRelay.enable or false;
+          reqDeploy = cfg.surmount.secrets.requireDeployMaterial or false;
+          reqPaths = cfg.surmount.secrets.requiredHostPaths or [ ];
+        in
+        if unaudited != [ ] then
+          throw (
+            "activation-preflight-contract: ${hostName} has unaudited Surmount activationScripts: "
+            + builtins.concatStringsSep ", " unaudited
+          )
+        else if busEnabled && !(builtins.elem "surmountBusRelayKey" scriptNames) then
+          throw "activation-preflight-contract: ${hostName} busRelay enabled without surmountBusRelayKey activation script"
+        else if busEnabled && !(builtins.elem "surmountBusRelayEd25519" scriptNames) then
+          throw "activation-preflight-contract: ${hostName} busRelay enabled without surmountBusRelayEd25519 activation script"
+        else if
+          reqDeploy && reqPaths != [ ] && !(builtins.elem "surmountDeploySecrets" scriptNames)
+        then
+          throw "activation-preflight-contract: ${hostName} requireDeployMaterial without surmountDeploySecrets activation script"
+        else
+          true;
+      deploySrc = ../crates/surmount-deploy-host/src;
+      preflightSrc = builtins.readFile (deploySrc + "/bus_relay_key_preflight.rs");
+      surmount2Src = builtins.readFile (deploySrc + "/deploy_surmount_2.rs");
+      pipelineSrc = builtins.readFile (deploySrc + "/deploy_pipeline.rs");
+      mailVpsOk = checkHost "mail-vps" flake.nixosConfigurations.mail-vps.config;
+      surmount2Ok = checkHost "surmount-2" flake.nixosConfigurations.surmount-2.config;
+    in
+    assert mailVpsOk;
+    assert surmount2Ok;
+    if !(hasInfix "surmount-bus-relay.webhook.sec" preflightSrc) then
+      throw "activation-preflight-contract: bus_relay_key_preflight.rs missing surmount-bus-relay.webhook.sec"
+    else if !(hasInfix "surmount-bus-relay.ed25519" preflightSrc) then
+      throw "activation-preflight-contract: bus_relay_key_preflight.rs missing surmount-bus-relay.ed25519"
+    else if !(hasInfix "init-key" preflightSrc) || !(hasInfix "init-ed25519" preflightSrc) then
+      throw "activation-preflight-contract: bus_relay_key_preflight.rs missing init-key / init-ed25519 commands"
+    else if !(hasInfix "pub fn activation_secrets_preflight_script(" preflightSrc) then
+      throw "activation-preflight-contract: bus_relay_key_preflight.rs missing activation_secrets_preflight_script"
+    else if
+      !(hasInfix "surmountDeploySecrets" preflightSrc)
+      || !(hasInfix "surmount-mail-tls-copy" preflightSrc)
+      || !(hasInfix "LoadCredential=" preflightSrc)
+      || !(hasInfix "EnvironmentFile=" preflightSrc)
+      || !(hasInfix "surmount-heartwood-ops init-key" preflightSrc)
+    then
+      throw "activation-preflight-contract: activation_secrets_preflight_script missing audited checks"
+    else if
+      !(hasInfix "bus_relay_key_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?" surmount2Src)
+      || !(hasInfix "activation_secrets_preflight(exec, t, REMOTE_TOPLEVEL_ROOT)?" surmount2Src)
+    then
+      throw "activation-preflight-contract: deploy_surmount_2.rs must run bus_relay_key_preflight and activation_secrets_preflight"
+    else if
+      !(hasInfix "bus_relay_key_preflight(exec, t, &activatable)?" pipelineSrc)
+      || !(hasInfix "activation_secrets_preflight(exec, t, &activatable)?" pipelineSrc)
+    then
+      throw "activation-preflight-contract: deploy_pipeline.rs (mail-vps) must run bus_relay_key_preflight and activation_secrets_preflight"
+    else
+      "activation-preflight-contract-ok";
   parts = builtins.filter (p: p != "") [
     pin
     identity
@@ -746,6 +825,7 @@ let
     anthropicEgressBlock
     kernel61871ModDirVersion
     storageHygiene
+    activationPreflightContract
   ];
   joined = builtins.concatStringsSep " " parts;
 in
