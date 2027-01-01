@@ -1347,7 +1347,7 @@ fn vendor_build(exec: &mut dyn Exec, t: &Target) -> Result<String, ToolError> {
     // client 0 (builders empty, max-jobs 0, cores 0) stays on this attr.
     // Do not print a path; the profile path stays the last stdout line.
     script.push_str(&format!(
-        "\nionice -c 3 nice -n 19 nix --extra-experimental-features 'nix-command flakes' --option builders '' --option max-jobs 0 --option cores 0 build --no-link {attr}",
+        "\nionice -c 3 nice -n 19 nix {VENDOR_STORE_FLAG} --extra-experimental-features 'nix-command flakes' --option builders '' --option max-jobs 0 --option cores 0 build --no-link {attr}",
         attr = sh_quote(&format!("{PATH_FLAKE_REF}#checks.{system}.dest-eval-contracts")),
     ));
     script.push_str(&format!(
@@ -2153,6 +2153,22 @@ mod tests {
             0,
             "only the profile build prints a path: {tail}"
         );
+    }
+
+    #[test]
+    fn vendor_build_dest_eval_contracts_uses_vendor_store() {
+        let cmds = pipeline_run(DeployMode::DryRun);
+        let build = cmds
+            .iter()
+            .map(text)
+            .find(|t| t.contains(&sh_quote(STAGED_PROFILE)))
+            .expect("vendor-store build");
+        let line = build
+            .lines()
+            .find(|l| l.contains("dest-eval-contracts"))
+            .expect("dest-eval-contracts line");
+        assert!(line.contains(VENDOR_STORE_FLAG), "missing VENDOR_STORE_FLAG: {line}");
+        assert!(line.contains("--option max-jobs 0"), "must stay max-jobs 0: {line}");
     }
 
     #[test]
