@@ -532,6 +532,43 @@ pub(crate) fn run_argv(argv: &[String]) -> Result<(), Error> {
     }
 }
 
+pub trait ArgvRunner {
+    fn run_argv(&mut self, argv: &[String]) -> Result<(), Error>;
+}
+
+pub struct RealArgv;
+
+impl ArgvRunner for RealArgv {
+    fn run_argv(&mut self, argv: &[String]) -> Result<(), Error> {
+        crate::run_argv(argv)
+    }
+}
+
+pub fn run_sync_onto(
+    runner: &mut dyn ArgvRunner,
+    src: &Path,
+    mount: &Path,
+    current_system: &Path,
+    activatable: &Path,
+    toplevel: &Path,
+    require_paths: &[PathBuf],
+) -> Result<(), Error> {
+    let argv = rsync_onto_argv(mount)?;
+    let src_meta = fs::metadata(src);
+    let dst_meta = fs::metadata(mount);
+    match (src_meta, dst_meta) {
+        (Ok(src_meta), Ok(dst_meta))
+            if src_meta.dev() == dst_meta.dev() && src_meta.ino() == dst_meta.ino() =>
+        {
+            eprintln!("sync-onto: skip rsync: source and destination are the same directory");
+        }
+        _ => {
+            runner.run_argv(&argv)?;
+        }
+    }
+    sync_onto_fail_closed(mount, current_system, activatable, toplevel, require_paths)
+}
+
 pub fn run(args: Args) -> Result<(), Error> {
     match args.phase {
         Phase::Help => {
@@ -564,16 +601,15 @@ pub fn run(args: Args) -> Result<(), Error> {
             let comms =
                 builder_comms(Path::new("/proc")).map_err(|e| Error::msg(format!("/proc: {e}")))?;
             preflight_builders(Phase::SyncOnto, &comms)?;
-            let argv = rsync_onto_argv(&args.mount)?;
-            run_argv(&argv)?;
-            sync_onto_fail_closed(
+            run_sync_onto(
+                &mut RealArgv,
+                Path::new(LIVE_NIX),
                 &args.mount,
                 Path::new(CURRENT_SYSTEM),
                 Path::new(ACTIVATABLE_GCROOT),
                 Path::new(TOPLEVEL_GCROOT),
                 &args.require_paths,
-            )?;
-            Ok(())
+            )
         }
         Phase::SyncTrees => {
             let comms =

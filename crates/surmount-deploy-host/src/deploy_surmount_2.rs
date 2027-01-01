@@ -25,8 +25,8 @@ use std::path::Path;
 use crate::bus_relay_key_preflight::bus_relay_key_preflight_script;
 use crate::deploy_pipeline::{
     Cmd, DeployMode, DeployTarget, Exec, PipelineConfig, TempDirs, bash_stdin, checked,
-    deploy_rs_args_for, fresh_temp, nix_system, preflight, require_clean_branch, sh_quote,
-    validate_local,
+    checked_stream_stderr, deploy_rs_args_for, fresh_temp, nix_system, preflight,
+    require_clean_branch, sh_quote, validate_local,
 };
 use crate::error::ToolError;
 use crate::nix_mount_preflight::{
@@ -451,7 +451,7 @@ pub fn run_surmount_2_pipeline(
         root = sh_quote(REMOTE_ACTIVATABLE_ROOT),
         attr = sh_quote(&format!("path:{REMOTE_STAGE}#{PROFILE_ATTR}")),
     ));
-    let out = checked(exec, &t.bash(&script), "surmount-2 build")?;
+    let out = checked_stream_stderr(exec, &t.bash(&script), "surmount-2 build")?;
     let activatable = last_store_path(&out, "surmount-2 build")?;
 
     // The activatable profile links `system` to <toplevel>/system.

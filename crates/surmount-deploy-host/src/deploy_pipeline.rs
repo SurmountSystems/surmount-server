@@ -8,9 +8,11 @@
 //! argument is re-split by ssh.
 
 use std::collections::BTreeSet;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 
 use crate::cap_stream::cap_stream;
 use crate::error::ToolError;
@@ -74,6 +76,12 @@ pub trait Exec {
         eprint!("{}", out.stderr);
         Ok(out.code)
     }
+
+    /// Capture stdout while streaming stderr live. Fakes that only
+    /// implement [`Exec::run`] keep working.
+    fn run_stream_stderr(&mut self, cmd: &Cmd) -> Result<CmdOutput, ToolError> {
+        self.run(cmd)
+    }
 }
 
 /// Spawns real processes. stderr is captured and echoed on failure.
@@ -128,6 +136,84 @@ impl Exec for RealExec {
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         })
     }
+
+    fn run_stream_stderr(&mut self, cmd: &Cmd) -> Result<CmdOutput, ToolError> {
+        run_stream_stderr_to(cmd, std::io::stderr())
+    }
+}
+
+/// Capture stdout; copy child stderr onto `sink` while the child still runs.
+fn run_stream_stderr_to<W>(cmd: &Cmd, mut sink: W) -> Result<CmdOutput, ToolError>
+where
+    W: Write + Send,
+{
+    let mut c = Command::new(&cmd.program);
+    c.args(&cmd.args);
+    for (k, v) in &cmd.env {
+        c.env(k, v);
+    }
+    if let Some(dir) = &cmd.dir {
+        c.current_dir(dir);
+    }
+    c.stdin(if cmd.stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c
+        .spawn()
+        .map_err(|e| ToolError::fail(format!("could not run {}: {e}", cmd.program)))?;
+    if let Some(input) = &cmd.stdin {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| ToolError::fail("child stdin missing"))?;
+        stdin.write_all(input.as_bytes())?;
+    }
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| ToolError::fail("child stderr missing"))?;
+    let mut stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| ToolError::fail("child stdout missing"))?;
+    thread::scope(|s| {
+        let reader = s.spawn(|| -> Result<Vec<u8>, ToolError> {
+            let mut captured = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                match stderr_pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        sink.write_all(&buf[..n])?;
+                        sink.flush()?;
+                        captured.extend_from_slice(&buf[..n]);
+                    }
+                    Err(e) => {
+                        return Err(ToolError::fail(format!("deploy: stderr: {e}")));
+                    }
+                }
+            }
+            Ok(captured)
+        });
+        let mut stdout_bytes = Vec::new();
+        stdout_pipe
+            .read_to_end(&mut stdout_bytes)
+            .map_err(|e| ToolError::fail(format!("deploy: stdout: {e}")))?;
+        let status = child
+            .wait()
+            .map_err(|e| ToolError::fail(format!("deploy: wait: {e}")))?;
+        let stderr_bytes = reader
+            .join()
+            .map_err(|_| ToolError::fail("deploy: stderr reader panicked"))??;
+        Ok(CmdOutput {
+            code: status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+            stderr: cap_stream(&String::from_utf8_lossy(&stderr_bytes)),
+        })
+    })
 }
 
 pub use crate::deploy_surmount_2::bootloader_preflight_script;
@@ -370,6 +456,30 @@ impl Target {
 
 pub(crate) fn checked(exec: &mut dyn Exec, cmd: &Cmd, what: &str) -> Result<String, ToolError> {
     let out = exec.run(cmd)?;
+    if out.code != 0 {
+        let mut reason = out.stderr.trim_end().to_string();
+        if reason.is_empty() {
+            reason = out.stdout.trim_end().to_string();
+        }
+        if reason.is_empty() {
+            reason = "no error text".into();
+        } else {
+            reason = cap_stream(&reason);
+        }
+        return Err(ToolError::fail(format!(
+            "deploy: {what} failed (exit {}): {reason}",
+            out.code
+        )));
+    }
+    Ok(out.stdout)
+}
+
+pub(crate) fn checked_stream_stderr(
+    exec: &mut dyn Exec,
+    cmd: &Cmd,
+    what: &str,
+) -> Result<String, ToolError> {
+    let out = exec.run_stream_stderr(cmd)?;
     if out.code != 0 {
         let mut reason = out.stderr.trim_end().to_string();
         if reason.is_empty() {
@@ -1245,7 +1355,7 @@ fn vendor_build(exec: &mut dyn Exec, t: &Target) -> Result<String, ToolError> {
         attr = sh_quote(STAGED_PROFILE),
     ));
     script.push_str(&floor("rustc-floor-mail-vps"));
-    let out = checked(exec, &t.bash(&script), "vendor-store build")?;
+    let out = checked_stream_stderr(exec, &t.bash(&script), "vendor-store build")?;
     let path = out
         .lines()
         .rev()
@@ -2147,3 +2257,7 @@ mod tests {
         assert_eq!(STAGED_PROFILE, format!("path:{PATH_FLAKE}#{PROFILE_ATTR}"));
     }
 }
+
+#[cfg(test)]
+#[path = "exec_stream_tests.rs"]
+mod exec_stream_tests;

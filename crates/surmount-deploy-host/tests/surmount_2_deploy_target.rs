@@ -364,6 +364,59 @@ fn surmount_2_run(mode: DeployMode) -> Vec<Cmd> {
     r.seen
 }
 
+struct StreamRecorder {
+    run_cmds: Vec<Cmd>,
+    stream_cmds: Vec<Cmd>,
+}
+
+impl Exec for StreamRecorder {
+    fn run(&mut self, cmd: &Cmd) -> Result<CmdOutput, ToolError> {
+        self.run_cmds.push(cmd.clone());
+        let mut inner = Responder { seen: Vec::new() };
+        inner.run(cmd)
+    }
+
+    fn run_stream_stderr(&mut self, cmd: &Cmd) -> Result<CmdOutput, ToolError> {
+        self.stream_cmds.push(cmd.clone());
+        let mut inner = Responder { seen: Vec::new() };
+        inner.run(cmd)
+    }
+}
+
+fn is_surmount_2_build(cmd: &Cmd) -> bool {
+    let t = text(cmd);
+    t.contains("surmount-2-activatable") && t.contains("--print-out-paths")
+}
+
+#[test]
+fn surmount_2_build_routes_through_run_stream_stderr() {
+    let home = home_with_overlay(true);
+    let cfg = home.resolve(&["surmount-2"]).unwrap();
+    let mut rec = StreamRecorder {
+        run_cmds: Vec::new(),
+        stream_cmds: Vec::new(),
+    };
+    run_pipeline(&mut rec, &cfg, DeployMode::DryRun).unwrap();
+    fs::remove_dir_all(&home.dir).unwrap();
+    let stream_build = rec
+        .stream_cmds
+        .iter()
+        .filter(|c| is_surmount_2_build(c))
+        .count();
+    let run_build = rec
+        .run_cmds
+        .iter()
+        .filter(|c| is_surmount_2_build(c))
+        .count();
+    assert_eq!(
+        (stream_build, run_build),
+        (1, 0),
+        "surmount-2 build must use run_stream_stderr not run; stream={} run={}",
+        rec.stream_cmds.len(),
+        rec.run_cmds.len()
+    );
+}
+
 fn all(cmds: &[Cmd]) -> Vec<String> {
     cmds.iter().map(text).collect()
 }
