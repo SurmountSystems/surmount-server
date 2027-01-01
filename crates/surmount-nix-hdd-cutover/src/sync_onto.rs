@@ -2,6 +2,7 @@
 //!
 //! Tests use fixture trees. Tests never rsync dest live `/nix`.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::Error;
@@ -10,7 +11,7 @@ use super::fail_closed::cutover_fail_closed;
 pub const PROVISION_MOUNT: &str = "/mnt/nix-provision";
 pub const ROLLBACK_NIX_REL: &str = "var/nix/profiles/system/sw/bin/nix";
 pub const NIX_ENV_REL: &str = "var/nix/profiles/system/sw/bin/nix-env";
-pub const PREVIOUS_PROFILE_REL: &str = "var/nix/profiles/system-1-link";
+pub const PREVIOUS_PROFILE_REL: &str = "var/nix/profiles";
 
 pub fn sync_mount_allowed(mount: &Path) -> Result<(), Error> {
     let s = mount.to_string_lossy();
@@ -70,7 +71,7 @@ pub fn sync_onto_fail_closed(
     }
     require_rel_file(new_nix, ROLLBACK_NIX_REL, "rollback nix")?;
     require_rel_file(new_nix, NIX_ENV_REL, "nix-env")?;
-    require_rel_exists(new_nix, PREVIOUS_PROFILE_REL, "previous profile")?;
+    require_previous_system_generation_link(new_nix)?;
     Ok(())
 }
 
@@ -83,11 +84,46 @@ fn require_rel_file(tree: &Path, rel: &str, what: &str) -> Result<(), Error> {
     }
 }
 
-fn require_rel_exists(tree: &Path, rel: &str, what: &str) -> Result<(), Error> {
-    let p = tree.join(rel);
-    if p.exists() || p.symlink_metadata().is_ok() {
-        Ok(())
-    } else {
-        Err(Error::msg(format!("missing {what} {}", p.display())))
+/// `system-<N>-link` with non-empty ASCII digits. `system` and
+/// `system-foo-link` do not count.
+fn is_system_generation_link_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("system-") else {
+        return false;
+    };
+    let Some(digits) = rest.strip_suffix("-link") else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn require_previous_system_generation_link(new_nix: &Path) -> Result<(), Error> {
+    let profiles = new_nix.join(PREVIOUS_PROFILE_REL);
+    let dir = match fs::read_dir(&profiles) {
+        Ok(d) => d,
+        Err(_) => {
+            return Err(Error::msg(format!(
+                "missing previous profile {}",
+                profiles.display()
+            )));
+        }
+    };
+    for entry in dir {
+        let Ok(entry) = entry else {
+            return Err(Error::msg(format!(
+                "missing previous profile {}",
+                profiles.display()
+            )));
+        };
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if is_system_generation_link_name(name) && entry.path().symlink_metadata().is_ok() {
+            return Ok(());
+        }
     }
+    Err(Error::msg(format!(
+        "missing previous profile {}",
+        profiles.display()
+    )))
 }

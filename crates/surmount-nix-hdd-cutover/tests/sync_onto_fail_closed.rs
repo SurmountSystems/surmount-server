@@ -62,6 +62,24 @@ fn write_nixos_system_sw(new_nix: &Path, with_nix_env: bool) {
     symlink(CURRENT_STORE, &prev).unwrap();
 }
 
+/// Rollback nix and optional nix-env under `system/sw/bin`. Does not write
+/// `system-<N>-link`.
+fn write_nixos_system_sw_bins(new_nix: &Path, with_nix_env: bool) {
+    let nix_bin = new_nix.join("var/nix/profiles/system/sw/bin/nix");
+    fs::create_dir_all(nix_bin.parent().unwrap()).unwrap();
+    fs::write(&nix_bin, b"nix").unwrap();
+    if with_nix_env {
+        let nix_env = new_nix.join("var/nix/profiles/system/sw/bin/nix-env");
+        fs::write(&nix_env, b"nix-env").unwrap();
+    }
+}
+
+fn write_system_generation_link(new_nix: &Path, n: u32) {
+    let prev = new_nix.join(format!("var/nix/profiles/system-{n}-link"));
+    fs::create_dir_all(prev.parent().unwrap()).unwrap();
+    symlink(CURRENT_STORE, &prev).unwrap();
+}
+
 fn write_rollback_nix(new_nix: &Path) {
     write_nixos_system_sw(new_nix, true);
 }
@@ -177,6 +195,77 @@ fn sync_fails_closed_when_system_sw_nix_env_missing() {
             let msg = e.to_string();
             assert!(msg.contains("missing nix-env"), "{msg}");
             assert!(msg.contains("system/sw/bin/nix-env"), "{msg}");
+        }
+    }
+}
+
+#[test]
+fn sync_passes_when_system_8_through_11_links_exist_without_system_1_link() {
+    let fx = fixture(true, false);
+    write_nixos_system_sw_bins(&fx.new_nix, true);
+    for n in 8..=11 {
+        write_system_generation_link(&fx.new_nix, n);
+    }
+    assert!(
+        fx.new_nix
+            .join("var/nix/profiles/system-1-link")
+            .symlink_metadata()
+            .is_err(),
+        "fixture must not write system-1-link"
+    );
+    for n in 8..=11 {
+        assert!(
+            fx.new_nix
+                .join(format!("var/nix/profiles/system-{n}-link"))
+                .symlink_metadata()
+                .is_ok(),
+            "fixture must write system-{n}-link"
+        );
+    }
+    sync_onto_fail_closed(
+        &fx.new_nix,
+        &fx.current_system,
+        &fx.activatable,
+        &fx.toplevel,
+        &[],
+    )
+    .expect("system-8 through system-11 without system-1-link must pass");
+}
+
+#[test]
+fn sync_fails_closed_when_no_system_generation_link_exists() {
+    let fx = fixture(true, false);
+    write_nixos_system_sw_bins(&fx.new_nix, true);
+    assert!(
+        fx.new_nix
+            .join("var/nix/profiles/system/sw/bin/nix")
+            .is_file(),
+        "fixture must write rollback nix"
+    );
+    assert!(
+        fx.new_nix
+            .join("var/nix/profiles/system/sw/bin/nix-env")
+            .is_file(),
+        "fixture must write nix-env"
+    );
+    assert!(
+        fx.new_nix
+            .join("var/nix/profiles/system-1-link")
+            .symlink_metadata()
+            .is_err(),
+        "fixture must not write system-1-link"
+    );
+    match sync_onto_fail_closed(
+        &fx.new_nix,
+        &fx.current_system,
+        &fx.activatable,
+        &fx.toplevel,
+        &[],
+    ) {
+        Ok(()) => panic!("sync-onto must fail closed when no system generation link exists"),
+        Err(e) => {
+            let msg = e.to_string();
+            assert!(msg.contains("previous profile"), "{msg}");
         }
     }
 }
