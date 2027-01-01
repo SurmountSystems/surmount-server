@@ -68,6 +68,7 @@ let
             isNormalUser = true;
             group = "nixbuilder";
           };
+          services.postgresql.enable = true;
           surmount.enable = true;
           surmount.managementUi.package = fakeUi;
         }
